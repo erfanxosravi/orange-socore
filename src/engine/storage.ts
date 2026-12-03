@@ -1,13 +1,19 @@
 import { createInitialClubManagement } from './clubOps';
+import {
+  DEFAULT_MATCH_SPEED_SETTINGS,
+  normalizeMatchSpeedSettings,
+} from './commentarySync';
 import { assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
+import { ensurePlayerCareerProfile } from './retirement';
 import { createStarterSponsorContract } from './sponsors';
 import { DEFAULT_AUDIO_SETTINGS, normalizeAudioSettings } from './stadiumAudioLogic';
-import type { AppLanguage, AudioSettings, CareerState } from './types';
+import type { AppLanguage, AudioSettings, CareerState, MatchSpeedSettings } from './types';
 
 const CAREER_STORAGE_KEY = 'touchline26_career_v1';
 const THEME_STORAGE_KEY = 'touchline26_theme_v1';
 const AUDIO_STORAGE_KEY = 'touchline26_audio_v1';
 const LANGUAGE_STORAGE_KEY = 'touchline26_lang_v1';
+const SPEED_STORAGE_KEY = 'touchline26_speed_v1';
 
 export function saveCareer(state: CareerState): void {
   try {
@@ -33,11 +39,13 @@ export function loadCareer(): CareerState | null {
     }
 
     for (const [clubId, club] of Object.entries(parsed.clubs)) {
-      const normalized = club.squad.map((p) => ({
-        ...p,
-        monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
-        shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
-      }));
+      const normalized = club.squad.map((p) =>
+        ensurePlayerCareerProfile({
+          ...p,
+          monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
+          shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
+        })
+      );
       club.squad = assignSquadShirtNumbers(normalized, parsed.retiredNumbers[clubId] ?? []);
     }
 
@@ -52,6 +60,13 @@ export function loadCareer(): CareerState | null {
 
     if (typeof parsed.trophiesWon !== 'number') {
       parsed.trophiesWon = (parsed.history ?? []).filter((h) => h.finalRank === 1).length;
+    }
+
+    if (!Array.isArray(parsed.retirementNotifications)) {
+      parsed.retirementNotifications = [];
+    }
+    if (!Array.isArray(parsed.retiredPlayers)) {
+      parsed.retiredPlayers = [];
     }
 
     return parsed;
@@ -117,6 +132,28 @@ export function loadLanguage(): AppLanguage | null {
 export function saveLanguage(lang: AppLanguage): void {
   try {
     localStorage.setItem(LANGUAGE_STORAGE_KEY, lang);
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadMatchSpeedSettings(): MatchSpeedSettings {
+  try {
+    const raw = localStorage.getItem(SPEED_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_MATCH_SPEED_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<MatchSpeedSettings>;
+    return normalizeMatchSpeedSettings(parsed);
+  } catch {
+    return { ...DEFAULT_MATCH_SPEED_SETTINGS };
+  }
+}
+
+export function saveMatchSpeedSettings(settings: MatchSpeedSettings): void {
+  try {
+    localStorage.setItem(
+      SPEED_STORAGE_KEY,
+      JSON.stringify(normalizeMatchSpeedSettings(settings))
+    );
   } catch {
     // Ignore
   }

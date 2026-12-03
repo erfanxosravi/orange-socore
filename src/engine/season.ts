@@ -8,6 +8,11 @@ import { autoPickLineup } from './formations';
 import { assignAvailableShirtNumber, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { getPlayerMonths, MATCHDAY_MONTHS_STEP, OFFSEASON_MONTHS_STEP } from './harmony';
 import { simulateFullFixture } from './matchSim';
+import {
+  ensurePlayerCareerProfile,
+  processEndOfSeasonRetirements,
+  processMidSeasonRetirementCheck,
+} from './retirement';
 import { generateDoubleRoundRobin } from './schedule';
 import { createStarterSponsorContract } from './sponsors';
 import type {
@@ -59,6 +64,8 @@ const FREE_AGENT_NAMES: {
   { name: 'Jonathan David', nat: 'CAN', pos: 'FWD', role: 'ST', age: 25, baseOvr: 83 },
   { name: 'Tiago Santos', nat: 'POR', pos: 'DEF', role: 'RB', age: 22, baseOvr: 77 },
   { name: 'Quinten Timber', nat: 'NED', pos: 'MID', role: 'CM', age: 23, baseOvr: 79 },
+  { name: 'Cristiano Ronaldo', nat: 'POR', pos: 'FWD', role: 'ST', age: 40, baseOvr: 86 },
+  { name: 'Lionel Messi', nat: 'ARG', pos: 'FWD', role: 'RW', age: 38, baseOvr: 88 },
 ];
 
 export function generateWeeklyMarket(
@@ -66,7 +73,8 @@ export function generateWeeklyMarket(
   userClubId: string,
   week: number,
   season: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  retiredPlayerNames: Set<string> = new Set()
 ): TransferTarget[] {
   const userClub = clubs[userClubId];
   const userOvr = userClub ? userClub.baseOvr : 78;
@@ -81,19 +89,31 @@ export function generateWeeklyMarket(
     const useExternal = i % 3 === 0;
     if (useExternal) {
       const template = FREE_AGENT_NAMES[Math.floor(rng() * FREE_AGENT_NAMES.length)];
-      if (ownedNames.has(template.name) || usedNames.has(template.name)) continue;
+      if (
+        ownedNames.has(template.name) ||
+        usedNames.has(template.name) ||
+        retiredPlayerNames.has(template.name)
+      ) {
+        continue;
+      }
       if (template.baseOvr > userOvr + 6) continue;
       usedNames.add(template.name);
 
       const rating = Math.max(69, Math.min(90, template.baseOvr + Math.floor(rng() * 3) - 1));
       const value = calculatePlayerValue(rating, template.age);
       const askingPrice = Math.round((value * (0.95 + rng() * 0.2)) / 100_000) * 100_000;
+      const sellerLabel =
+        template.name === 'Cristiano Ronaldo'
+          ? 'Al-Nassr'
+          : template.name === 'Lionel Messi'
+            ? 'Inter Miami'
+            : 'International Scout Pool';
 
       targets.push({
         id: `mkt-s${season}-w${week}-${i}`,
-        sellerClubName: 'International Scout Pool',
+        sellerClubName: sellerLabel,
         askingPrice,
-        player: {
+        player: ensurePlayerCareerProfile({
           id: `tr-s${season}-w${week}-${i}`,
           name: template.name,
           position: template.pos,
@@ -109,7 +129,7 @@ export function generateWeeklyMarket(
           nationality: template.nat,
           monthsAtClub: 0,
           shirtNumber: 0,
-        },
+        }),
       });
     } else {
       const affordableClubs = otherClubs.filter((c) => c.baseOvr <= userOvr + 4);
@@ -117,7 +137,15 @@ export function generateWeeklyMarket(
       const seller = pool[Math.floor(rng() * pool.length)];
       if (!seller || seller.squad.length <= 16) continue;
       const candidate = seller.squad[Math.floor(rng() * seller.squad.length)];
-      if (!candidate || ownedNames.has(candidate.name) || usedNames.has(candidate.name)) continue;
+      if (
+        !candidate ||
+        ownedNames.has(candidate.name) ||
+        usedNames.has(candidate.name) ||
+        retiredPlayerNames.has(candidate.name) ||
+        candidate.retirementStatus === 'retiring_end_of_season'
+      ) {
+        continue;
+      }
       if (targets.length < 6 && candidate.value > userBudget * 1.15) continue;
       usedNames.add(candidate.name);
 
@@ -127,7 +155,7 @@ export function generateWeeklyMarket(
         id: `mkt-s${season}-w${week}-${i}`,
         sellerClubName: seller.name,
         askingPrice,
-        player: {
+        player: ensurePlayerCareerProfile({
           ...candidate,
           id: `tr-s${season}-w${week}-${i}`,
           goals: 0,
@@ -135,7 +163,7 @@ export function generateWeeklyMarket(
           appearances: 0,
           yellowCards: 0,
           monthsAtClub: 0,
-        },
+        }),
       });
     }
   }
@@ -148,7 +176,14 @@ export function createNewCareer(
   userClubId: string,
   rng: () => number = Math.random
 ): CareerState {
-  const clubs = buildAllClubs();
+  const rawClubs = buildAllClubs();
+  const clubs: Record<string, Club> = {};
+  for (const [id, club] of Object.entries(rawClubs)) {
+    clubs[id] = {
+      ...club,
+      squad: club.squad.map((p) => ensurePlayerCareerProfile(p)),
+    };
+  }
   const leagueClubs = getClubsForLeague(clubs, leagueId);
   const fixtures = generateDoubleRoundRobin(leagueClubs);
   const transferMarket = generateWeeklyMarket(clubs, userClubId, 1, 1, rng);
@@ -171,6 +206,8 @@ export function createNewCareer(
     hallOfFame,
     retiredNumbers,
     trophiesWon: 0,
+    retirementNotifications: [],
+    retiredPlayers: [],
   };
 }
 
@@ -439,10 +476,32 @@ export function commitMatchday(
 
   const maxMatchday = Math.max(...state.fixtures.map((f) => f.matchday));
   const seasonComplete = md >= maxMatchday;
-  const nextMatchday = seasonComplete ? md + 1 : md + 1;
+  const nextMatchday = md + 1;
+
+  // Periodic mid-season & late-season retirement consideration / announcements
+  const leagueClubIds = new Set(leagueClubs.map((c) => c.id));
+  const retirementCheck = processMidSeasonRetirementCheck(
+    nextClubs,
+    state.userClubId,
+    leagueClubIds,
+    state.retirementNotifications ?? [],
+    state.season,
+    md,
+    rng
+  );
+  nextClubs = retirementCheck.clubs;
+
+  const retiredNames = new Set((state.retiredPlayers ?? []).map((r) => r.playerName));
   const nextMarket = seasonComplete
     ? state.transferMarket
-    : generateWeeklyMarket(nextClubs, state.userClubId, nextMatchday, state.season, rng);
+    : generateWeeklyMarket(
+        nextClubs,
+        state.userClubId,
+        nextMatchday,
+        state.season,
+        rng,
+        retiredNames
+      );
 
   return {
     ...state,
@@ -453,6 +512,7 @@ export function commitMatchday(
     finances: [...financeEntries, ...state.finances],
     seasonComplete,
     lastMatchdayResults: completedIds,
+    retirementNotifications: retirementCheck.notifications,
   };
 }
 
@@ -643,11 +703,17 @@ export function advanceToNewSeason(
   const sponsorBonus = sponsorMet ? activeSponsor.objectiveBonus : 0;
   const wonTitle = userRow.rank === 1 ? 1 : 0;
 
-  // Age all players across all clubs (+1 year, realistic development/decline, reset season stats)
+  // Process end-of-season retirements, career stats preservation, and Hall of Fame inductions
+  const retirementOutcome = processEndOfSeasonRetirements(state, champion.clubId, rng);
+
+  // Age surviving players across all clubs (+1 year, realistic longevity-aware development/decline, reset season stats)
   const agedClubs: Record<string, Club> = {};
-  for (const [id, club] of Object.entries(state.clubs)) {
-    const updatedSquad = club.squad.map((p) => {
+  for (const [id, club] of Object.entries(retirementOutcome.clubs)) {
+    const updatedSquad = club.squad.map((rawPlayer) => {
+      const p = ensurePlayerCareerProfile(rawPlayer);
       const nextAge = p.age + 1;
+      const fitness = p.fitness ?? 75;
+      const isHighLongevity = fitness >= 86 && p.personality === 'driven';
       let delta = 0;
       if (nextAge <= 21) {
         delta = rng() < 0.75 ? (rng() < 0.35 ? 2 : 1) : 0;
@@ -656,16 +722,29 @@ export function advanceToNewSeason(
       } else if (nextAge <= 29) {
         delta = rng() < 0.18 ? 1 : rng() < 0.12 ? -1 : 0;
       } else if (nextAge <= 33) {
-        delta = rng() < 0.45 ? -1 : 0;
+        delta = rng() < (isHighLongevity ? 0.2 : 0.45) ? -1 : 0;
+      } else if (isHighLongevity) {
+        // Elite fitness/ambition veterans (e.g., Ronaldo/Messi archetype) decline much more gracefully
+        delta = rng() < 0.55 ? -1 : 0;
       } else {
-        delta = rng() < 0.7 ? -2 : -1;
+        delta = rng() < (fitness < 62 ? 0.75 : 0.55) ? -2 : -1;
       }
 
-      const nextRating = Math.max(64, Math.min(94, p.rating + delta));
+      const nextRating = Math.max(60, Math.min(94, p.rating + delta));
+      const fitnessDrop = nextAge >= 35 ? (isHighLongevity ? 1 : rng() < 0.6 ? 4 : 2) : nextAge >= 32 ? 2 : 0;
+      const nextFitness = Math.max(30, Math.min(98, fitness - fitnessDrop));
+      const nextMotivation =
+        p.retirementStatus === 'one_more_season'
+          ? Math.max(40, Math.min(96, (p.motivation ?? 75) + 4))
+          : Math.max(32, Math.min(98, (p.motivation ?? 75) - (nextAge >= 36 ? 3 : 1)));
+
       return {
         ...p,
         age: nextAge,
         rating: nextRating,
+        peakRating: Math.max(p.peakRating ?? p.rating, nextRating),
+        fitness: nextFitness,
+        motivation: nextMotivation,
         value: calculatePlayerValue(nextRating, nextAge),
         wage: calculatePlayerWage(nextRating),
         goals: 0,
@@ -690,7 +769,15 @@ export function advanceToNewSeason(
   const nextSeason = state.season + 1;
   const nextLeagueClubs = getClubsForLeague(agedClubs, state.leagueId);
   const nextFixtures = generateDoubleRoundRobin(nextLeagueClubs);
-  const nextMarket = generateWeeklyMarket(agedClubs, state.userClubId, 1, nextSeason, rng);
+  const retiredNames = new Set(retirementOutcome.retiredPlayers.map((r) => r.playerName));
+  const nextMarket = generateWeeklyMarket(
+    agedClubs,
+    state.userClubId,
+    1,
+    nextSeason,
+    rng,
+    retiredNames
+  );
 
   const newFinances: FinanceRecord[] = [
     {
@@ -726,6 +813,9 @@ export function advanceToNewSeason(
     history: [historyEntry, ...state.history],
     seasonComplete: false,
     lastMatchdayResults: [],
+    hallOfFame: retirementOutcome.hallOfFame,
+    retiredPlayers: retirementOutcome.retiredPlayers,
+    retirementNotifications: retirementOutcome.notifications,
     trophiesWon: (state.trophiesWon ?? 0) + wonTitle,
     clubManagement: {
       ...mgmt,

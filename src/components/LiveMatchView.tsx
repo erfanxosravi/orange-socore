@@ -11,6 +11,13 @@ import {
 } from 'lucide-react';
 import { stadiumAudio } from '../engine/audioEngine';
 import { buildBroadcastCommentaryLine } from '../engine/commentary';
+import {
+  clampCustomSpeedMs,
+  getAdaptiveTickDelayMs,
+  MAX_CUSTOM_SPEED_MS,
+  MIN_CUSTOM_SPEED_MS,
+  resolveMatchSpeedConfig,
+} from '../engine/commentarySync';
 import { translateAtmosphereLabel } from '../engine/i18n';
 import { createLiveMatch, simulateRemainingMatch, stepLiveMatchMinute } from '../engine/matchSim';
 import {
@@ -18,7 +25,15 @@ import {
   getMatchAtmosphereProfile,
   type CrowdReactionType,
 } from '../engine/stadiumAudioLogic';
-import type { AudioSettings, Club, Fixture, LiveMatchState, StandingsRow } from '../engine/types';
+import type {
+  AudioSettings,
+  Club,
+  Fixture,
+  LiveMatchState,
+  MatchSpeedPreset,
+  MatchSpeedSettings,
+  StandingsRow,
+} from '../engine/types';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
@@ -30,7 +45,9 @@ interface LiveMatchViewProps {
   userClubId: string;
   standings?: StandingsRow[];
   audioSettings: AudioSettings;
+  matchSpeedSettings: MatchSpeedSettings;
   onUpdateAudioSettings: (next: AudioSettings) => void;
+  onUpdateMatchSpeedSettings: (next: MatchSpeedSettings) => void;
   onFinishMatchday: (result: LiveMatchState) => void;
 }
 
@@ -40,6 +57,8 @@ interface CrowdMoodState {
   crowdReaction: CrowdReactionType;
 }
 
+const SPEED_PRESETS: MatchSpeedPreset[] = ['slow', 'normal', 'fast', 'custom'];
+
 export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   fixture,
   homeClub,
@@ -47,7 +66,9 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   userClubId,
   standings = [],
   audioSettings,
+  matchSpeedSettings,
   onUpdateAudioSettings,
+  onUpdateMatchSpeedSettings,
   onFinishMatchday,
 }) => {
   const { lang, t } = useLanguage();
@@ -55,7 +76,6 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     createLiveMatch(fixture, homeClub, awayClub)
   );
   const [playing, setPlaying] = useState<boolean>(true);
-  const [speedMs, setSpeedMs] = useState<number>(280);
   const [showAudioMixer, setShowAudioMixer] = useState<boolean>(false);
 
   const atmosphereProfile = useMemo(
@@ -84,36 +104,61 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   const lastProcessedCountRef = useRef<number>(0);
   const skipTriggeredRef = useRef<boolean>(false);
 
-  // Start continuous stadium crowd bed + chant rhythm during live match
+  // Start continuous stadium crowd bed + non-repetitive terrace chants during live match
   useEffect(() => {
-    stadiumAudio.startMatchBed(
-      atmosphereProfile.chantStyle,
-      atmosphereProfile.intensityBase,
-      audioSettings
-    );
+    stadiumAudio.startMatchBed(atmosphereProfile, audioSettings);
     return () => {
       stadiumAudio.stopMatchBed();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fixture.id, atmosphereProfile.chantStyle, atmosphereProfile.intensityBase]);
+  }, [
+    fixture.id,
+    atmosphereProfile.chantStyle,
+    atmosphereProfile.intensityBase,
+    atmosphereProfile.isDerby,
+    atmosphereProfile.isDecider,
+    atmosphereProfile.userVenue,
+  ]);
 
-  // Keep continuous gains synchronized with live slider adjustments
+  // Keep continuous stadium gains synchronized
   useEffect(() => {
     stadiumAudio.updateSettings(audioSettings);
   }, [audioSettings]);
 
-  // Step match minute-by-minute
+  // Minute-by-minute simulation paced naturally for match action and stadium reactions
   useEffect(() => {
     if (!playing || match.finished) return;
-    const timer = window.setInterval(() => {
+
+    const latestEvent = match.events[match.events.length - 1];
+    const latestEventOnCurrentMin =
+      latestEvent && latestEvent.minute === Math.max(1, match.minute) ? latestEvent : undefined;
+
+    const delayMs = getAdaptiveTickDelayMs({
+      speedSettings: matchSpeedSettings,
+      latestEventType: latestEventOnCurrentMin?.type,
+      isCommentaryActive: false,
+      estimatedRemainingSpeechMs: 0,
+      queuedCommentaryCount: 0,
+      audioMutedOrSilent: true,
+    });
+
+    const timer = window.setTimeout(() => {
       setMatch((prev) => {
         if (prev.finished) return prev;
         return stepLiveMatchMinute(prev, homeClub, awayClub);
       });
-    }, speedMs);
+    }, delayMs);
 
-    return () => window.clearInterval(timer);
-  }, [playing, speedMs, match.finished, homeClub, awayClub]);
+    return () => window.clearTimeout(timer);
+  }, [
+    playing,
+    match.minute,
+    match.events.length,
+    match.finished,
+    matchSpeedSettings,
+    homeClub,
+    awayClub,
+  ]);
 
   // Process newly emitted match events for crowd mood & realistic stadium audio cues
   useEffect(() => {
@@ -180,6 +225,45 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     setPlaying(false);
     setMatch((prev) => simulateRemainingMatch(prev, homeClub, awayClub));
   };
+
+  const handleSelectSpeedPreset = (preset: MatchSpeedPreset) => {
+    onUpdateMatchSpeedSettings({
+      ...matchSpeedSettings,
+      preset,
+    });
+  };
+
+  const handleCycleSpeedPreset = () => {
+    const idx = SPEED_PRESETS.indexOf(matchSpeedSettings.preset);
+    const next = SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length];
+    handleSelectSpeedPreset(next);
+  };
+
+  const handleCustomSliderChange = (sliderValue: number) => {
+    // Slider runs left (slowest = MAX_CUSTOM_SPEED_MS) -> right (fastest = MIN_CUSTOM_SPEED_MS)
+    const ms = clampCustomSpeedMs(MAX_CUSTOM_SPEED_MS + MIN_CUSTOM_SPEED_MS - sliderValue);
+    onUpdateMatchSpeedSettings({
+      preset: 'custom',
+      customMsPerMinute: ms,
+    });
+  };
+
+  const speedLabelForPreset = (preset: MatchSpeedPreset): string => {
+    switch (preset) {
+      case 'slow':
+        return t('match.speedSlow');
+      case 'normal':
+        return t('match.speedNormal');
+      case 'fast':
+        return t('match.speedFast');
+      case 'custom':
+        return t('match.speedCustom');
+    }
+  };
+
+  const activeSpeedConfig = resolveMatchSpeedConfig(matchSpeedSettings);
+  const customSliderValue =
+    MAX_CUSTOM_SPEED_MS + MIN_CUSTOM_SPEED_MS - matchSpeedSettings.customMsPerMinute;
 
   const handleToggleQuickMute = () => {
     onUpdateAudioSettings({
@@ -365,9 +449,78 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           <AudioSettingsPanel
             settings={audioSettings}
             onChange={onUpdateAudioSettings}
-            onTestSound={() => stadiumAudio.playPreviewGoalCelebration(audioSettings)}
+            onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
             compact
           />
+        </section>
+      )}
+
+      {/* Flexible Match Speed Selector (Slow / Normal / Fast / Custom) */}
+      {!match.finished && (
+        <section
+          className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5 space-y-2.5"
+          aria-label={t('match.speedLabel')}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {t('match.speedLabel')}
+            </span>
+            <span className="text-[11px] font-mono-num ltr-nums text-emerald-600 dark:text-emerald-400 font-semibold">
+              {(activeSpeedConfig.baseMsPerMinute / 1000).toFixed(2)}s / 1&apos;
+            </span>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            {SPEED_PRESETS.map((preset) => {
+              const active = matchSpeedSettings.preset === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => handleSelectSpeedPreset(preset)}
+                  aria-pressed={active}
+                  className={`min-h-[40px] px-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    active
+                      ? 'bg-emerald-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {speedLabelForPreset(preset)}
+                </button>
+              );
+            })}
+          </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+            {matchSpeedSettings.preset === 'slow'
+              ? t('match.speedSlowHint')
+              : matchSpeedSettings.preset === 'normal'
+                ? t('match.speedNormalHint')
+                : matchSpeedSettings.preset === 'fast'
+                  ? t('match.speedFastHint')
+                  : t('match.speedCustomHint', {
+                      sec: (matchSpeedSettings.customMsPerMinute / 1000).toFixed(2),
+                    })}
+          </p>
+
+          {matchSpeedSettings.preset === 'custom' && (
+            <div className="pt-1 space-y-1">
+              <input
+                type="range"
+                min={MIN_CUSTOM_SPEED_MS}
+                max={MAX_CUSTOM_SPEED_MS}
+                step={40}
+                value={customSliderValue}
+                aria-label={t('match.customSpeedSliderAria')}
+                onChange={(e) => handleCustomSliderChange(Number(e.target.value))}
+                className="w-full accent-emerald-600 cursor-pointer h-2"
+              />
+              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span>{t('match.customSlower')}</span>
+                <span>{t('match.customFaster')}</span>
+              </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -496,11 +649,11 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
 
             <button
               type="button"
-              onClick={() => setSpeedMs((s) => (s === 280 ? 85 : 280))}
+              onClick={handleCycleSpeedPreset}
               className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
             >
               <FastForward className="w-4 h-4" aria-hidden="true" />
-              <span>{speedMs === 280 ? t('match.speed1x') : t('match.speed3x')}</span>
+              <span>{speedLabelForPreset(matchSpeedSettings.preset)}</span>
             </button>
 
             <button

@@ -14,6 +14,14 @@ export type LeagueId =
   | 'liga-portugal'
   | 'super-lig';
 
+export type RetirementStatus =
+  | 'active'
+  | 'considering'
+  | 'one_more_season'
+  | 'retiring_end_of_season';
+
+export type PlayerPersonality = 'driven' | 'loyal' | 'balanced' | 'relaxed';
+
 export interface Player {
   id: string;
   name: string;
@@ -32,6 +40,25 @@ export interface Player {
   monthsAtClub: number;
   /** Squad shirt number (1..99), unique among active players & never a retired number */
   shirtNumber: number;
+  /** Highest career overall rating used to measure decline vs peak performance */
+  peakRating?: number;
+  /** Physical condition / longevity score (1..100) */
+  fitness?: number;
+  /** Competitive drive (1..100) */
+  ambition?: number;
+  /** Current desire to keep playing (1..100) */
+  motivation?: number;
+  /** Personality archetype influencing retirement timing */
+  personality?: PlayerPersonality;
+  /** Cumulative career totals preserved through seasons and into retirement */
+  careerAppearances?: number;
+  careerGoals?: number;
+  careerAssists?: number;
+  careerTrophies?: number;
+  /** Current retirement decision status */
+  retirementStatus?: RetirementStatus;
+  /** Season in which the player announced retirement or considering status */
+  retirementAnnouncementSeason?: number;
 }
 
 export interface BoardObjective {
@@ -220,6 +247,44 @@ export interface HallOfFameEntry {
   achievements: string[];
   inductedSeason?: number;
   inductedByUser?: boolean;
+  legendaryRecognition?: boolean;
+  retiredFromCareer?: boolean;
+}
+
+export interface RetirementNotification {
+  id: string;
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  age: number;
+  rating: number;
+  peakRating: number;
+  status: 'considering' | 'one_more_season' | 'retiring_end_of_season';
+  performanceRatio: number;
+  season: number;
+  matchday: number;
+}
+
+export interface RetiredPlayerRecord {
+  id: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  position: Position;
+  role: string;
+  nationality: string;
+  shirtNumber: number;
+  retiredAge: number;
+  retiredSeason: number;
+  peakRating: number;
+  finalRating: number;
+  careerAppearances: number;
+  careerGoals: number;
+  careerAssists: number;
+  careerTrophies: number;
+  hallOfFameInducted: boolean;
+  legendaryRecognition: boolean;
 }
 
 export interface ClubManagementState {
@@ -284,14 +349,21 @@ export interface CareerState {
   hallOfFame: Record<string, HallOfFameEntry[]>;
   retiredNumbers: Record<string, number[]>;
   trophiesWon: number;
+  retirementNotifications?: RetirementNotification[];
+  retiredPlayers?: RetiredPlayerRecord[];
 }
 
 export interface AudioSettings {
   muted: boolean;
   crowd: number;
-  commentary: number;
-  announcer: number;
   referee: number;
+  players: number;
   sfx: number;
-  music: number;
+}
+
+export type MatchSpeedPreset = 'slow' | 'normal' | 'fast' | 'custom';
+
+export interface MatchSpeedSettings {
+  preset: MatchSpeedPreset;
+  customMsPerMinute: number;
 }

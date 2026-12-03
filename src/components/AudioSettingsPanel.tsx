@@ -1,11 +1,9 @@
 import React from 'react';
 import {
   Bell,
-  Megaphone,
-  Mic,
-  Music,
   Play,
   RotateCcw,
+  UserRound,
   Users,
   Volume2,
   VolumeX,
@@ -40,34 +38,22 @@ const CHANNELS: ChannelMeta[] = [
     icon: Users,
   },
   {
-    key: 'commentary',
-    labelKey: 'audio.chCommentary',
-    hintKey: 'audio.chCommentaryHint',
-    icon: Mic,
-  },
-  {
-    key: 'announcer',
-    labelKey: 'audio.chAnnouncer',
-    hintKey: 'audio.chAnnouncerHint',
-    icon: Megaphone,
-  },
-  {
     key: 'referee',
     labelKey: 'audio.chReferee',
     hintKey: 'audio.chRefereeHint',
     icon: Bell,
   },
   {
+    key: 'players',
+    labelKey: 'audio.chPlayers',
+    hintKey: 'audio.chPlayersHint',
+    icon: UserRound,
+  },
+  {
     key: 'sfx',
     labelKey: 'audio.chSfx',
     hintKey: 'audio.chSfxHint',
     icon: Zap,
-  },
-  {
-    key: 'music',
-    labelKey: 'audio.chMusic',
-    hintKey: 'audio.chMusicHint',
-    icon: Music,
   },
 ];
 

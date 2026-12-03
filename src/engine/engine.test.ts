@@ -49,6 +49,16 @@ import {
   computeGoalSituationTag,
 } from './commentary';
 import {
+  CommentaryQueueManager,
+  DEFAULT_MATCH_SPEED_SETTINGS,
+  estimateSpeechDurationMs,
+  getAdaptiveTickDelayMs,
+  getEventCommentaryPriority,
+  normalizeMatchSpeedSettings,
+  resolveMatchSpeedConfig,
+  shouldSpeakEventAtSpeed,
+} from './commentarySync';
+import {
   EN_DICT,
   FA_DICT,
   formatFormLetter,
@@ -59,14 +69,24 @@ import {
   translateObjective,
 } from './i18n';
 import {
+  computePerformanceRatio,
+  computeRetirementInclination,
+  createIconicVeteranPlayer,
+  ensurePlayerCareerProfile,
+  evaluatePlayerRetirementDecision,
+  processEndOfSeasonRetirements,
+  processMidSeasonRetirementCheck,
+  shouldInductRetiredPlayerToHallOfFame,
+} from './retirement';
+import { generateWeeklyMarket } from './season';
+import {
+  CrowdVariationTracker,
   DEFAULT_AUDIO_SETTINGS,
   deriveAudioCuesForEvent,
   getChantStyleForLeague,
   getMatchAtmosphereProfile,
-  getSpeechDynamicsForEvent,
   isClubDerby,
   normalizeAudioSettings,
-  selectMaleBroadcastVoice,
 } from './stadiumAudioLogic';
 import { buildTeamProfileSummary, getClubHistoricalMeta } from './teamProfiles';
 
@@ -432,20 +452,31 @@ test('real-world sponsor tiers, 1-3 season terms, and end-of-season objective pa
   assert.equal(deal.state.clubs['rma'].budget, budgetBefore + offer3.signingBonus);
 });
 
-test('stadium audio settings normalization, derby/decider atmosphere, and home vs away crowd reactions', () => {
+test('pure stadium audio settings, derby/final atmosphere, home vs away reactions, and non-repetitive crowd variations', () => {
+  // AudioSettings has exactly 4 independent volume channels + muted (no commentary, announcer, music)
   const norm = normalizeAudioSettings({
     muted: true,
     crowd: 140,
-    commentary: -15,
-    announcer: 52.6,
+    referee: -15,
+    players: 52.6,
   });
+  assert.deepEqual(Object.keys(norm).sort(), ['crowd', 'muted', 'players', 'referee', 'sfx']);
   assert.equal(norm.muted, true);
   assert.equal(norm.crowd, 100);
-  assert.equal(norm.commentary, 0);
-  assert.equal(norm.announcer, 53);
-  assert.equal(norm.referee, DEFAULT_AUDIO_SETTINGS.referee);
+  assert.equal(norm.referee, 0);
+  assert.equal(norm.players, 53);
   assert.equal(norm.sfx, DEFAULT_AUDIO_SETTINGS.sfx);
-  assert.equal(norm.music, DEFAULT_AUDIO_SETTINGS.music);
+
+  // CrowdVariationTracker never repeats the same variation back-to-back
+  const tracker = new CrowdVariationTracker();
+  const rng = makeSeededRng(77);
+  let prev = -1;
+  for (let i = 0; i < 20; i++) {
+    const next = tracker.pick('chant-home', 3, rng);
+    assert.ok(next >= 0 && next < 3);
+    assert.notEqual(next, prev, 'Crowd variations must not repeat immediately');
+    prev = next;
+  }
 
   // Derby & chant styles across leagues
   assert.equal(isClubDerby('ars', 'tot'), true);
@@ -513,14 +544,18 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     },
   ];
 
-  // Late-season title derby boosts atmosphere
+  // Late-season title derby & championship final boost atmosphere
   const derbyProfile = getMatchAtmosphereProfile(ars, tot, 'ars', standings, 16, 18);
+  const finalProfile = getMatchAtmosphereProfile(ars, whu, 'ars', standings, 18, 18);
   const calmProfile = getMatchAtmosphereProfile(whu, tot, 'whu', standings, 2, 18);
   assert.equal(derbyProfile.isDerby, true);
   assert.equal(derbyProfile.isDecider, true);
+  assert.equal(finalProfile.isFinal, true);
   assert.equal(derbyProfile.userVenue, 'home');
   assert.equal(derbyProfile.atmosphereLabel, 'Electric Title Derby');
+  assert.equal(finalProfile.atmosphereLabel, 'Championship Final Atmosphere');
   assert.ok(derbyProfile.intensityBase > calmProfile.intensityBase);
+  assert.ok(finalProfile.intensityBase > calmProfile.intensityBase);
 
   const mockMatch = createLiveMatch(
     {
@@ -542,7 +577,7 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     tot
   );
 
-  // Home goal when user is home -> loud celebration
+  // Home goal -> loud celebration + player celebrations + home chants (NO PA chime, NO music, NO speech text)
   const homeGoalPlan = deriveAudioCuesForEvent(
     { minute: 22, type: 'goal', teamId: 'ars', playerName: 'Bukayo Saka', text: 'Goal!' },
     mockMatch,
@@ -553,9 +588,12 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
   assert.equal(homeGoalPlan.crowdReaction, 'home-explode');
   assert.equal(homeGoalPlan.crowdEnergy, 1.0);
   assert.ok(homeGoalPlan.cues.includes('goal-home'));
-  assert.ok(homeGoalPlan.cues.includes('pa-goal'));
+  assert.ok(homeGoalPlan.cues.includes('player-celebrate'));
+  assert.ok(homeGoalPlan.cues.includes('ball-kick'));
+  assert.equal('announcerText' in homeGoalPlan, false);
+  assert.equal('commentaryText' in homeGoalPlan, false);
 
-  // Away goal when user is home -> quiet shock
+  // Away goal when user is home -> quiet shock + crowd shock & boos
   const opponentGoalAtHome = deriveAudioCuesForEvent(
     { minute: 38, type: 'goal', teamId: 'tot', playerName: 'Son', text: 'Goal!' },
     mockMatch,
@@ -565,6 +603,7 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
   );
   assert.equal(opponentGoalAtHome.crowdReaction, 'quiet-shock');
   assert.ok(opponentGoalAtHome.crowdEnergy < 0.5);
+  assert.ok(opponentGoalAtHome.cues.includes('crowd-shock'));
 
   // Away match: user plays away at rival stadium
   const awayProfile = getMatchAtmosphereProfile(tot, ars, 'ars', standings, 16, 18);
@@ -589,7 +628,7 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     ars
   );
 
-  // User scores away -> away-roar
+  // User scores away -> away-roar + away chants + player celebration
   const userAwayGoal = deriveAudioCuesForEvent(
     { minute: 65, type: 'goal', teamId: 'ars', playerName: 'Bukayo Saka', text: 'Goal!' },
     awayMatch,
@@ -598,9 +637,12 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     awayProfile
   );
   assert.equal(userAwayGoal.crowdReaction, 'away-roar');
+  assert.ok(userAwayGoal.cues.includes('goal-away'));
+  assert.ok(userAwayGoal.cues.includes('crowd-chant-away'));
+  assert.ok(userAwayGoal.cues.includes('player-celebrate'));
   assert.ok(userAwayGoal.statusMoodText.toLowerCase().includes('away section'));
 
-  // Away win full-time -> away supporters celebrate amidst home boos
+  // Away win full-time -> away supporters celebrate amidst home boos (no musical fanfare)
   const awayWinState = { ...awayMatch, minute: 90, finished: true, homeGoals: 1, awayGoals: 2 };
   const awayWinFT = deriveAudioCuesForEvent(
     { minute: 90, type: 'fulltime', text: 'FT' },
@@ -611,10 +653,11 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
   );
   assert.equal(awayWinFT.crowdReaction, 'away-victory');
   assert.ok(awayWinFT.cues.includes('whistle-fulltime'));
-  assert.ok(awayWinFT.cues.includes('victory-fanfare'));
+  assert.ok(awayWinFT.cues.includes('crowd-victory'));
+  assert.ok(awayWinFT.cues.includes('player-celebrate'));
   assert.ok(awayWinFT.cues.includes('crowd-boo'));
 
-  // Penalty, substitution, corner, woodwork, halftime whistles
+  // Penalty, substitution, corner, miss, woodwork, yellow card cues
   const penPlan = deriveAudioCuesForEvent(
     { minute: 70, type: 'penalty', teamId: 'ars', text: 'Penalty!' },
     awayMatch,
@@ -623,6 +666,8 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     awayProfile
   );
   assert.ok(penPlan.cues.includes('whistle-penalty'));
+  assert.ok(penPlan.cues.includes('player-protest'));
+  assert.ok(penPlan.cues.includes('crowd-anticipation'));
 
   const subPlan = deriveAudioCuesForEvent(
     { minute: 76, type: 'substitution', teamId: 'ars', playerName: 'Trossard', text: 'Sub' },
@@ -631,8 +676,28 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     ars,
     awayProfile
   );
-  assert.ok(subPlan.cues.includes('pa-sub'));
-  assert.ok(subPlan.announcerText?.includes('Trossard'));
+  assert.ok(subPlan.cues.includes('player-call'));
+  assert.ok(subPlan.cues.includes('crowd-chant-away'));
+
+  const cornerPlan = deriveAudioCuesForEvent(
+    { minute: 58, type: 'corner', teamId: 'tot', text: 'Corner' },
+    awayMatch,
+    tot,
+    ars,
+    awayProfile
+  );
+  assert.ok(cornerPlan.cues.includes('crowd-anticipation'));
+  assert.ok(cornerPlan.cues.includes('ball-kick'));
+
+  const missPlan = deriveAudioCuesForEvent(
+    { minute: 44, type: 'miss', teamId: 'tot', text: 'Miss' },
+    awayMatch,
+    tot,
+    ars,
+    awayProfile
+  );
+  assert.ok(missPlan.cues.includes('shot-miss'));
+  assert.ok(missPlan.cues.includes('crowd-gasp'));
 
   const woodPlan = deriveAudioCuesForEvent(
     { minute: 51, type: 'woodwork', teamId: 'tot', text: 'Post!' },
@@ -642,6 +707,7 @@ test('stadium audio settings normalization, derby/decider atmosphere, and home v
     awayProfile
   );
   assert.ok(woodPlan.cues.includes('shot-woodwork'));
+  assert.ok(woodPlan.cues.includes('crowd-gasp'));
 });
 
 test('team profile engine covers all 60 clubs, positional leaders, squad stats, and match form', () => {
@@ -733,7 +799,7 @@ test('i18n dictionaries maintain full en/fa key parity, interpolation, and domai
   assert.equal(translateAtmosphereLabel('Electric Title Derby', 'fa'), 'دربی سرنوشت‌ساز قهرمانی');
 });
 
-test('bilingual broadcast commentary and Persian/English speech cues adapt to match context', () => {
+test('bilingual match event descriptions and Persian stadium atmosphere status text work cleanly', () => {
   assert.equal(computeGoalSituationTag(12, true, 1, 0, false), 'opener');
   assert.equal(computeGoalSituationTag(44, false, 1, 1, false), 'equalizer');
   assert.equal(computeGoalSituationTag(87, true, 2, 1, false), 'late-winner');
@@ -760,29 +826,14 @@ test('bilingual broadcast commentary and Persian/English speech cues adapt to ma
   assert.ok(enLine.includes('Bukayo Saka'));
   assert.ok(faLine.includes('Bukayo Saka'));
   assert.notEqual(enLine, faLine);
-  assert.ok(/[\u0600-\u06FF]/.test(faLine), 'Persian commentary must include Persian script');
+  assert.ok(/[\u0600-\u06FF]/.test(faLine), 'Persian event feed must include Persian script');
 
   const enSpoken = buildSpokenCommentaryLine(goalEvent, ars, tot, 'en');
   const faSpoken = buildSpokenCommentaryLine(goalEvent, ars, tot, 'fa');
   assert.ok(enSpoken && enSpoken.length > 5);
   assert.ok(faSpoken && /[\u0600-\u06FF]/.test(faSpoken));
 
-  // Male voice selector prioritizes male en-GB / fa-IR voices over female voices
-  const sampleVoices = [
-    { name: 'Google US English Female', lang: 'en-US' },
-    { name: 'Microsoft Daniel Online (Natural)', lang: 'en-GB' },
-    { name: 'Microsoft Dilara Online', lang: 'fa-IR' },
-    { name: 'Microsoft Farid Online (Natural)', lang: 'fa-IR' },
-  ];
-  assert.equal(selectMaleBroadcastVoice(sampleVoices, 'en')?.name, 'Microsoft Daniel Online (Natural)');
-  assert.equal(selectMaleBroadcastVoice(sampleVoices, 'fa')?.name, 'Microsoft Farid Online (Natural)');
-
-  // Late drama goal increases speech rate over routine goal
-  const normalGoalDyn = getSpeechDynamicsForEvent('goal', 'fa', true, false);
-  const lateGoalDyn = getSpeechDynamicsForEvent('goal', 'fa', true, true);
-  assert.ok(lateGoalDyn.rate > normalGoalDyn.rate);
-
-  // Persian audio plan returns Persian status mood, announcer text, and commentary text
+  // Persian audio plan returns Persian stadium status mood with pure stadium cues (no voice/PA text)
   const profile = getMatchAtmosphereProfile(ars, tot, 'ars', [], 16, 18);
   const mockMatch = createLiveMatch(
     {
@@ -805,9 +856,232 @@ test('bilingual broadcast commentary and Persian/English speech cues adapt to ma
   );
   const faPlan = deriveAudioCuesForEvent(goalEvent, mockMatch, ars, tot, profile, 'fa');
   assert.ok(/[\u0600-\u06FF]/.test(faPlan.statusMoodText));
-  assert.ok(faPlan.announcerText && /[\u0600-\u06FF]/.test(faPlan.announcerText));
-  assert.ok(faPlan.commentaryText && /[\u0600-\u06FF]/.test(faPlan.commentaryText));
+  assert.ok(faPlan.cues.includes('goal-home'));
+  assert.ok(faPlan.cues.includes('player-celebrate'));
 });
+
+test('dynamic player retirement respects performance, fitness, ambition (Ronaldo/Messi) and HOF induction', () => {
+  // Iconic longevity examples: Cristiano Ronaldo (40) & Lionel Messi (38) are NOT auto-forced to retire
+  const ronaldo = createIconicVeteranPlayer('ronaldo');
+  const messi = createIconicVeteranPlayer('messi');
+
+  const ronaldoPerf = computePerformanceRatio(ronaldo);
+  const messiPerf = computePerformanceRatio(messi);
+  assert.ok(ronaldoPerf >= 0.75, `Ronaldo performance ratio should stay high (got ${ronaldoPerf})`);
+  assert.ok(messiPerf >= 0.75, `Messi performance ratio should stay high (got ${messiPerf})`);
+
+  const ronaldoInc = computeRetirementInclination(ronaldo);
+  const messiInc = computeRetirementInclination(messi);
+  assert.ok(ronaldoInc.probability < 0.25, `Ronaldo inclination should stay low (${ronaldoInc.probability})`);
+  assert.ok(messiInc.probability < 0.2, `Messi inclination should stay low (${messiInc.probability})`);
+
+  // With a typical roll (0.5), both Ronaldo and Messi keep playing rather than forced retirement
+  const ronaldoEval = evaluatePlayerRetirementDecision(ronaldo, 1, true, () => 0.5);
+  const messiEval = evaluatePlayerRetirementDecision(messi, 1, true, () => 0.5);
+  assert.notEqual(ronaldoEval.nextStatus, 'retiring_end_of_season');
+  assert.notEqual(messiEval.nextStatus, 'retiring_end_of_season');
+
+  // Same-age veteran whose performance dropped below 50% of peak has sharply higher retirement likelihood
+  const declinedVeteran = ensurePlayerCareerProfile({
+    ...ronaldo,
+    id: 'vet-declined',
+    name: 'Declined Veteran',
+    age: 37,
+    rating: 68,
+    peakRating: 88,
+    fitness: 45,
+    ambition: 55,
+    motivation: 48,
+    personality: 'relaxed',
+  });
+  const declinedPerf = computePerformanceRatio(declinedVeteran);
+  assert.ok(declinedPerf < 0.5, `Expected <50% performance ratio, got ${declinedPerf}`);
+  const declinedInc = computeRetirementInclination(declinedVeteran);
+  assert.ok(
+    declinedInc.probability > 0.65 && declinedInc.probability < 1.0,
+    `Declined veteran should have high but non-forced retirement chance (${declinedInc.probability})`
+  );
+
+  // Voluntary retirement while still performing well is possible for an accomplished balanced veteran
+  const highNoteVeteran = ensurePlayerCareerProfile({
+    ...messi,
+    id: 'vet-highnote',
+    name: 'Accomplished Veteran',
+    age: 37,
+    rating: 85,
+    peakRating: 89,
+    fitness: 82,
+    ambition: 75,
+    motivation: 72,
+    personality: 'relaxed',
+    careerTrophies: 14,
+  });
+  const highNoteInc = computeRetirementInclination(highNoteVeteran);
+  assert.equal(highNoteInc.voluntaryHighNote, true);
+  assert.ok(highNoteInc.probability > 0.15);
+
+  // Mid-season check emits notifications when a veteran starts considering or announces retirement
+  const rng = makeSeededRng(2027);
+  let career = createNewCareer('la-liga', 'rma', rng);
+  career.clubs['rma'].squad[10] = {
+    ...declinedVeteran,
+    id: 'rma-declined-vet',
+    shirtNumber: 19,
+  };
+  const leagueIds = new Set(getClubsForLeague(career.clubs, 'la-liga').map((c) => c.id));
+  const midCheck = processMidSeasonRetirementCheck(
+    career.clubs,
+    'rma',
+    leagueIds,
+    [],
+    1,
+    10,
+    () => 0.1
+  );
+  assert.ok(
+    midCheck.notifications.some((n) => n.playerName === 'Declined Veteran'),
+    'Mid-season retirement check should emit notification for retiring/considering veteran'
+  );
+
+  // End-of-season retirement removes retired legend from active squad, preserves stats, inducts into HOF, and excludes from market
+  const retiringLegend = ensurePlayerCareerProfile({
+    ...ronaldo,
+    id: 'rma-cr7-legend',
+    name: 'Cristiano Ronaldo',
+    appearances: 18,
+    goals: 16,
+    assists: 5,
+    monthsAtClub: 24,
+    shirtNumber: 77,
+    retirementStatus: 'retiring_end_of_season',
+  });
+  career.clubs['rma'].squad = [...career.clubs['rma'].squad, retiringLegend];
+
+  const hofDecision = shouldInductRetiredPlayerToHallOfFame(retiringLegend);
+  assert.equal(hofDecision.induct, true);
+  assert.equal(hofDecision.legendaryRecognition, true);
+
+  const eos = processEndOfSeasonRetirements(career, 'rma', rng);
+  assert.ok(
+    eos.clubs['rma'].squad.every((p) => p.name !== 'Cristiano Ronaldo'),
+    'Retired player must be removed from active squad'
+  );
+  const retRecord = eos.retiredPlayers.find((r) => r.playerName === 'Cristiano Ronaldo')!;
+  assert.ok(retRecord, 'Retired player record must be preserved');
+  assert.equal(retRecord.hallOfFameInducted, true);
+  assert.equal(retRecord.legendaryRecognition, true);
+  assert.equal(retRecord.careerGoals, ronaldo.careerGoals! + 16);
+  assert.equal(retRecord.careerTrophies, ronaldo.careerTrophies! + 1);
+
+  const hofEntry = eos.hallOfFame['rma'].find((e) => e.playerName === 'Cristiano Ronaldo');
+  assert.ok(hofEntry, 'Deserving retired legend must be added to club Hall of Fame');
+  assert.equal(hofEntry?.legendaryRecognition, true);
+
+  // Retired players must never reappear in transfer market
+  const retiredSet = new Set(eos.retiredPlayers.map((r) => r.playerName));
+  for (let w = 1; w <= 8; w++) {
+    const market = generateWeeklyMarket(eos.clubs, 'rma', w, 2, rng, retiredSet);
+    assert.ok(
+      market.every((t) => !retiredSet.has(t.player.name)),
+      'Retired player must never appear in transfer market'
+    );
+  }
+});
+
+test('match speed presets and smart commentary synchronization prevent overlaps and stale lag', () => {
+  // Preset configs & custom clamping
+  const slowCfg = resolveMatchSpeedConfig({ preset: 'slow', customMsPerMinute: 680 });
+  const normalCfg = resolveMatchSpeedConfig(DEFAULT_MATCH_SPEED_SETTINGS);
+  const fastCfg = resolveMatchSpeedConfig({ preset: 'fast', customMsPerMinute: 680 });
+  const customClamped = normalizeMatchSpeedSettings({ preset: 'custom', customMsPerMinute: 50 });
+
+  assert.ok(slowCfg.baseMsPerMinute > normalCfg.baseMsPerMinute);
+  assert.ok(normalCfg.baseMsPerMinute > fastCfg.baseMsPerMinute);
+  assert.equal(customClamped.customMsPerMinute, 220);
+
+  // Speed-aware event filtering
+  assert.equal(shouldSpeakEventAtSpeed('pass', { preset: 'slow', customMsPerMinute: 680 }), true);
+  assert.equal(shouldSpeakEventAtSpeed('pass', { preset: 'fast', customMsPerMinute: 680 }), false);
+  assert.equal(shouldSpeakEventAtSpeed('goal', { preset: 'fast', customMsPerMinute: 680 }), true);
+  assert.equal(shouldSpeakEventAtSpeed('penalty', { preset: 'fast', customMsPerMinute: 680 }), true);
+
+  // Priority ranking
+  assert.ok(getEventCommentaryPriority('goal') > getEventCommentaryPriority('save'));
+  assert.ok(getEventCommentaryPriority('save') > getEventCommentaryPriority('corner'));
+  assert.ok(getEventCommentaryPriority('corner') > getEventCommentaryPriority('pass'));
+
+  // Queue manager: prevents overlap, interrupts minor chatter for goals, queues close high-priority events, drops stale lines
+  const q = new CommentaryQueueManager();
+  const passItem = {
+    id: '1',
+    text: 'Composed passing move.',
+    channel: 'commentary' as const,
+    rate: 1.0,
+    pitch: 0.9,
+    priority: 0,
+    energyGain: 0.8,
+    minute: 20,
+    estimatedDurationMs: estimateSpeechDurationMs('Composed passing move.', 1.0, 'en'),
+  };
+  const goalItem = {
+    id: '2',
+    text: 'Goal! Brilliant strike!',
+    channel: 'commentary' as const,
+    rate: 1.1,
+    pitch: 0.96,
+    priority: 3,
+    energyGain: 1.0,
+    minute: 20,
+    estimatedDurationMs: estimateSpeechDurationMs('Goal! Brilliant strike!', 1.1, 'en'),
+  };
+  const penaltyItem = {
+    id: '3',
+    text: 'Penalty kick awarded!',
+    channel: 'commentary' as const,
+    rate: 1.08,
+    pitch: 0.95,
+    priority: 3,
+    energyGain: 0.98,
+    minute: 21,
+    estimatedDurationMs: estimateSpeechDurationMs('Penalty kick awarded!', 1.08, 'en'),
+  };
+
+  assert.equal(q.enqueue(passItem, 20).action, 'play_now');
+  assert.equal(q.enqueue(goalItem, 20).action, 'interrupt');
+  assert.equal(q.enqueue(penaltyItem, 21).action, 'queued');
+  assert.equal(q.getQueueLength(), 1);
+
+  // Low-priority pass dropped while critical goal is active
+  assert.equal(q.enqueue({ ...passItem, id: '4', minute: 21 }, 21).action, 'dropped');
+
+  // Finishing goal pops queued penalty cleanly
+  q.markFinished();
+  assert.equal(q.popNext(22)?.id, '3');
+
+  // Stale pruning ensures commentary never falls far behind match clock
+  q.enqueue({ ...passItem, id: '5', priority: 2, minute: 30 }, 30);
+  q.markFinished();
+  assert.equal(q.popNext(40), null);
+
+  // Adaptive tick timing grants goals significantly more breathing room than quiet minutes
+  const quietDelay = getAdaptiveTickDelayMs({
+    speedSettings: DEFAULT_MATCH_SPEED_SETTINGS,
+    isCommentaryActive: false,
+    estimatedRemainingSpeechMs: 0,
+    queuedCommentaryCount: 0,
+    audioMutedOrSilent: false,
+  });
+  const goalDelay = getAdaptiveTickDelayMs({
+    speedSettings: DEFAULT_MATCH_SPEED_SETTINGS,
+    latestEventType: 'goal',
+    isCommentaryActive: true,
+    estimatedRemainingSpeechMs: 1800,
+    queuedCommentaryCount: 0,
+    audioMutedOrSilent: false,
+  });
+  assert.ok(goalDelay > quietDelay * 2, `Expected goalDelay (${goalDelay}) > 2x quietDelay (${quietDelay})`);
+});
+
 
 
 

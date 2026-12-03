@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Award, Briefcase, ShieldAlert, Trophy } from 'lucide-react';
+import { ArrowRight, Award, Briefcase, Clock, ShieldAlert, Trophy } from 'lucide-react';
 import { createInitialClubManagement } from '../engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from '../engine/data';
 import { formatRankOrdinal, translateLeagueName, translateObjective } from '../engine/i18n';
@@ -40,6 +40,10 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
   const sponsorMet =
     userRow.rank <= activeSponsor.targetMaxRank && activeSponsor.seasonsRemaining > 0;
   const sponsorPayout = sponsorMet ? activeSponsor.objectiveBonus : 0;
+
+  const veteranDecisions = userClub.squad.filter(
+    (p) => p.retirementStatus && p.retirementStatus !== 'active'
+  );
 
   return (
     <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-5">
@@ -170,6 +174,45 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
         </div>
         <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{board.summary}</p>
       </div>
+
+      {/* End-of-Season Retirements & Veteran Decisions */}
+      {veteranDecisions.length > 0 && (
+        <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2.5">
+          <div className="flex items-center gap-2 font-semibold text-sm">
+            <Clock className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+            <span>{t('retire.seasonEndTitle')}</span>
+          </div>
+          <div className="space-y-2">
+            {veteranDecisions.map((p) => (
+              <div key={p.id} className="text-xs space-y-0.5">
+                <div className="flex items-center justify-between gap-2 font-semibold">
+                  <span className="truncate">
+                    #{p.shirtNumber} {p.name} ({t('setup.ageUnit', { age: p.age })})
+                  </span>
+                  <span className="font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
+                    {p.rating} {t('setup.ovr')}
+                  </span>
+                </div>
+                <p
+                  className={
+                    p.retirementStatus === 'retiring_end_of_season'
+                      ? 'text-rose-600 dark:text-rose-400 font-medium'
+                      : p.retirementStatus === 'one_more_season'
+                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                        : 'text-amber-600 dark:text-amber-400 font-medium'
+                  }
+                >
+                  {p.retirementStatus === 'retiring_end_of_season'
+                    ? t('retire.retiringAfterSeason', { season: career.season })
+                    : p.retirementStatus === 'one_more_season'
+                      ? t('retire.continuingNextSeason')
+                      : t('retire.considering')}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Actions */}
       <div className="space-y-2.5 pt-1">

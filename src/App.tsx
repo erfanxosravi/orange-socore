@@ -42,10 +42,12 @@ import {
   loadAudioSettings,
   loadCareer,
   loadLanguage,
+  loadMatchSpeedSettings,
   loadTheme,
   saveAudioSettings,
   saveCareer,
   saveLanguage,
+  saveMatchSpeedSettings,
   saveTheme,
 } from './engine/storage';
 import type {
@@ -55,6 +57,7 @@ import type {
   Club,
   LeagueId,
   LiveMatchState,
+  MatchSpeedSettings,
   SponsorId,
   TicketPriceTier,
 } from './engine/types';
@@ -90,6 +93,9 @@ export default function App() {
   const [needsLanguagePick, setNeedsLanguagePick] = useState<boolean>(initialLangSetup.needsPick);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => loadAudioSettings());
+  const [matchSpeedSettings, setMatchSpeedSettings] = useState<MatchSpeedSettings>(() =>
+    loadMatchSpeedSettings()
+  );
   const [savedCareer, setSavedCareer] = useState<CareerState | null>(() => loadCareer());
   const [career, setCareer] = useState<CareerState | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -132,7 +138,6 @@ export default function App() {
       language === 'fa'
         ? 'تاچ‌لاین ۲۶ — شبیه‌ساز مربیگری فوتبال'
         : 'Touchline 26 — Football Career Manager';
-    stadiumAudio.setLanguage(language);
     if (!needsLanguagePick) {
       saveLanguage(language);
     }
@@ -166,6 +171,11 @@ export default function App() {
     saveAudioSettings(audioSettings);
     stadiumAudio.updateSettings(audioSettings);
   }, [audioSettings]);
+
+  // Persist MatchSpeedSettings
+  useEffect(() => {
+    saveMatchSpeedSettings(matchSpeedSettings);
+  }, [matchSpeedSettings]);
 
   const currentStandings = useMemo(() => {
     if (!career) return [];
@@ -448,7 +458,9 @@ export default function App() {
                 userClubId={userClub.id}
                 standings={currentStandings}
                 audioSettings={audioSettings}
+                matchSpeedSettings={matchSpeedSettings}
                 onUpdateAudioSettings={handleUpdateAudioSettings}
+                onUpdateMatchSpeedSettings={setMatchSpeedSettings}
                 onFinishMatchday={handleFinishMatchday}
               />
             ) : showSeasonEnd && career.seasonComplete ? (

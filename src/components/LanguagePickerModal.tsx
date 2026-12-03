@@ -41,7 +41,7 @@ export const LanguagePickerModal: React.FC<LanguagePickerModalProps> = ({ onSele
                 English
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                LTR layout · English commentary &amp; menus
+                LTR layout · English match events &amp; menus
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 font-mono-num text-xs font-bold shrink-0">
@@ -61,7 +61,7 @@ export const LanguagePickerModal: React.FC<LanguagePickerModalProps> = ({ onSele
                 فارسی (Persian)
               </div>
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                چیدمان راست‌به‌چپ · گزارش زنده و منوهای فارسی
+                چیدمان راست‌به‌چپ · رویدادهای زنده و منوهای فارسی
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 text-xs font-bold shrink-0">

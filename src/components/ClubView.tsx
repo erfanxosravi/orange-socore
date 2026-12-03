@@ -983,7 +983,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
         <AudioSettingsPanel
           settings={audioSettings}
           onChange={onUpdateAudioSettings}
-          onTestSound={() => stadiumAudio.playPreviewGoalCelebration(audioSettings)}
+          onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
         />
       )}
     </div>

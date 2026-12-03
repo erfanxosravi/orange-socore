@@ -132,6 +132,23 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
               </span>
               {outOfPos ? ` · ${t('tactics.fit', { eff: posEff })}` : ''}
             </div>
+            {player.retirementStatus && player.retirementStatus !== 'active' && (
+              <div
+                className={`text-[11px] font-semibold mt-0.5 truncate ${
+                  player.retirementStatus === 'retiring_end_of_season'
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : player.retirementStatus === 'one_more_season'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-amber-600 dark:text-amber-400'
+                }`}
+              >
+                {player.retirementStatus === 'retiring_end_of_season'
+                  ? t('retire.tagRetiring')
+                  : player.retirementStatus === 'one_more_season'
+                    ? t('retire.tagOneMore')
+                    : t('retire.tagConsidering')}
+              </div>
+            )}
           </div>
         </div>
 

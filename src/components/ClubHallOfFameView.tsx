@@ -21,6 +21,9 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
   const [tab, setTab] = useState<'legends' | 'induct'>('legends');
 
   const legends: HallOfFameEntry[] = career.hallOfFame?.[userClub.id] ?? [];
+  const retiredClubPlayers = (career.retiredPlayers ?? []).filter(
+    (r) => r.clubId === userClub.id
+  );
   const retiredNumbers: number[] = [...(career.retiredNumbers?.[userClub.id] ?? [])].sort(
     (a, b) => a - b
   );
@@ -144,6 +147,12 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                       <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                         {entry.role} · {entry.nationality} · {entry.era}
                       </div>
+                      {entry.legendaryRecognition && (
+                        <div className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1 mt-0.5">
+                          <Star className="w-3 h-3 fill-current" aria-hidden="true" />
+                          <span>{t('retire.legendaryBadge')}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                   <span className="font-mono-num text-xs font-bold text-amber-600 dark:text-amber-400 shrink-0">
@@ -210,6 +219,44 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
               </article>
             );
           })}
+
+          {retiredClubPlayers.length > 0 && (
+            <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <h3 className="font-semibold text-sm">{t('retire.retiredLegendsTitle')}</h3>
+                <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+                  {retiredClubPlayers.length}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {retiredClubPlayers.map((rec) => (
+                  <div key={rec.id} className="px-4 py-3 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-sm truncate">
+                        #{rec.shirtNumber} {rec.playerName}
+                      </span>
+                      <span className="text-[11px] font-mono-num text-amber-600 dark:text-amber-400 shrink-0">
+                        {t('hof.peak', { ovr: rec.peakRating })}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {t('retire.retiredAgeSeason', {
+                        age: rec.retiredAge,
+                        season: rec.retiredSeason,
+                      })}{' '}
+                      ·{' '}
+                      {t('prof.legendStats', {
+                        apps: rec.careerAppearances,
+                        goals: rec.careerGoals,
+                        assists: rec.careerAssists,
+                        trophies: rec.careerTrophies,
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">

@@ -1,0 +1,320 @@
+import type {
+  AppLanguage,
+  MatchEventType,
+  MatchSpeedPreset,
+  MatchSpeedSettings,
+} from './types';
+
+export interface MatchSpeedConfig {
+  preset: MatchSpeedPreset;
+  baseMsPerMinute: number;
+  /** Minimum event priority spoken at this speed (0 = all, 1 = standard, 2 = key highlights) */
+  minSpeechPriority: number;
+  /** Maximum extra sync hold after a critical event so commentator finishes naturally */
+  maxSyncHoldMs: number;
+}
+
+export const MIN_CUSTOM_SPEED_MS = 220;
+export const MAX_CUSTOM_SPEED_MS = 1600;
+export const INTER_SENTENCE_PAUSE_MS = 380;
+
+export const DEFAULT_MATCH_SPEED_SETTINGS: MatchSpeedSettings = {
+  preset: 'normal',
+  customMsPerMinute: 680,
+};
+
+export const MATCH_SPEED_CONFIGS: Record<Exclude<MatchSpeedPreset, 'custom'>, MatchSpeedConfig> = {
+  slow: {
+    preset: 'slow',
+    baseMsPerMinute: 1150,
+    minSpeechPriority: 0,
+    maxSyncHoldMs: 3400,
+  },
+  normal: {
+    preset: 'normal',
+    baseMsPerMinute: 680,
+    minSpeechPriority: 1,
+    maxSyncHoldMs: 2400,
+  },
+  fast: {
+    preset: 'fast',
+    baseMsPerMinute: 320,
+    minSpeechPriority: 2,
+    maxSyncHoldMs: 950,
+  },
+};
+
+export function clampCustomSpeedMs(ms: number): number {
+  if (!Number.isFinite(ms)) return DEFAULT_MATCH_SPEED_SETTINGS.customMsPerMinute;
+  return Math.max(MIN_CUSTOM_SPEED_MS, Math.min(MAX_CUSTOM_SPEED_MS, Math.round(ms)));
+}
+
+export function normalizeMatchSpeedSettings(
+  partial?: Partial<MatchSpeedSettings> | null
+): MatchSpeedSettings {
+  const preset: MatchSpeedPreset =
+    partial?.preset === 'slow' ||
+    partial?.preset === 'normal' ||
+    partial?.preset === 'fast' ||
+    partial?.preset === 'custom'
+      ? partial.preset
+      : DEFAULT_MATCH_SPEED_SETTINGS.preset;
+
+  return {
+    preset,
+    customMsPerMinute: clampCustomSpeedMs(
+      partial?.customMsPerMinute ?? DEFAULT_MATCH_SPEED_SETTINGS.customMsPerMinute
+    ),
+  };
+}
+
+export function resolveMatchSpeedConfig(settings: MatchSpeedSettings): MatchSpeedConfig {
+  if (settings.preset !== 'custom') {
+    return MATCH_SPEED_CONFIGS[settings.preset];
+  }
+  const ms = clampCustomSpeedMs(settings.customMsPerMinute);
+  const minSpeechPriority = ms >= 950 ? 0 : ms >= 460 ? 1 : 2;
+  const maxSyncHoldMs = ms >= 950 ? 3200 : ms >= 460 ? 2200 : 1000;
+  return {
+    preset: 'custom',
+    baseMsPerMinute: ms,
+    minSpeechPriority,
+    maxSyncHoldMs,
+  };
+}
+
+/**
+ * Returns commentary priority tier:
+ * 3 = Critical (goal, penalty, fulltime)
+ * 2 = High (woodwork, save, kickoff, halftime, yellow)
+ * 1 = Medium (freekick, corner, substitution, miss)
+ * 0 = Low (tackle, pass)
+ */
+export function getEventCommentaryPriority(type: MatchEventType): number {
+  switch (type) {
+    case 'goal':
+    case 'penalty':
+    case 'fulltime':
+      return 3;
+    case 'woodwork':
+    case 'save':
+    case 'kickoff':
+    case 'halftime':
+    case 'yellow':
+      return 2;
+    case 'freekick':
+    case 'corner':
+    case 'substitution':
+    case 'miss':
+      return 1;
+    case 'tackle':
+    case 'pass':
+    default:
+      return 0;
+  }
+}
+
+export function shouldSpeakEventAtSpeed(
+  eventType: MatchEventType,
+  settings: MatchSpeedSettings
+): boolean {
+  const cfg = resolveMatchSpeedConfig(settings);
+  return getEventCommentaryPriority(eventType) >= cfg.minSpeechPriority;
+}
+
+/**
+ * Estimates spoken duration in milliseconds, including natural sentence pauses
+ * around punctuation so the simulation can give the commentator time to finish.
+ */
+export function estimateSpeechDurationMs(
+  text: string,
+  rate = 1.0,
+  lang: AppLanguage = 'en'
+): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  const safeRate = Math.max(0.75, Math.min(1.3, rate));
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  const msPerWord = lang === 'fa' ? 410 : 370;
+  const punctuationMatches = trimmed.match(/[.!?،؛—–]/g);
+  const pauseBonus = (punctuationMatches ? punctuationMatches.length : 0) * 190;
+  const raw = (words * msPerWord) / safeRate + pauseBonus + 240;
+  return Math.max(900, Math.min(5400, Math.round(raw)));
+}
+
+export interface QueuedCommentaryItem {
+  id: string;
+  text: string;
+  channel: 'announcer' | 'commentary';
+  rate: number;
+  pitch: number;
+  priority: number;
+  energyGain: number;
+  minute: number;
+  estimatedDurationMs: number;
+}
+
+export type EnqueueDecision =
+  | { action: 'play_now'; item: QueuedCommentaryItem }
+  | { action: 'interrupt'; item: QueuedCommentaryItem }
+  | { action: 'queued'; item: QueuedCommentaryItem; queueDepth: number }
+  | { action: 'dropped'; reason: 'low_priority' | 'queue_full' | 'stale' };
+
+/**
+ * Pure, deterministic smart commentary queue manager.
+ * - Prevents multiple commentary lines from overlapping.
+ * - Prioritizes critical events (goals, penalties, fulltime) over lower-priority chatter.
+ * - Drops stale queued lines so commentary never falls behind live match time.
+ */
+export class CommentaryQueueManager {
+  private queue: QueuedCommentaryItem[] = [];
+  private activeItem: QueuedCommentaryItem | null = null;
+  private readonly maxQueueSize = 2;
+
+  public getActive(): QueuedCommentaryItem | null {
+    return this.activeItem;
+  }
+
+  public getQueueLength(): number {
+    return this.queue.length;
+  }
+
+  public getQueuedItems(): readonly QueuedCommentaryItem[] {
+    return this.queue;
+  }
+
+  public clear(): void {
+    this.queue = [];
+    this.activeItem = null;
+  }
+
+  public markFinished(): void {
+    this.activeItem = null;
+  }
+
+  public pruneStale(currentMinute: number): number {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((item) => {
+      const maxLag = item.priority >= 3 ? 5 : item.priority >= 2 ? 3 : 2;
+      return currentMinute - item.minute <= maxLag;
+    });
+    return before - this.queue.length;
+  }
+
+  public enqueue(item: QueuedCommentaryItem, currentMinute: number): EnqueueDecision {
+    this.pruneStale(currentMinute);
+
+    // If nothing is currently speaking, play immediately
+    if (!this.activeItem) {
+      this.activeItem = item;
+      return { action: 'play_now', item };
+    }
+
+    // Critical/high event interrupts lower-priority chatter immediately (e.g. Goal interrupts pass/miss/save)
+    if (item.priority >= 3 && item.priority > this.activeItem.priority) {
+      // Keep only critical items in queue, drop minor backlog
+      this.queue = this.queue.filter((q) => q.priority >= 3);
+      this.activeItem = item;
+      return { action: 'interrupt', item };
+    }
+
+    // Don't queue low-priority chatter while commentator is already speaking
+    if (item.priority <= 1 && this.activeItem.priority >= 2) {
+      return { action: 'dropped', reason: 'low_priority' };
+    }
+
+    // Insert into bounded priority queue (highest priority first, then most recent)
+    if (this.queue.length < this.maxQueueSize) {
+      this.queue.push(item);
+      this.sortQueue();
+      return { action: 'queued', item, queueDepth: this.queue.length };
+    }
+
+    // Queue full: replace lowest-priority item if incoming is strictly more important (or equal & critical)
+    const lowestIdx = this.queue.length - 1;
+    const lowest = this.queue[lowestIdx];
+    if (item.priority > lowest.priority || (item.priority >= 3 && lowest.priority <= 3)) {
+      this.queue[lowestIdx] = item;
+      this.sortQueue();
+      return { action: 'queued', item, queueDepth: this.queue.length };
+    }
+
+    return { action: 'dropped', reason: 'queue_full' };
+  }
+
+  public popNext(currentMinute: number): QueuedCommentaryItem | null {
+    this.pruneStale(currentMinute);
+    if (this.queue.length === 0) {
+      this.activeItem = null;
+      return null;
+    }
+    const next = this.queue.shift() ?? null;
+    this.activeItem = next;
+    return next;
+  }
+
+  private sortQueue(): void {
+    this.queue.sort((a, b) => {
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return b.minute - a.minute;
+    });
+  }
+}
+
+export interface AdaptiveTickInput {
+  speedSettings: MatchSpeedSettings;
+  latestEventType?: MatchEventType;
+  isCommentaryActive: boolean;
+  estimatedRemainingSpeechMs: number;
+  queuedCommentaryCount: number;
+  audioMutedOrSilent: boolean;
+}
+
+/**
+ * Calculates how long LiveMatchView should wait before stepping to the next match minute.
+ * Gives the commentator enough breathing room to describe goals, penalties, saves, and woodwork
+ * naturally without letting commentary fall behind gameplay.
+ */
+export function getAdaptiveTickDelayMs(input: AdaptiveTickInput): number {
+  const cfg = resolveMatchSpeedConfig(input.speedSettings);
+  const base = cfg.baseMsPerMinute;
+  const eventPriority = input.latestEventType
+    ? getEventCommentaryPriority(input.latestEventType)
+    : 0;
+
+  // Muted / silent commentary still gets a comfortable visual reading beat on major events
+  if (input.audioMutedOrSilent) {
+    if (eventPriority >= 3) {
+      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.45, 950));
+    }
+    if (eventPriority === 2) {
+      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.2, 420));
+    }
+    return base;
+  }
+
+  let syncWait = 0;
+
+  // Give critical and high-priority events natural finish room
+  if (eventPriority >= 3) {
+    syncWait = Math.max(
+      input.estimatedRemainingSpeechMs + INTER_SENTENCE_PAUSE_MS,
+      cfg.preset === 'fast' ? 650 : 1550
+    );
+  } else if (eventPriority === 2) {
+    syncWait = Math.max(
+      input.estimatedRemainingSpeechMs * 0.8 + 260,
+      cfg.preset === 'fast' ? 280 : 820
+    );
+  } else if (input.isCommentaryActive && input.estimatedRemainingSpeechMs > 300) {
+    // Commentator is still finishing an earlier sentence — pace the clock gently
+    syncWait = Math.min(input.estimatedRemainingSpeechMs * 0.65, cfg.maxSyncHoldMs * 0.6);
+  }
+
+  if (input.queuedCommentaryCount > 0) {
+    syncWait += Math.min(600, input.queuedCommentaryCount * 320);
+  }
+
+  const clampedHold = Math.min(cfg.maxSyncHoldMs, Math.max(0, Math.round(syncWait)));
+  return Math.max(base, clampedHold > 0 ? Math.round(base * 0.65 + clampedHold) : base);
+}

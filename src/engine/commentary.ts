@@ -514,8 +514,14 @@ export function buildSpokenCommentaryLine(
         return `پنالتی برای ${team.name}! چه لحظه حساسی در بازی!`;
       case 'yellow':
         return `کارت زرد برای ${player}!`;
+      case 'corner':
+        return `ضربه کرنر برای ${team.name}؛ بازیکنان به محوطه جریمه می‌آیند.`;
+      case 'freekick':
+        return `ضربه آزاد خطرناک برای ${team.name} پشت محوطه جریمه.`;
       case 'tackle':
-        return `تکل عالی از ${player}!`;
+        return `تکل عالی و به‌موقع از ${player}!`;
+      case 'pass':
+        return `گردش توپ منظم از ${team.name} با محوریت ${player}.`;
       case 'fulltime':
         if (scoreH > scoreA) return `سوت پایان! پیروزی ${homeClub.name} با نتیجه ${scoreH} بر ${scoreA}!`;
         if (scoreA > scoreH) return `پایان بازی! برد ارزشمند ${awayClub.name} در خارج از خانه!`;
@@ -527,13 +533,13 @@ export function buildSpokenCommentaryLine(
 
   switch (event.type) {
     case 'kickoff':
-      return `And we are underway at ${homeClub.stadium}! ${homeClub.name} against ${awayClub.name}!`;
+      return `And we are underway at ${homeClub.stadium}. ${homeClub.name} against ${awayClub.name}!`;
     case 'goal':
       if (event.situationTag === 'late-winner') {
         return `It's in! Late drama! ${player} scores for ${team.name} right at the death!`;
       }
       if (event.situationTag === 'equalizer') {
-        return `Goal! Equalizer from ${player}! ${team.name} are right back in it!`;
+        return `Goal! Equalizer from ${player}. ${team.name} are right back in it!`;
       }
       return pickVariant(
         [
@@ -545,18 +551,24 @@ export function buildSpokenCommentaryLine(
       );
     case 'save':
       return gk
-        ? `What a save by ${gk} to keep ${player} out!`
+        ? `What a save by ${gk}! Keeps ${player} out brilliantly!`
         : `Magnificent fingertip save by the goalkeeper!`;
     case 'woodwork':
       return `Off the woodwork! ${player} comes inches away!`;
     case 'miss':
-      return `Close! ${player} fires just wide for ${team.name}.`;
+      return `Close! ${player} drags the shot just wide for ${team.name}.`;
     case 'penalty':
-      return `Penalty kick awarded to ${team.name}! Huge moment!`;
+      return `Penalty kick awarded to ${team.name}! Huge moment in this match!`;
     case 'yellow':
       return `Yellow card shown to ${player}.`;
+    case 'corner':
+      return `Corner kick won by ${team.name}; players crowd the penalty area.`;
+    case 'freekick':
+      return `Dangerous free kick for ${team.name}, right on the edge of the box.`;
     case 'tackle':
       return `Superb recovery tackle from ${player}!`;
+    case 'pass':
+      return `Composed passing move from ${team.name}, with ${player} dictating the tempo.`;
     case 'fulltime':
       if (scoreH > scoreA) {
         return `Full time! ${homeClub.name} win ${scoreH} to ${scoreA}!`;

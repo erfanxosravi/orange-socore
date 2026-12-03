@@ -1,5 +1,15 @@
 import React from 'react';
-import { ArrowLeft, ArrowRight, Play, Shield, TrendingUp, Trophy, Users, Wallet } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Clock,
+  Play,
+  Shield,
+  TrendingUp,
+  Trophy,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { getClubsForLeague, getLeagueDef } from '../engine/data';
 import { getTeamLineRatings } from '../engine/formations';
 import { getClubHarmony } from '../engine/harmony';
@@ -58,6 +68,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .filter((f) => f.played && (f.homeClubId === userClub.id || f.awayClubId === userClub.id))
     .slice(-3)
     .reverse();
+
+  const retirementAlerts = [...(career.retirementNotifications ?? [])]
+    .sort((a, b) => {
+      const aUser = a.clubId === userClub.id ? 1 : 0;
+      const bUser = b.clubId === userClub.id ? 1 : 0;
+      if (bUser !== aUser) return bUser - aUser;
+      return b.matchday - a.matchday;
+    })
+    .slice(0, 4);
 
   return (
     <div className="space-y-4">
@@ -291,6 +310,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <ArrowEnd className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </div>
       </button>
+
+      {/* Player Retirement Notifications */}
+      {retirementAlerts.length > 0 && (
+        <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Clock className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+              <span>{t('retire.sectionTitle')}</span>
+            </div>
+            <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+              {retirementAlerts.length}
+            </span>
+          </div>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            {retirementAlerts.map((note) => {
+              const message =
+                note.status === 'retiring_end_of_season'
+                  ? t('retire.announced')
+                  : note.status === 'one_more_season'
+                    ? t('retire.oneMore')
+                    : t('retire.considering');
+              const accent =
+                note.status === 'retiring_end_of_season'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : note.status === 'one_more_season'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400';
+
+              return (
+                <div key={note.id} className="px-4 py-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-sm truncate">
+                      {note.playerName}
+                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400 ms-1.5">
+                        ({note.clubName})
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
+                      {t('setup.ageUnit', { age: note.age })} · {note.rating} {t('setup.ovr')}
+                    </span>
+                  </div>
+                  <p className={`text-xs font-medium leading-snug ${accent}`}>{message}</p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Standings Snapshot (Top 5) */}
       <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
