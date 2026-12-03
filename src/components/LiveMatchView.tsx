@@ -1,40 +1,55 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  FastForward,
+  Compass,
+  Crosshair,
+  Flame,
   Pause,
   Play,
+  Scale,
+  Shield,
   SkipForward,
-  SlidersHorizontal,
-  Volume2,
-  VolumeX,
+  Zap,
 } from 'lucide-react';
 import { stadiumAudio } from '../engine/audioEngine';
 import { buildBroadcastCommentaryLine } from '../engine/commentary';
 import {
-  clampCustomSpeedMs,
+  DEFAULT_MATCH_SPEED_SETTINGS,
   getAdaptiveTickDelayMs,
-  MAX_CUSTOM_SPEED_MS,
-  MIN_CUSTOM_SPEED_MS,
-  resolveMatchSpeedConfig,
+  getNextMatchSpeedMultiplier,
+  normalizeMatchSpeedMultiplier,
 } from '../engine/commentarySync';
 import { translateAtmosphereLabel } from '../engine/i18n';
-import { createLiveMatch, simulateRemainingMatch, stepLiveMatchMinute } from '../engine/matchSim';
+import {
+  createLiveMatch,
+  simulateRemainingMatch,
+  stepLiveMatchMinute,
+  type MatchSimContext,
+} from '../engine/matchSim';
+import { loadMatchSpeedSettings, saveMatchSpeedSettings } from '../engine/storage';
+import { getRefereeStyleMeta } from '../engine/referees';
 import {
   deriveAudioCuesForEvent,
   getMatchAtmosphereProfile,
   type CrowdReactionType,
 } from '../engine/stadiumAudioLogic';
+import {
+  applyLiveTacticToClub,
+  deriveInitialLiveTactic,
+  getLiveTacticMeta,
+  LIVE_MATCH_TACTICS,
+  selectAiAdaptedStyle,
+} from '../engine/tacticsEngine';
 import type {
   AudioSettings,
   Club,
   Fixture,
   LiveMatchState,
-  MatchSpeedPreset,
-  MatchSpeedSettings,
+  LiveMatchTacticId,
+  MatchSpeedMultiplier,
+  RivalryRecord,
   StandingsRow,
 } from '../engine/types';
-import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 
@@ -44,10 +59,10 @@ interface LiveMatchViewProps {
   awayClub: Club;
   userClubId: string;
   standings?: StandingsRow[];
+  rivalry?: RivalryRecord | null;
+  homeChemistryBoost?: number;
+  awayChemistryBoost?: number;
   audioSettings: AudioSettings;
-  matchSpeedSettings: MatchSpeedSettings;
-  onUpdateAudioSettings: (next: AudioSettings) => void;
-  onUpdateMatchSpeedSettings: (next: MatchSpeedSettings) => void;
   onFinishMatchday: (result: LiveMatchState) => void;
 }
 
@@ -57,7 +72,14 @@ interface CrowdMoodState {
   crowdReaction: CrowdReactionType;
 }
 
-const SPEED_PRESETS: MatchSpeedPreset[] = ['slow', 'normal', 'fast', 'custom'];
+const TACTIC_ICONS: Record<LiveMatchTacticId, React.FC<{ className?: string }>> = {
+  attacking: Flame,
+  defensive: Shield,
+  balanced: Scale,
+  counter: Zap,
+  'high-press': Crosshair,
+  possession: Compass,
+};
 
 export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   fixture,
@@ -65,18 +87,52 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   awayClub,
   userClubId,
   standings = [],
+  rivalry = null,
+  homeChemistryBoost = 0,
+  awayChemistryBoost = 0,
   audioSettings,
-  matchSpeedSettings,
-  onUpdateAudioSettings,
-  onUpdateMatchSpeedSettings,
   onFinishMatchday,
 }) => {
   const { lang, t } = useLanguage();
+  const userIsHome = homeClub.id === userClubId;
+  const userInitialClub = userIsHome ? homeClub : awayClub;
+  const aiClub = userIsHome ? awayClub : homeClub;
+
+  const [liveTacticId, setLiveTacticId] = useState<LiveMatchTacticId>(() =>
+    deriveInitialLiveTactic(userInitialClub, userIsHome)
+  );
+  const [aiReactionNote, setAiReactionNote] = useState<string | null>(null);
+
+  const activeTacticMeta = useMemo(() => getLiveTacticMeta(liveTacticId), [liveTacticId]);
+
+  const effectiveHomeClub = useMemo(
+    () => (userIsHome ? applyLiveTacticToClub(homeClub, true, liveTacticId) : homeClub),
+    [homeClub, userIsHome, liveTacticId]
+  );
+  const effectiveAwayClub = useMemo(
+    () => (!userIsHome ? applyLiveTacticToClub(awayClub, false, liveTacticId) : awayClub),
+    [awayClub, userIsHome, liveTacticId]
+  );
+
+  const simContext: MatchSimContext = useMemo(
+    () => ({
+      userClubId,
+      rivalry,
+      homeChemistryBoost,
+      awayChemistryBoost,
+      homeTacticalStyleOverride: userIsHome ? activeTacticMeta.mappedStyle : undefined,
+      awayTacticalStyleOverride: !userIsHome ? activeTacticMeta.mappedStyle : undefined,
+    }),
+    [userClubId, rivalry, homeChemistryBoost, awayChemistryBoost, userIsHome, activeTacticMeta.mappedStyle]
+  );
+
   const [match, setMatch] = useState<LiveMatchState>(() =>
-    createLiveMatch(fixture, homeClub, awayClub)
+    createLiveMatch(fixture, effectiveHomeClub, effectiveAwayClub, simContext)
   );
   const [playing, setPlaying] = useState<boolean>(true);
-  const [showAudioMixer, setShowAudioMixer] = useState<boolean>(false);
+  const [speedMultiplier, setSpeedMultiplier] = useState<MatchSpeedMultiplier>(() =>
+    normalizeMatchSpeedMultiplier(loadMatchSpeedSettings().multiplier)
+  );
 
   const atmosphereProfile = useMemo(
     () =>
@@ -96,7 +152,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
       atmosphereProfile.userVenue === 'away'
         ? t('match.initialMoodAway', { stadium: homeClub.stadium })
         : t('match.initialMoodHome', { stadium: homeClub.stadium }),
-    crowdEnergy: atmosphereProfile.intensityBase,
+    crowdEnergy: Math.min(1, atmosphereProfile.intensityBase + (rivalry ? 0.12 : 0)),
     crowdReaction: 'steady',
   }));
 
@@ -120,7 +176,6 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     atmosphereProfile.userVenue,
   ]);
 
-  // Keep continuous stadium gains synchronized
   useEffect(() => {
     stadiumAudio.updateSettings(audioSettings);
   }, [audioSettings]);
@@ -134,7 +189,11 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
       latestEvent && latestEvent.minute === Math.max(1, match.minute) ? latestEvent : undefined;
 
     const delayMs = getAdaptiveTickDelayMs({
-      speedSettings: matchSpeedSettings,
+      speedSettings: {
+        ...DEFAULT_MATCH_SPEED_SETTINGS,
+        preset: 'normal',
+        multiplier: speedMultiplier,
+      },
       latestEventType: latestEventOnCurrentMin?.type,
       isCommentaryActive: false,
       estimatedRemainingSpeechMs: 0,
@@ -145,19 +204,20 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     const timer = window.setTimeout(() => {
       setMatch((prev) => {
         if (prev.finished) return prev;
-        return stepLiveMatchMinute(prev, homeClub, awayClub);
+        return stepLiveMatchMinute(prev, effectiveHomeClub, effectiveAwayClub, Math.random, simContext);
       });
     }, delayMs);
 
     return () => window.clearTimeout(timer);
   }, [
     playing,
+    speedMultiplier,
     match.minute,
     match.events.length,
     match.finished,
-    matchSpeedSettings,
-    homeClub,
-    awayClub,
+    effectiveHomeClub,
+    effectiveAwayClub,
+    simContext,
   ]);
 
   // Process newly emitted match events for crowd mood & realistic stadium audio cues
@@ -175,8 +235,8 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         const plan = deriveAudioCuesForEvent(
           ftEvent,
           match,
-          homeClub,
-          awayClub,
+          effectiveHomeClub,
+          effectiveAwayClub,
           atmosphereProfile,
           lang
         );
@@ -192,8 +252,8 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         const plan = deriveAudioCuesForEvent(
           ev,
           match,
-          homeClub,
-          awayClub,
+          effectiveHomeClub,
+          effectiveAwayClub,
           atmosphereProfile,
           lang
         );
@@ -205,7 +265,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         stadiumAudio.playEventPlan(plan);
       }
     }
-  }, [match, homeClub, awayClub, atmosphereProfile, lang]);
+  }, [match, effectiveHomeClub, effectiveAwayClub, atmosphereProfile, lang]);
 
   // Fade ambient bed smoothly shortly after full-time
   useEffect(() => {
@@ -223,137 +283,155 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   const handleSkip = () => {
     skipTriggeredRef.current = true;
     setPlaying(false);
-    setMatch((prev) => simulateRemainingMatch(prev, homeClub, awayClub));
+    setMatch((prev) =>
+      simulateRemainingMatch(prev, effectiveHomeClub, effectiveAwayClub, Math.random, simContext)
+    );
   };
 
-  const handleSelectSpeedPreset = (preset: MatchSpeedPreset) => {
-    onUpdateMatchSpeedSettings({
-      ...matchSpeedSettings,
-      preset,
+  const handleToggleSpeed = () => {
+    setSpeedMultiplier((prev) => {
+      const next = getNextMatchSpeedMultiplier(prev);
+      saveMatchSpeedSettings({
+        ...DEFAULT_MATCH_SPEED_SETTINGS,
+        preset: 'normal',
+        multiplier: next,
+      });
+      return next;
     });
   };
 
-  const handleCycleSpeedPreset = () => {
-    const idx = SPEED_PRESETS.indexOf(matchSpeedSettings.preset);
-    const next = SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length];
-    handleSelectSpeedPreset(next);
-  };
-
-  const handleCustomSliderChange = (sliderValue: number) => {
-    // Slider runs left (slowest = MAX_CUSTOM_SPEED_MS) -> right (fastest = MIN_CUSTOM_SPEED_MS)
-    const ms = clampCustomSpeedMs(MAX_CUSTOM_SPEED_MS + MIN_CUSTOM_SPEED_MS - sliderValue);
-    onUpdateMatchSpeedSettings({
-      preset: 'custom',
-      customMsPerMinute: ms,
-    });
-  };
-
-  const speedLabelForPreset = (preset: MatchSpeedPreset): string => {
-    switch (preset) {
-      case 'slow':
-        return t('match.speedSlow');
-      case 'normal':
-        return t('match.speedNormal');
-      case 'fast':
-        return t('match.speedFast');
-      case 'custom':
-        return t('match.speedCustom');
-    }
-  };
-
-  const activeSpeedConfig = resolveMatchSpeedConfig(matchSpeedSettings);
-  const customSliderValue =
-    MAX_CUSTOM_SPEED_MS + MIN_CUSTOM_SPEED_MS - matchSpeedSettings.customMsPerMinute;
-
-  const handleToggleQuickMute = () => {
-    onUpdateAudioSettings({
-      ...audioSettings,
-      muted: !audioSettings.muted,
-    });
+  const handleSelectLiveTactic = (nextId: LiveMatchTacticId) => {
+    if (match.finished) return;
+    setLiveTacticId(nextId);
+    const meta = getLiveTacticMeta(nextId);
+    const aiAdapt = selectAiAdaptedStyle(aiClub, meta.mappedStyle, !userIsHome);
+    setAiReactionNote(aiAdapt.adapted ? aiAdapt.note : null);
+    setMatch((prev) => ({
+      ...prev,
+      homeTacticalStyle: userIsHome ? meta.mappedStyle : aiAdapt.style,
+      awayTacticalStyle: !userIsHome ? meta.mappedStyle : aiAdapt.style,
+      aiAdaptationNote: aiAdapt.adapted ? aiAdapt.note : prev.aiAdaptationNote,
+    }));
   };
 
   const awayPossession = 100 - match.homePossession;
   const displayedEvents = [...match.events].reverse();
   const homeGoalEvents = match.events.filter(
-    (e) => e.type === 'goal' && e.teamId === homeClub.id
+    (e) => e.type === 'goal' && e.teamId === homeClub.id && e.playerName
   );
   const awayGoalEvents = match.events.filter(
-    (e) => e.type === 'goal' && e.teamId === awayClub.id
+    (e) => e.type === 'goal' && e.teamId === awayClub.id && e.playerName
   );
+  const ActiveTacticIcon = TACTIC_ICONS[liveTacticId];
+
+  const refSummaryLabel = (key: 'excellent' | 'solid' | 'mixed' | 'controversial'): string => {
+    if (key === 'excellent') return t('ref.summaryExcellent');
+    if (key === 'solid') return t('ref.summarySolid');
+    if (key === 'mixed') return t('ref.summaryMixed');
+    return t('ref.summaryControversial');
+  };
 
   return (
-    <div className="space-y-4 pb-20">
-      {/* Broadcast Scorebug */}
-      <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4">
-        <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 mb-3">
+    <div className="space-y-4 pb-24">
+      {/* Live Scorebug */}
+      <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4">
+        <div className="flex items-center justify-between text-xs text-neutral-500 dark:text-neutral-400 mb-3 gap-2">
           <span className="truncate">
-            {t('match.header', { md: match.matchday, stadium: homeClub.stadium })}
+            {t('match.mdVenue', { md: fixture.matchday, stadium: homeClub.stadium })}
           </span>
-          <span className="font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
-            {match.finished ? (
-              t('match.fullTime90')
-            ) : (
-              <span className="ltr-nums">{match.minute}&apos;</span>
-            )}
+          <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 shrink-0 ltr-nums">
+            {match.finished ? t('match.fullTime') : `${match.minute}'`}
           </span>
         </div>
 
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2" dir="ltr">
-          <div className="flex flex-col items-center text-center gap-2 min-w-0">
+        {/* Derby & Referee Info Strip */}
+        {(rivalry || match.referee) && (
+          <div className="mb-3 px-3 py-1.5 rounded-xl bg-neutral-100/90 dark:bg-neutral-800/75 flex items-center justify-between gap-2 text-[11px]">
+            {rivalry ? (
+              <span className="inline-flex items-center gap-1 font-bold text-orange-600 dark:text-orange-400 truncate">
+                <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{lang === 'fa' ? rivalry.nameFa : rivalry.name}</span>
+              </span>
+            ) : (
+              <span />
+            )}
+            {match.referee && (
+              <span className="inline-flex items-center gap-1 text-neutral-600 dark:text-neutral-300 shrink-0">
+                <Scale className="w-3 h-3 text-neutral-400" aria-hidden="true" />
+                <span className="font-medium">{match.referee.name}</span>
+                <span className="text-neutral-400">·</span>
+                <span className="font-semibold text-orange-600 dark:text-orange-400">
+                  {lang === 'fa'
+                    ? getRefereeStyleMeta(match.referee.style).labelFa
+                    : getRefereeStyleMeta(match.referee.style).labelEn}
+                </span>
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3" dir="ltr">
+          {/* Home */}
+          <div className="flex flex-col items-center text-center min-w-0">
             <ClubCrest
               shortName={homeClub.shortName}
               primaryColor={homeClub.primaryColor}
               secondaryColor={homeClub.secondaryColor}
-              size="lg"
+              size="md"
             />
-            <div className="min-w-0 w-full">
-              <div className="font-display text-sm font-bold truncate">{homeClub.name}</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {homeClub.id === userClubId ? t('match.youHome') : t('match.home')} ·{' '}
-                <span className="ltr-nums">{homeClub.formation}</span>
-              </div>
-            </div>
+            <span className="font-display text-base font-bold mt-1.5 truncate max-w-full">
+              {homeClub.name}
+            </span>
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {homeClub.id === userClubId ? t('match.youHome') : t('match.home')} ·{' '}
+              {homeClub.formation}
+            </span>
           </div>
 
-          <div className="flex flex-col items-center justify-center shrink-0">
-            <div className="font-display font-mono-num ltr-nums text-3xl font-extrabold tracking-tight px-3.5 py-2 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 whitespace-nowrap">
-              {match.homeGoals} - {match.awayGoals}
+          {/* Score */}
+          <div className="flex flex-col items-center">
+            <div className="px-4 py-2 rounded-2xl bg-neutral-100 dark:bg-neutral-800/90 border border-neutral-200 dark:border-neutral-700 font-mono-num text-3xl font-extrabold tracking-tight flex items-center gap-2.5 text-neutral-900 dark:text-white">
+              <span>{match.homeGoals}</span>
+              <span className="text-neutral-400">-</span>
+              <span>{match.awayGoals}</span>
             </div>
-            <div className="w-full max-w-[100px] h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mt-2.5">
+            <div className="w-full h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full mt-2 overflow-hidden">
               <div
-                className="h-full bg-emerald-600 transition-all duration-150"
-                style={{ width: `${Math.round((match.minute / 90) * 100)}%` }}
+                className="h-full bg-orange-500 transition-all duration-150"
+                style={{ width: `${Math.min(100, (match.minute / 90) * 100)}%` }}
               />
             </div>
           </div>
 
-          <div className="flex flex-col items-center text-center gap-2 min-w-0">
+          {/* Away */}
+          <div className="flex flex-col items-center text-center min-w-0">
             <ClubCrest
               shortName={awayClub.shortName}
               primaryColor={awayClub.primaryColor}
               secondaryColor={awayClub.secondaryColor}
-              size="lg"
+              size="md"
             />
-            <div className="min-w-0 w-full">
-              <div className="font-display text-sm font-bold truncate">{awayClub.name}</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {awayClub.id === userClubId ? t('match.youAway') : t('match.away')} ·{' '}
-                <span className="ltr-nums">{awayClub.formation}</span>
-              </div>
-            </div>
+            <span className="font-display text-base font-bold mt-1.5 truncate max-w-full">
+              {awayClub.name}
+            </span>
+            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+              {awayClub.id === userClubId ? t('match.youAway') : t('match.away')} ·{' '}
+              {awayClub.formation}
+            </span>
           </div>
         </div>
 
+        {/* Scorers strip */}
         {(homeGoalEvents.length > 0 || awayGoalEvents.length > 0) && (
           <div
-            className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3 text-xs text-slate-600 dark:text-slate-300"
+            className="grid grid-cols-2 gap-3 mt-3 pt-3 border-t border-neutral-100 dark:border-neutral-800 text-[11px] text-neutral-600 dark:text-neutral-300"
             dir="ltr"
           >
             <div className="text-right space-y-0.5 min-w-0">
               {homeGoalEvents.map((g, i) => (
                 <div key={i} className="truncate">
                   {g.playerName}{' '}
-                  <span className="font-mono-num text-emerald-600 dark:text-emerald-400">
+                  <span className="font-mono-num text-orange-600 dark:text-orange-400">
                     {g.minute}&apos;
                   </span>
                 </div>
@@ -363,7 +441,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
               {awayGoalEvents.map((g, i) => (
                 <div key={i} className="truncate">
                   {g.playerName}{' '}
-                  <span className="font-mono-num text-emerald-600 dark:text-emerald-400">
+                  <span className="font-mono-num text-orange-600 dark:text-orange-400">
                     {g.minute}&apos;
                   </span>
                 </div>
@@ -372,70 +450,30 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           </div>
         )}
 
-        {/* Dynamic Stadium Atmosphere & Quick Audio Strip */}
-        <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0 flex items-center gap-2 text-[11px] font-semibold">
-              <span className="text-emerald-600 dark:text-emerald-400 truncate">
-                {translateAtmosphereLabel(atmosphereProfile.atmosphereLabel, lang)}
-              </span>
-              <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                ·
-              </span>
-              <span className="font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
-                {t('match.noisePct', { pct: Math.round(crowdMood.crowdEnergy * 100) })}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleToggleQuickMute}
-                aria-label={audioSettings.muted ? t('match.unmuteAria') : t('match.muteAria')}
-                aria-pressed={audioSettings.muted}
-                className={`min-h-[44px] min-w-[44px] rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                  audioSettings.muted
-                    ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400'
-                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                {audioSettings.muted ? (
-                  <VolumeX className="w-4 h-4" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="w-4 h-4" aria-hidden="true" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowAudioMixer((v) => !v)}
-                aria-expanded={showAudioMixer}
-                aria-label={t('match.openMixerAria')}
-                className={`min-h-[44px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  showAudioMixer
-                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{t('match.audio')}</span>
-              </button>
-            </div>
+        {/* Dynamic Stadium Atmosphere Status (clean — audio controls live in Club Settings) */}
+        <div className="mt-3.5 pt-3 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+            <span className="text-orange-600 dark:text-orange-400 truncate">
+              {translateAtmosphereLabel(atmosphereProfile.atmosphereLabel, lang)}
+            </span>
+            <span className="font-mono-num text-neutral-500 dark:text-neutral-400 shrink-0">
+              {t('match.noisePct', { pct: Math.round(crowdMood.crowdEnergy * 100) })}
+            </span>
           </div>
 
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-snug">
+          <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-snug">
             {crowdMood.statusMoodText}
           </p>
 
-          <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+          <div className="h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
                 crowdMood.crowdReaction === 'home-boo' ||
                 crowdMood.crowdReaction === 'home-defeat-boo'
                   ? 'bg-amber-500'
                   : crowdMood.crowdReaction === 'quiet-shock'
-                    ? 'bg-slate-400'
-                    : 'bg-emerald-500'
+                    ? 'bg-neutral-400'
+                    : 'bg-orange-500'
               }`}
               style={{ width: `${Math.max(12, Math.round(crowdMood.crowdEnergy * 100))}%` }}
             />
@@ -443,90 +481,122 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         </div>
       </section>
 
-      {/* Inline Matchday Audio Mixer */}
-      {showAudioMixer && (
-        <section aria-label={t('match.audioMixerAria')}>
-          <AudioSettingsPanel
-            settings={audioSettings}
-            onChange={onUpdateAudioSettings}
-            onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
-            compact
-          />
-        </section>
-      )}
-
-      {/* Flexible Match Speed Selector (Slow / Normal / Fast / Custom) */}
+      {/* Live Tactical Control Panel (Replaces Match Speed) */}
       {!match.finished && (
         <section
-          className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5 space-y-2.5"
-          aria-label={t('match.speedLabel')}
+          className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-3"
+          aria-label={t('match.tacticsControlTitle')}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-              {t('match.speedLabel')}
-            </span>
-            <span className="text-[11px] font-mono-num ltr-nums text-emerald-600 dark:text-emerald-400 font-semibold">
-              {(activeSpeedConfig.baseMsPerMinute / 1000).toFixed(2)}s / 1&apos;
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-semibold text-neutral-900 dark:text-white truncate">
+                {t('match.tacticsControlTitle')}
+              </span>
+            </div>
+            {/* Compact Active Tactical Indicator */}
+            <div
+              className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-orange-600 dark:text-orange-400 shrink-0 whitespace-nowrap"
+              data-testid="active-live-tactic"
+            >
+              <ActiveTacticIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {lang === 'fa' ? activeTacticMeta.labelFa : activeTacticMeta.labelEn}
+              </span>
+            </div>
           </div>
 
-          <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
-            {SPEED_PRESETS.map((preset) => {
-              const active = matchSpeedSettings.preset === preset;
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {LIVE_MATCH_TACTICS.map((item) => {
+              const Icon = TACTIC_ICONS[item.id];
+              const active = liveTacticId === item.id;
               return (
                 <button
-                  key={preset}
+                  key={item.id}
                   type="button"
-                  onClick={() => handleSelectSpeedPreset(preset)}
+                  onClick={() => handleSelectLiveTactic(item.id)}
                   aria-pressed={active}
-                  className={`min-h-[40px] px-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] whitespace-nowrap cursor-pointer ${
                     active
-                      ? 'bg-emerald-600 text-white shadow-xs'
-                      : 'text-slate-700 dark:text-slate-300'
+                      ? 'border-orange-500 bg-orange-500 text-white shadow-xs'
+                      : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 text-neutral-700 dark:text-neutral-200 hover:border-orange-500/40'
                   }`}
                 >
-                  {speedLabelForPreset(preset)}
+                  <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {lang === 'fa' ? item.labelFa : item.labelEn}
+                  </span>
                 </button>
               );
             })}
           </div>
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-            {matchSpeedSettings.preset === 'slow'
-              ? t('match.speedSlowHint')
-              : matchSpeedSettings.preset === 'normal'
-                ? t('match.speedNormalHint')
-                : matchSpeedSettings.preset === 'fast'
-                  ? t('match.speedFastHint')
-                  : t('match.speedCustomHint', {
-                      sec: (matchSpeedSettings.customMsPerMinute / 1000).toFixed(2),
-                    })}
-          </p>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400 leading-snug">
+            <span className="truncate">
+              {lang === 'fa' ? activeTacticMeta.shortDescFa : activeTacticMeta.shortDescEn}
+            </span>
+          </div>
 
-          {matchSpeedSettings.preset === 'custom' && (
-            <div className="pt-1 space-y-1">
-              <input
-                type="range"
-                min={MIN_CUSTOM_SPEED_MS}
-                max={MAX_CUSTOM_SPEED_MS}
-                step={40}
-                value={customSliderValue}
-                aria-label={t('match.customSpeedSliderAria')}
-                onChange={(e) => handleCustomSliderChange(Number(e.target.value))}
-                className="w-full accent-emerald-600 cursor-pointer h-2"
-              />
-              <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>{t('match.customSlower')}</span>
-                <span>{t('match.customFaster')}</span>
-              </div>
-            </div>
+          {aiReactionNote && (
+            <p className="text-[11px] text-orange-600 dark:text-orange-400 font-medium leading-snug pt-1 border-t border-neutral-100 dark:border-neutral-800">
+              {aiReactionNote}
+            </p>
           )}
+        </section>
+      )}
+
+      {/* Post-Match Referee Evaluation Card */}
+      {match.finished && match.refereeReport && (
+        <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <Scale className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+              <span>{t('ref.reportTitle')}</span>
+            </div>
+            <span className="font-mono-num text-sm font-extrabold text-orange-600 dark:text-orange-400 ltr-nums">
+              {match.refereeReport.rating.toFixed(1)}/10
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-xs text-neutral-600 dark:text-neutral-300">
+            <span>
+              {match.refereeReport.refereeName} ·{' '}
+              {lang === 'fa'
+                ? getRefereeStyleMeta(match.refereeReport.refereeStyle).labelFa
+                : getRefereeStyleMeta(match.refereeReport.refereeStyle).labelEn}
+            </span>
+            <span className="font-semibold">
+              {refSummaryLabel(match.refereeReport.summaryKey)}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num text-xs">
+            <div className="py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/35">
+              <div className="font-bold text-amber-600 dark:text-amber-400">
+                {match.refereeReport.yellowCards}
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">{t('ref.yellows')}</div>
+            </div>
+            <div className="py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/35">
+              <div className="font-bold text-rose-600 dark:text-rose-400">
+                {match.refereeReport.redCards}
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">{t('ref.reds')}</div>
+            </div>
+            <div className="py-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800/70">
+              <div className="font-bold">{match.refereeReport.penaltiesAwarded}</div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">{t('ref.pens')}</div>
+            </div>
+            <div className="py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/35">
+              <div className="font-bold text-orange-600 dark:text-orange-400 ltr-nums">
+                {match.refereeReport.varChecks}/{match.refereeReport.varOverturns}
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">{t('ref.var')}</div>
+            </div>
+          </div>
         </section>
       )}
 
       {/* Match Statistics */}
       <section
-        className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3.5"
+        className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3.5"
         aria-label={t('match.statsAria')}
       >
         <h3 className="font-semibold text-sm">{t('match.statsTitle')}</h3>
@@ -568,21 +638,24 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         />
       </section>
 
-      {/* Minute-by-Minute Commentary */}
+      {/* Minute-by-Minute Events Feed */}
       <section
-        className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden"
+        className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden"
         aria-label={t('match.commentaryAria')}
       >
-        <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
           <h3 className="font-semibold text-sm">{t('match.liveCommentary')}</h3>
-          <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+          <span className="text-xs font-mono-num text-neutral-500 dark:text-neutral-400">
             {t('match.eventsCount', { count: match.events.length })}
           </span>
         </div>
-        <div className="max-h-[280px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="max-h-[280px] overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800/80">
           <div ref={feedTopRef} />
           {displayedEvents.map((ev, idx) => {
             const isGoal = ev.type === 'goal';
+            const isRed = ev.type === 'red';
+            const isVar = ev.type === 'var';
+            const isInjury = ev.type === 'injury';
             const isPenalty = ev.type === 'penalty';
             const isCard = ev.type === 'yellow';
             const isSub = ev.type === 'substitution';
@@ -595,28 +668,34 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
                 key={`${ev.minute}-${ev.type}-${idx}`}
                 className={`px-4 py-3 flex items-start gap-3 text-sm ${
                   isGoal
-                    ? 'bg-emerald-50/80 dark:bg-emerald-950/35'
-                    : isPenalty
-                      ? 'bg-amber-50/80 dark:bg-amber-950/35'
-                      : isPeriod
-                        ? 'bg-slate-50 dark:bg-slate-800/40 font-medium'
-                        : ''
+                    ? 'bg-orange-50/85 dark:bg-orange-950/35'
+                    : isRed || isInjury
+                      ? 'bg-rose-50/80 dark:bg-rose-950/35'
+                      : isVar
+                        ? 'bg-amber-50/75 dark:bg-amber-950/30'
+                        : isPenalty
+                          ? 'bg-amber-50/80 dark:bg-amber-950/35'
+                          : isPeriod
+                            ? 'bg-neutral-50 dark:bg-neutral-800/50 font-medium'
+                            : ''
                 }`}
               >
                 <span
                   className={`font-mono-num ltr-nums text-xs font-bold w-8 shrink-0 pt-0.5 ${
                     isGoal
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : isPenalty || isCard
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : isSub
-                          ? 'text-sky-600 dark:text-sky-400'
-                          : 'text-slate-500 dark:text-slate-400'
+                      ? 'text-orange-600 dark:text-orange-400'
+                      : isRed || isInjury
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : isVar || isPenalty || isCard
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : isSub
+                            ? 'text-white dark:text-neutral-200'
+                            : 'text-neutral-500 dark:text-neutral-400'
                   }`}
                 >
                   {ev.minute}&apos;
                 </span>
-                <p className="text-slate-800 dark:text-slate-200 leading-relaxed text-xs">
+                <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed text-xs">
                   {localizedText}
                 </p>
               </div>
@@ -625,14 +704,14 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         </div>
       </section>
 
-      {/* Thumb-Zone Match Control Bar */}
-      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-3.5 py-2.5">
+      {/* Thumb-Zone Match Control Bar (Pause/Resume + 1.25x/1.50x Pace + Skip to FT) */}
+      <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-safe bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 px-3.5 py-2.5">
         {!match.finished ? (
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
-              className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
+              className="h-11 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
             >
               {playing ? (
                 <>
@@ -649,18 +728,22 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
 
             <button
               type="button"
-              onClick={handleCycleSpeedPreset}
-              className="h-11 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
+              onClick={handleToggleSpeed}
+              aria-label={t('match.speedToggleAria', {
+                speed: speedMultiplier.toFixed(2),
+                next: getNextMatchSpeedMultiplier(speedMultiplier).toFixed(2),
+              })}
+              data-testid="match-speed-toggle"
+              className="h-11 min-w-[72px] px-3 rounded-xl border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/15 text-orange-600 dark:text-orange-400 active:scale-[0.98] font-mono-num ltr-nums text-xs font-bold inline-flex items-center justify-center transition-all cursor-pointer"
             >
-              <FastForward className="w-4 h-4" aria-hidden="true" />
-              <span>{speedLabelForPreset(matchSpeedSettings.preset)}</span>
+              {speedMultiplier.toFixed(2)}x
             </button>
 
             <button
               type="button"
               onClick={handleSkip}
               aria-label={t('match.skipAria')}
-              className="h-11 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
+              className="h-11 rounded-xl bg-orange-500 hover:bg-orange-400 text-white active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
             >
               <SkipForward className="w-4 h-4" aria-hidden="true" />
               <span>{t('match.skip')}</span>
@@ -670,7 +753,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           <button
             type="button"
             onClick={() => onFinishMatchday(match)}
-            className="w-full h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-transform cursor-pointer"
+            className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-400 active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-transform cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
             <span>{t('match.commitContinue')}</span>
@@ -692,16 +775,16 @@ const StatRow: React.FC<StatRowProps> = ({ label, homeVal, awayVal, homePct }) =
   return (
     <div className="space-y-1.5" dir="ltr">
       <div className="flex items-center justify-between text-xs">
-        <span className="font-mono-num font-bold">{homeVal}</span>
-        <span className="text-slate-500 dark:text-slate-400">{label}</span>
-        <span className="font-mono-num font-bold">{awayVal}</span>
+        <span className="font-mono-num font-bold text-neutral-900 dark:text-white">{homeVal}</span>
+        <span className="text-neutral-500 dark:text-neutral-400">{label}</span>
+        <span className="font-mono-num font-bold text-neutral-900 dark:text-white">{awayVal}</span>
       </div>
-      <div className="h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden flex">
+      <div className="h-2 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden flex">
         <div
-          className="bg-emerald-600 transition-all duration-200"
+          className="bg-orange-500 transition-all duration-200"
           style={{ width: `${Math.max(4, Math.min(96, homePct))}%` }}
         />
-        <div className="flex-1 bg-slate-400 dark:bg-slate-600" />
+        <div className="flex-1 bg-neutral-400 dark:bg-neutral-600" />
       </div>
     </div>
   );

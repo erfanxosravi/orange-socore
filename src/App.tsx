@@ -19,6 +19,7 @@ import { SeasonEndView } from './components/SeasonEndView';
 import { TacticsView } from './components/TacticsView';
 import { TransfersView } from './components/TransfersView';
 import { stadiumAudio } from './engine/audioEngine';
+import { upgradeTrainingFacility } from './engine/clubGrowth';
 import {
   hostStadiumEvent,
   selectClubSponsor,
@@ -27,8 +28,11 @@ import {
   upgradeStadium,
 } from './engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from './engine/data';
+import { findRivalry } from './engine/fansAndRivals';
 import { inductPlayerToHallOfFame, retireShirtNumber } from './engine/hallOfFame';
 import { translate, translateLeagueName, type TranslationKey } from './engine/i18n';
+import { setPlayerRehabPlan, setTeamCaptain } from './engine/injuriesAndMorale';
+import { updateManagerProfile, type ManagerProfileInput } from './engine/managerEngine';
 import {
   advanceToNewSeason,
   buyMarketPlayer,
@@ -42,24 +46,50 @@ import {
   loadAudioSettings,
   loadCareer,
   loadLanguage,
-  loadMatchSpeedSettings,
   loadTheme,
   saveAudioSettings,
   saveCareer,
   saveLanguage,
-  saveMatchSpeedSettings,
   saveTheme,
 } from './engine/storage';
+import {
+  runTacticalTrainingSession,
+  setClubTrainingIntensity,
+  updateClubTacticalSetup,
+  updateSlotInstruction,
+} from './engine/tacticsEngine';
+import {
+  exerciseLoanBuyOption,
+  loanOutSquadPlayer,
+  negotiateMarketTransfer,
+  recallLoanedOutPlayer,
+} from './engine/transfersEngine';
+import {
+  promoteYouthProspect,
+  scoutYouthRegion,
+  upgradeYouthAcademy,
+} from './engine/youthAcademy';
 import type {
   AppLanguage,
   AudioSettings,
   CareerState,
   Club,
+  ContractOffer,
+  DefensiveLineLevel,
+  FormationId,
   LeagueId,
   LiveMatchState,
-  MatchSpeedSettings,
+  Mentality,
+  PassingStyleOption,
+  PlayerInstruction,
+  PressingIntensityLevel,
+  RehabPlan,
+  ScoutingRegion,
   SponsorId,
+  TacticalStyle,
+  TeamWidthOption,
   TicketPriceTier,
+  TrainingIntensity,
 } from './engine/types';
 
 const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ className?: string }> }[] = [
@@ -93,9 +123,6 @@ export default function App() {
   const [needsLanguagePick, setNeedsLanguagePick] = useState<boolean>(initialLangSetup.needsPick);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => loadAudioSettings());
-  const [matchSpeedSettings, setMatchSpeedSettings] = useState<MatchSpeedSettings>(() =>
-    loadMatchSpeedSettings()
-  );
   const [savedCareer, setSavedCareer] = useState<CareerState | null>(() => loadCareer());
   const [career, setCareer] = useState<CareerState | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -124,20 +151,20 @@ export default function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', theme === 'dark' ? '#020617' : '#f8fafc');
+      metaTheme.setAttribute('content', theme === 'dark' ? '#0a0a0a' : '#fafafa');
     }
     saveTheme(theme);
   }, [theme]);
 
-  // Sync language, RTL direction, document title, and speech engine language
+  // Sync language, RTL direction, and document title
   useEffect(() => {
     const root = document.documentElement;
     root.lang = language;
     root.dir = language === 'fa' ? 'rtl' : 'ltr';
     document.title =
       language === 'fa'
-        ? 'تاچ‌لاین ۲۶ — شبیه‌ساز مربیگری فوتبال'
-        : 'Touchline 26 — Football Career Manager';
+        ? 'Orange Socor- OS — شبیه‌ساز مربیگری فوتبال'
+        : 'Orange Socor- OS — Football Career Manager';
     if (!needsLanguagePick) {
       saveLanguage(language);
     }
@@ -171,11 +198,6 @@ export default function App() {
     saveAudioSettings(audioSettings);
     stadiumAudio.updateSettings(audioSettings);
   }, [audioSettings]);
-
-  // Persist MatchSpeedSettings
-  useEffect(() => {
-    saveMatchSpeedSettings(matchSpeedSettings);
-  }, [matchSpeedSettings]);
 
   const currentStandings = useMemo(() => {
     if (!career) return [];
@@ -212,12 +234,28 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
-  const handleStartCareer = (leagueId: LeagueId, clubId: string) => {
-    const fresh = createNewCareer(leagueId, clubId);
+  const handleStartCareer = (
+    leagueId: LeagueId,
+    clubId: string,
+    managerInput?: ManagerProfileInput
+  ) => {
+    const fresh = createNewCareer(leagueId, clubId, Math.random, managerInput);
     setCareer(fresh);
     setActiveTab('dashboard');
     setInLiveMatch(false);
     setShowSeasonEnd(false);
+  };
+
+  const handleUpdateManager = (
+    patch: Partial<ManagerProfileInput>
+  ): { ok: boolean; error?: string } => {
+    if (!career) return { ok: false, error: 'No active career.' };
+    const res = updateManagerProfile(career, patch);
+    if (!res.error) {
+      setCareer(res.state);
+      return { ok: true };
+    }
+    return { ok: false, error: res.error };
   };
 
   const handleContinueCareer = () => {
@@ -271,6 +309,121 @@ export default function App() {
       setCareer(res.state);
     }
     return res.error;
+  };
+
+  const handleNegotiateTransfer = (targetId: string, offer: ContractOffer) => {
+    if (!career) {
+      return {
+        accepted: false,
+        reasonEn: 'No active career.',
+        reasonFa: 'کریر فعالی وجود ندارد.',
+        error: 'No active career.',
+      };
+    }
+    const res = negotiateMarketTransfer(career, targetId, offer);
+    if (res.evaluation.accepted && !res.error) {
+      setCareer(res.state);
+    }
+    return {
+      accepted: res.evaluation.accepted,
+      reasonEn: res.evaluation.reasonEn,
+      reasonFa: res.evaluation.reasonFa,
+      error: res.error,
+    };
+  };
+
+  const handleLoanOut = (playerId: string): { toClubName?: string; error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = loanOutSquadPlayer(career, playerId);
+    if (!res.error) setCareer(res.state);
+    return { toClubName: res.deal?.toClubName, error: res.error };
+  };
+
+  const handleRecallLoan = (loanId: string): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = recallLoanedOutPlayer(career, loanId);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleExerciseBuyOption = (loanId: string): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = exerciseLoanBuyOption(career, loanId);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleUpdateTacticalSetup = (
+    venue: 'home' | 'away',
+    patch: Partial<{
+      style: TacticalStyle;
+      mentality: Mentality;
+      formation: FormationId;
+      defensiveLine: DefensiveLineLevel;
+      pressingIntensity: PressingIntensityLevel;
+      passingStyle: PassingStyleOption;
+      teamWidth: TeamWidthOption;
+    }>
+  ) => {
+    setCareer((prev) => (prev ? updateClubTacticalSetup(prev, venue, patch) : prev));
+  };
+
+  const handleUpdateSlotInstruction = (
+    venue: 'home' | 'away',
+    slotIdx: number,
+    instruction: PlayerInstruction
+  ) => {
+    setCareer((prev) => (prev ? updateSlotInstruction(prev, venue, slotIdx, instruction) : prev));
+  };
+
+  const handleSetTrainingIntensity = (intensity: TrainingIntensity) => {
+    setCareer((prev) => (prev ? setClubTrainingIntensity(prev, intensity) : prev));
+  };
+
+  const handleRunTacticalTraining = (): { gain?: number; error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = runTacticalTrainingSession(career);
+    if (!res.error) setCareer(res.state);
+    return { gain: res.gain, error: res.error };
+  };
+
+  const handleSetRehabPlan = (playerId: string, plan: RehabPlan): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = setPlayerRehabPlan(career, playerId, plan);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleSetCaptain = (playerId: string) => {
+    setCareer((prev) => (prev ? setTeamCaptain(prev, playerId) : prev));
+  };
+
+  const handleUpgradeTraining = (): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = upgradeTrainingFacility(career);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleUpgradeAcademy = (kind: 'facility' | 'coach'): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = upgradeYouthAcademy(career, kind);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleScoutYouth = (region: ScoutingRegion): { foundCount?: number; error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = scoutYouthRegion(career, region);
+    if (!res.error) setCareer(res.state);
+    return { foundCount: res.found?.length, error: res.error };
+  };
+
+  const handlePromoteYouth = (prospectId: string): { playerName?: string; error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = promoteYouthProspect(career, prospectId);
+    if (!res.error) setCareer(res.state);
+    return { playerName: res.promoted?.name, error: res.error };
   };
 
   const handleStartNewSeason = () => {
@@ -352,7 +505,7 @@ export default function App() {
   if (needsLanguagePick) {
     return (
       <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
-        <div className="min-h-dvh bg-slate-200 dark:bg-black">
+        <div className="min-h-dvh bg-neutral-200 dark:bg-black">
           <LanguagePickerModal onSelectLanguage={handleSelectInitialLanguage} />
         </div>
       </LanguageProvider>
@@ -376,7 +529,7 @@ export default function App() {
 
     return (
       <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
-        <div className="min-h-dvh bg-slate-200 dark:bg-black">
+        <div className="min-h-dvh bg-neutral-200 dark:bg-black">
           <CareerSetup
             hasSavedCareer={Boolean(savedCareer)}
             savedClubSummary={savedSummary}
@@ -397,13 +550,17 @@ export default function App() {
       f.matchday === career.matchday &&
       (f.homeClubId === userClub.id || f.awayClubId === userClub.id)
   );
+  const nextMatchRivalry = nextFixture
+    ? findRivalry(career.rivalries ?? [], nextFixture.homeClubId, nextFixture.awayClubId)
+    : null;
+  const userChemBoost = career.dressingRoom?.chemistryBoost ?? 0;
 
   return (
     <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
-      <div className="min-h-dvh bg-slate-200 dark:bg-black">
-        <div className="min-h-dvh w-full max-w-lg mx-auto bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-22 flex flex-col">
+      <div className="min-h-dvh bg-neutral-200 dark:bg-black">
+        <div className="min-h-dvh w-full max-w-lg mx-auto bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-white pb-22 flex flex-col">
           {/* Compact Mobile Top App Bar (52px) */}
-          <header className="sticky top-0 z-30 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+          <header className="sticky top-0 z-30 pt-safe border-b border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md">
             <div className="px-4 h-13 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <ClubCrest
@@ -419,14 +576,14 @@ export default function App() {
 
               <div className="shrink-0">
                 {inLiveMatch ? (
-                  <span className="text-xs font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  <span className="text-xs font-mono-num font-semibold text-orange-600 dark:text-orange-400 whitespace-nowrap">
                     {translate(language, 'topbar.mdLive', { md: career.matchday })}
                   </span>
                 ) : career.seasonComplete ? (
                   <button
                     type="button"
                     onClick={() => setShowSeasonEnd(true)}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
                   >
                     <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{translate(language, 'topbar.verdict')}</span>
@@ -438,7 +595,7 @@ export default function App() {
                       setShowSeasonEnd(false);
                       setInLiveMatch(true);
                     }}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                     <span>{translate(language, 'topbar.playMd', { md: career.matchday })}</span>
@@ -457,10 +614,10 @@ export default function App() {
                 awayClub={career.clubs[nextFixture.awayClubId]}
                 userClubId={userClub.id}
                 standings={currentStandings}
+                rivalry={nextMatchRivalry}
+                homeChemistryBoost={nextFixture.homeClubId === userClub.id ? userChemBoost : 0}
+                awayChemistryBoost={nextFixture.awayClubId === userClub.id ? userChemBoost : 0}
                 audioSettings={audioSettings}
-                matchSpeedSettings={matchSpeedSettings}
-                onUpdateAudioSettings={handleUpdateAudioSettings}
-                onUpdateMatchSpeedSettings={setMatchSpeedSettings}
                 onFinishMatchday={handleFinishMatchday}
               />
             ) : showSeasonEnd && career.seasonComplete ? (
@@ -468,6 +625,7 @@ export default function App() {
                 career={career}
                 onStartNewSeason={handleStartNewSeason}
                 onBackToDashboard={() => handleNavigate('league', 'table')}
+                onOpenAwards={() => handleNavigate('league', 'awards')}
               />
             ) : activeTab === 'dashboard' ? (
               <DashboardView
@@ -477,7 +635,18 @@ export default function App() {
                 onOpenSeasonEnd={() => setShowSeasonEnd(true)}
               />
             ) : activeTab === 'tactics' ? (
-              <TacticsView club={userClub} onUpdateClub={handleUpdateUserClub} />
+              <TacticsView
+                club={userClub}
+                matchday={career.matchday}
+                dressingRoom={career.dressingRoom}
+                onUpdateClub={handleUpdateUserClub}
+                onUpdateTacticalSetup={handleUpdateTacticalSetup}
+                onUpdateSlotInstruction={handleUpdateSlotInstruction}
+                onSetTrainingIntensity={handleSetTrainingIntensity}
+                onRunTacticalTraining={handleRunTacticalTraining}
+                onSetRehabPlan={handleSetRehabPlan}
+                onSetCaptain={handleSetCaptain}
+              />
             ) : activeTab === 'league' ? (
               <LeagueHubView
                 career={career}
@@ -490,6 +659,10 @@ export default function App() {
                 career={career}
                 onBuyPlayer={handleBuyPlayer}
                 onSellPlayer={handleSellPlayer}
+                onNegotiateTransfer={handleNegotiateTransfer}
+                onLoanOut={handleLoanOut}
+                onRecallLoan={handleRecallLoan}
+                onExerciseBuyOption={handleExerciseBuyOption}
               />
             ) : (
               <ClubView
@@ -499,6 +672,7 @@ export default function App() {
                 onUpdateAudioSettings={handleUpdateAudioSettings}
                 onToggleTheme={toggleTheme}
                 onResetCareer={handleResetCareer}
+                onUpdateManager={handleUpdateManager}
                 onUpgradeStadium={handleUpgradeStadium}
                 onSetTicketTier={handleSetTicketTier}
                 onHostEvent={handleHostEvent}
@@ -506,15 +680,19 @@ export default function App() {
                 onUpgradeCommercial={handleUpgradeCommercial}
                 onInductHallOfFame={handleInductHallOfFame}
                 onRetireShirtNumber={handleRetireShirtNumber}
+                onUpgradeTraining={handleUpgradeTraining}
+                onUpgradeAcademy={handleUpgradeAcademy}
+                onScoutYouth={handleScoutYouth}
+                onPromoteYouth={handlePromoteYouth}
               />
             )}
           </main>
 
-          {/* Dedicated 5-Tab Mobile Bottom Bar (<= 15% sticky height with top bar) */}
+          {/* Dedicated 5-Tab Mobile Bottom Bar */}
           {!inLiveMatch && (
             <nav
               aria-label={translate(language, 'nav.mobileAria')}
-              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[60px] pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
+              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[60px] pb-safe bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-5"
             >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
@@ -527,8 +705,8 @@ export default function App() {
                     aria-current={isActive ? 'page' : undefined}
                     className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
                       isActive
-                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                        : 'text-slate-500 dark:text-slate-400 font-medium'
+                        ? 'text-orange-600 dark:text-orange-400 font-semibold'
+                        : 'text-neutral-500 dark:text-neutral-400 font-medium'
                     }`}
                   >
                     <Icon className="w-5 h-5" aria-hidden="true" />

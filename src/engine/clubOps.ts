@@ -4,10 +4,12 @@ import {
   createStarterSponsorContract,
   negotiateSponsorContract,
 } from './sponsors';
+import { applyFanActionReaction, getFanAttendanceMultiplier } from './fansAndRivals';
 import type {
   CareerState,
   Club,
   ClubManagementState,
+  FanState,
   FinanceRecord,
   SponsorId,
   StandingsRow,
@@ -138,7 +140,9 @@ export function estimateMatchdayTicketForecast(
   mgmt: ClubManagementState,
   standings: StandingsRow[],
   opponentClub: Club | null,
-  ticketTier: TicketPriceTier = mgmt.ticketTier
+  ticketTier: TicketPriceTier = mgmt.ticketTier,
+  fanState?: FanState,
+  isDerby = false
 ): DemandForecast {
   const capacity = getStadiumCapacity(mgmt);
   const userRank = standings.find((r) => r.clubId === club.id)?.rank ?? 5;
@@ -149,7 +153,10 @@ export function estimateMatchdayTicketForecast(
   let demand = 62 + Math.max(0, club.baseOvr - 75) * 1.1;
   let reason = 'Standard league fixture';
 
-  if (oppRank <= 3) {
+  if (isDerby) {
+    demand += 24;
+    reason = `Derby sellout atmosphere vs ${opponentClub?.shortName ?? 'rival'}`;
+  } else if (oppRank <= 3) {
     demand += 20;
     reason = `Marquee clash vs Top-3 ${opponentClub?.shortName ?? 'rival'}`;
   } else if (oppRank <= 5) {
@@ -159,7 +166,11 @@ export function estimateMatchdayTicketForecast(
   if (userRank <= 3) {
     demand += 8;
   }
-  demand = Math.max(45, Math.min(99, Math.round(demand)));
+  if (fanState?.protestActive) {
+    demand -= 18;
+    reason = 'Supporter protest reducing matchday turnout';
+  }
+  demand = Math.max(38, Math.min(99, Math.round(demand)));
 
   const demandLabel: DemandForecast['demandLabel'] =
     demand >= 88 ? 'Surging' : demand >= 76 ? 'High' : demand >= 64 ? 'Steady' : 'Moderate';
@@ -171,8 +182,9 @@ export function estimateMatchdayTicketForecast(
     vip: 0.63,
   };
 
-  const rawFill = (demand / 100) * priceElasticity[ticketTier] + (mgmt.stadiumLevel - 1) * 0.02;
-  const fillRate = Math.max(0.42, Math.min(1, Number(rawFill.toFixed(2))));
+  const fanMult = getFanAttendanceMultiplier(fanState);
+  const rawFill = ((demand / 100) * priceElasticity[ticketTier] + (mgmt.stadiumLevel - 1) * 0.02) * fanMult;
+  const fillRate = Math.max(0.36, Math.min(1, Number(rawFill.toFixed(2))));
   const projectedAttendance = Math.round(capacity * fillRate);
   const ticketPrice = getTicketOption(ticketTier).price;
 
@@ -284,12 +296,46 @@ export function upgradeStadium(state: CareerState): { state: CareerState; error?
 }
 
 export function setTicketPriceTier(state: CareerState, ticketTier: TicketPriceTier): CareerState {
+  const prevTier = state.clubManagement.ticketTier;
+  let nextFans = state.fans;
+  if (nextFans && nextFans[state.userClubId] && prevTier !== ticketTier) {
+    const delta =
+      ticketTier === 'budget' ? 5 : ticketTier === 'vip' ? -7 : ticketTier === 'premium' ? -3 : 1;
+    const reasonEn =
+      ticketTier === 'budget'
+        ? 'Fans applaud affordable Budget ticket pricing.'
+        : ticketTier === 'vip'
+          ? 'Supporters frustrated by steep VIP ticket prices.'
+          : ticketTier === 'premium'
+            ? 'Some fans grumble at Premium ticket hike.'
+            : 'Supporters welcome balanced Standard ticket pricing.';
+    const reasonFa =
+      ticketTier === 'budget'
+        ? 'هواداران از کاهش قیمت بلیت استقبال کردند.'
+        : ticketTier === 'vip'
+          ? 'هواداران نسبت به قیمت بالای بلیت‌های VIP اعتراض دارند.'
+          : ticketTier === 'premium'
+            ? 'افزایش قیمت بلیت با گلایه بخشی از سکوها همراه شد.'
+            : 'هواداران قیمت استاندارد بلیت را منصفانه می‌دانند.';
+    nextFans = {
+      ...nextFans,
+      [state.userClubId]: applyFanActionReaction(
+        nextFans[state.userClubId],
+        delta,
+        reasonEn,
+        reasonFa,
+        state.season,
+        Math.min(18, state.matchday)
+      ),
+    };
+  }
   return {
     ...state,
     clubManagement: {
       ...state.clubManagement,
       ticketTier,
     },
+    fans: nextFans,
   };
 }
 

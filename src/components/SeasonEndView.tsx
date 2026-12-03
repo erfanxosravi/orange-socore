@@ -1,8 +1,11 @@
 import React from 'react';
-import { ArrowRight, Award, Briefcase, Clock, ShieldAlert, Trophy } from 'lucide-react';
+import { ArrowRight, Award, Briefcase, Clock, Crown, Globe, ShieldAlert, Trophy } from 'lucide-react';
+import { GLOBAL_AWARDS } from '../engine/awardsEngine';
 import { createInitialClubManagement } from '../engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from '../engine/data';
 import { formatRankOrdinal, translateLeagueName, translateObjective } from '../engine/i18n';
+import { INTERNATIONAL_COMPETITIONS } from '../engine/internationalCompetitions';
+import { ensureManagerProfile, getManagerFullName } from '../engine/managerEngine';
 import {
   computeStandings,
   computeTopScorers,
@@ -10,7 +13,7 @@ import {
   formatMoney,
 } from '../engine/season';
 import { createStarterSponsorContract } from '../engine/sponsors';
-import type { CareerState } from '../engine/types';
+import type { CareerState, GlobalAwardId } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 
@@ -18,12 +21,14 @@ interface SeasonEndViewProps {
   career: CareerState;
   onStartNewSeason: () => void;
   onBackToDashboard: () => void;
+  onOpenAwards?: () => void;
 }
 
 export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
   career,
   onStartNewSeason,
   onBackToDashboard,
+  onOpenAwards,
 }) => {
   const { lang, isRtl, t } = useLanguage();
   const userClub = career.clubs[career.userClubId];
@@ -45,8 +50,24 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
     (p) => p.retirementStatus && p.retirementStatus !== 'active'
   );
 
+  const manager = ensureManagerProfile(career);
+  const managerFullName = getManagerFullName(manager);
+  const ceremony = career.globalAwards?.ceremonyHistory.find((c) => c.season === career.season);
+  const headlineAwardIds: GlobalAwardId[] = [
+    'ballon-dor',
+    'fifa-the-best',
+    'european-golden-shoe',
+    'ucl-pots',
+    'afc-poty',
+  ];
+  const headlineAwards = (ceremony?.awards ?? []).filter((a) =>
+    headlineAwardIds.includes(a.awardId)
+  );
+  const uclEdition = career.internationalCompetitions?.editions.ucl;
+  const acleEdition = career.internationalCompetitions?.editions.acle;
+
   return (
-    <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-5">
+    <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-5">
       <div className="flex items-center gap-3.5">
         <ClubCrest
           shortName={userClub.shortName}
@@ -55,8 +76,8 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
           size="xl"
         />
         <div className="min-w-0">
-          <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            {t('seasonEnd.header', { season: career.season, league: leagueName })}
+          <div className="text-xs font-medium text-orange-600 dark:text-orange-400">
+            {t('seasonEnd.header', { season: career.season, league: leagueName })} · {managerFullName}
           </div>
           <h2 className="font-display text-2xl font-bold leading-tight">
             {t('seasonEnd.finished', {
@@ -68,19 +89,19 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
       </div>
 
       {/* Key Season Metrics */}
-      <div className="grid grid-cols-2 gap-3 py-3 border-y border-slate-200 dark:border-slate-800">
+      <div className="grid grid-cols-2 gap-3 py-3 border-y border-neutral-200 dark:border-neutral-800">
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">{t('seasonEnd.points')}</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('seasonEnd.points')}</div>
           <div className="font-display text-xl font-bold font-mono-num">{userRow.points}</div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">{t('seasonEnd.record')}</div>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('seasonEnd.record')}</div>
           <div className="font-display text-xl font-bold font-mono-num ltr-nums">
             {userRow.won}-{userRow.drawn}-{userRow.lost}
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">
             {t('seasonEnd.goalDiff')}
           </div>
           <div className="font-display text-xl font-bold font-mono-num ltr-nums">
@@ -88,10 +109,10 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400">
             {t('seasonEnd.totalBonus')}
           </div>
-          <div className="font-display text-xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400 ltr-nums">
+          <div className="font-display text-xl font-bold font-mono-num text-orange-600 dark:text-orange-400 ltr-nums">
             +{formatMoney(board.prizeMoney + sponsorPayout)}
           </div>
         </div>
@@ -99,10 +120,10 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
 
       {/* League Honours & Sponsor Target */}
       <div className="space-y-2.5 text-sm">
-        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center gap-3">
+        <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center gap-3">
           <Trophy className="w-5 h-5 text-amber-500 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="text-xs text-neutral-500 dark:text-neutral-400">
               {t('seasonEnd.champion')}
             </div>
             <div className="font-semibold truncate">
@@ -110,10 +131,10 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
             </div>
           </div>
         </div>
-        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center gap-3">
-          <Award className="w-5 h-5 text-emerald-500 shrink-0" aria-hidden="true" />
+        <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center gap-3">
+          <Award className="w-5 h-5 text-orange-500 shrink-0" aria-hidden="true" />
           <div className="min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="text-xs text-neutral-500 dark:text-neutral-400">
               {t('seasonEnd.goldenBoot')}
             </div>
             <div className="font-semibold truncate">
@@ -126,11 +147,11 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
             </div>
           </div>
         </div>
-        <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Briefcase className="w-5 h-5 text-indigo-500 shrink-0" aria-hidden="true" />
             <div className="min-w-0">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400">
                 {activeSponsor.brandName} ·{' '}
                 {translateObjective(activeSponsor.objectiveLabel, lang)}
               </div>
@@ -142,8 +163,8 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
           <span
             className={`font-mono-num text-xs font-bold shrink-0 ltr-nums ${
               sponsorMet
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-slate-400'
+                ? 'text-orange-600 dark:text-orange-400'
+                : 'text-neutral-400'
             }`}
           >
             {sponsorMet ? `+${formatMoney(sponsorPayout)}` : '€0'}
@@ -155,7 +176,7 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
       <div
         className={`p-3.5 rounded-2xl border space-y-1.5 ${
           board.verdict === 'PASSED'
-            ? 'bg-emerald-50 dark:bg-emerald-950/35 border-emerald-300 dark:border-emerald-800'
+            ? 'bg-orange-50 dark:bg-orange-950/35 border-orange-300 dark:border-orange-800'
             : board.verdict === 'WARNING'
               ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800'
               : 'bg-rose-50 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
@@ -172,12 +193,12 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
                 : t('seasonEnd.verdictSacked')}
           </span>
         </div>
-        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{board.summary}</p>
+        <p className="text-xs text-neutral-700 dark:text-neutral-300 leading-relaxed">{board.summary}</p>
       </div>
 
       {/* End-of-Season Retirements & Veteran Decisions */}
       {veteranDecisions.length > 0 && (
-        <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 space-y-2.5">
+        <div className="p-3.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/40 space-y-2.5">
           <div className="flex items-center gap-2 font-semibold text-sm">
             <Clock className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
             <span>{t('retire.seasonEndTitle')}</span>
@@ -189,7 +210,7 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
                   <span className="truncate">
                     #{p.shirtNumber} {p.name} ({t('setup.ageUnit', { age: p.age })})
                   </span>
-                  <span className="font-mono-num text-slate-500 dark:text-slate-400 shrink-0">
+                  <span className="font-mono-num text-neutral-500 dark:text-neutral-400 shrink-0">
                     {p.rating} {t('setup.ovr')}
                   </span>
                 </div>
@@ -198,7 +219,7 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
                     p.retirementStatus === 'retiring_end_of_season'
                       ? 'text-rose-600 dark:text-rose-400 font-medium'
                       : p.retirementStatus === 'one_more_season'
-                        ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                        ? 'text-orange-600 dark:text-orange-400 font-medium'
                         : 'text-amber-600 dark:text-amber-400 font-medium'
                   }
                 >
@@ -214,12 +235,79 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
         </div>
       )}
 
+      {/* Annual Global Awards Ceremony & International Champions */}
+      {(headlineAwards.length > 0 || uclEdition?.championName) && (
+        <div className="p-3.5 rounded-2xl border border-orange-500/35 bg-orange-500/5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-sm">
+              <Crown className="w-4 h-4 text-orange-500 shrink-0" aria-hidden="true" />
+              <span>{t('seasonEnd.awardsCeremonyTitle')}</span>
+            </div>
+            {onOpenAwards && (
+              <button
+                type="button"
+                onClick={onOpenAwards}
+                className="text-xs font-semibold text-orange-600 dark:text-orange-400 cursor-pointer"
+              >
+                {t('seasonEnd.viewAllAwards')}
+              </button>
+            )}
+          </div>
+
+          {uclEdition?.championName && (
+            <div className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-neutral-200 dark:border-neutral-800">
+              <span className="inline-flex items-center gap-1.5 text-neutral-500 dark:text-neutral-400 truncate">
+                <Globe className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+                <span>
+                  {lang === 'fa'
+                    ? INTERNATIONAL_COMPETITIONS.ucl.nameFa
+                    : INTERNATIONAL_COMPETITIONS.ucl.nameEn}
+                </span>
+              </span>
+              <span className="font-bold text-neutral-900 dark:text-white shrink-0">
+                {uclEdition.championName}
+              </span>
+            </div>
+          )}
+
+          {acleEdition?.championName && (
+            <div className="flex items-center justify-between gap-2 text-xs py-1 border-b border-neutral-200 dark:border-neutral-800">
+              <span className="text-neutral-500 dark:text-neutral-400 truncate">
+                {lang === 'fa'
+                  ? INTERNATIONAL_COMPETITIONS.acle.nameFa
+                  : INTERNATIONAL_COMPETITIONS.acle.nameEn}
+              </span>
+              <span className="font-bold text-neutral-900 dark:text-white shrink-0">
+                {acleEdition.championName}
+              </span>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            {headlineAwards.map((res) => {
+              const def = GLOBAL_AWARDS[res.awardId];
+              return (
+                <div key={res.awardId} className="flex items-center justify-between gap-2 text-xs">
+                  <span className="text-neutral-500 dark:text-neutral-400 truncate">
+                    {lang === 'fa' ? def.nameFa : def.nameEn}
+                  </span>
+                  <span className="font-semibold text-neutral-900 dark:text-white truncate shrink-0 max-w-[55%] text-end">
+                    {res.winner.playerName}{' '}
+                    <span className="text-neutral-500 font-normal">({res.winner.shortName})</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Actions */}
       <div className="space-y-2.5 pt-1">
         <button
           type="button"
           onClick={onStartNewSeason}
-          className="w-full h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-transform cursor-pointer"
+          className="w-full h-12 rounded-2xl bg-orange-500 hover:bg-orange-400 active:scale-[0.98] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-transform cursor-pointer"
         >
           <span>{t('seasonEnd.startNext', { season: career.season + 1 })}</span>
           <ArrowRight className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} aria-hidden="true" />
@@ -227,7 +315,7 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
         <button
           type="button"
           onClick={onBackToDashboard}
-          className="w-full h-11 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors inline-flex items-center justify-center cursor-pointer"
+          className="w-full h-11 rounded-xl border border-neutral-200 dark:border-neutral-700 text-xs font-semibold hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors inline-flex items-center justify-center cursor-pointer"
         >
           {t('seasonEnd.inspectTable')}
         </button>

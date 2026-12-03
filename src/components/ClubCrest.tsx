@@ -4,7 +4,7 @@ interface ClubCrestProps {
   shortName: string;
   primaryColor: string;
   secondaryColor: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 }
 
 export const ClubCrest: React.FC<ClubCrestProps> = ({
@@ -14,13 +14,15 @@ export const ClubCrest: React.FC<ClubCrestProps> = ({
   size = 'md',
 }) => {
   const dims =
-    size === 'sm'
-      ? 'w-7 h-7'
-      : size === 'md'
-        ? 'w-9 h-9'
-        : size === 'lg'
-          ? 'w-12 h-12'
-          : 'w-16 h-16';
+    size === 'xs'
+      ? 'w-5 h-5'
+      : size === 'sm'
+        ? 'w-7 h-7'
+        : size === 'md'
+          ? 'w-9 h-9'
+          : size === 'lg'
+            ? 'w-12 h-12'
+            : 'w-16 h-16';
 
   const fontSize = shortName.length >= 4 ? 10 : shortName.length === 3 ? 11.5 : 13;
 

@@ -1,6 +1,7 @@
 import type {
   AppLanguage,
   MatchEventType,
+  MatchSpeedMultiplier,
   MatchSpeedPreset,
   MatchSpeedSettings,
 } from './types';
@@ -14,13 +15,29 @@ export interface MatchSpeedConfig {
   maxSyncHoldMs: number;
 }
 
+export const BASE_1X_MS_PER_MINUTE = 680;
+export const BASE_1X_MAX_SYNC_HOLD_MS = 2400;
+export const MATCH_SPEED_MULTIPLIERS: readonly MatchSpeedMultiplier[] = [1.25, 1.5];
+export const DEFAULT_MATCH_SPEED_MULTIPLIER: MatchSpeedMultiplier = 1.5;
+
 export const MIN_CUSTOM_SPEED_MS = 220;
 export const MAX_CUSTOM_SPEED_MS = 1600;
 export const INTER_SENTENCE_PAUSE_MS = 380;
 
+export function normalizeMatchSpeedMultiplier(value?: number | null): MatchSpeedMultiplier {
+  return value === 1.25 ? 1.25 : 1.5;
+}
+
+export function getNextMatchSpeedMultiplier(
+  current: MatchSpeedMultiplier
+): MatchSpeedMultiplier {
+  return current === 1.25 ? 1.5 : 1.25;
+}
+
 export const DEFAULT_MATCH_SPEED_SETTINGS: MatchSpeedSettings = {
   preset: 'normal',
-  customMsPerMinute: 680,
+  customMsPerMinute: Math.round(BASE_1X_MS_PER_MINUTE / DEFAULT_MATCH_SPEED_MULTIPLIER),
+  multiplier: DEFAULT_MATCH_SPEED_MULTIPLIER,
 };
 
 export const MATCH_SPEED_CONFIGS: Record<Exclude<MatchSpeedPreset, 'custom'>, MatchSpeedConfig> = {
@@ -32,9 +49,9 @@ export const MATCH_SPEED_CONFIGS: Record<Exclude<MatchSpeedPreset, 'custom'>, Ma
   },
   normal: {
     preset: 'normal',
-    baseMsPerMinute: 680,
+    baseMsPerMinute: Math.round(BASE_1X_MS_PER_MINUTE / DEFAULT_MATCH_SPEED_MULTIPLIER),
     minSpeechPriority: 1,
-    maxSyncHoldMs: 2400,
+    maxSyncHoldMs: Math.round(BASE_1X_MAX_SYNC_HOLD_MS / DEFAULT_MATCH_SPEED_MULTIPLIER),
   },
   fast: {
     preset: 'fast',
@@ -65,10 +82,20 @@ export function normalizeMatchSpeedSettings(
     customMsPerMinute: clampCustomSpeedMs(
       partial?.customMsPerMinute ?? DEFAULT_MATCH_SPEED_SETTINGS.customMsPerMinute
     ),
+    multiplier: normalizeMatchSpeedMultiplier(partial?.multiplier),
   };
 }
 
 export function resolveMatchSpeedConfig(settings: MatchSpeedSettings): MatchSpeedConfig {
+  if (settings.preset === 'normal') {
+    const multiplier = normalizeMatchSpeedMultiplier(settings.multiplier);
+    return {
+      preset: 'normal',
+      baseMsPerMinute: Math.round(BASE_1X_MS_PER_MINUTE / multiplier),
+      minSpeechPriority: 1,
+      maxSyncHoldMs: Math.round(BASE_1X_MAX_SYNC_HOLD_MS / multiplier),
+    };
+  }
   if (settings.preset !== 'custom') {
     return MATCH_SPEED_CONFIGS[settings.preset];
   }
@@ -94,6 +121,8 @@ export function getEventCommentaryPriority(type: MatchEventType): number {
   switch (type) {
     case 'goal':
     case 'penalty':
+    case 'red':
+    case 'var':
     case 'fulltime':
       return 3;
     case 'woodwork':
@@ -101,11 +130,14 @@ export function getEventCommentaryPriority(type: MatchEventType): number {
     case 'kickoff':
     case 'halftime':
     case 'yellow':
+    case 'injury':
       return 2;
     case 'freekick':
     case 'corner':
     case 'substitution':
     case 'miss':
+    case 'offside':
+    case 'handball':
       return 1;
     case 'tackle':
     case 'pass':

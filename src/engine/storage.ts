@@ -1,12 +1,21 @@
+import { createInitialGlobalAwardsState, ensurePlayerAchievements } from './awardsEngine';
+import { buildInitialClubReputations } from './clubGrowth';
+import { buildInitialClubHistories } from './clubHistory';
 import { createInitialClubManagement } from './clubOps';
 import {
   DEFAULT_MATCH_SPEED_SETTINGS,
   normalizeMatchSpeedSettings,
 } from './commentarySync';
+import { buildInitialFanStates, buildInitialRivalries } from './fansAndRivals';
 import { assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
+import { buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
+import { createInitialInternationalCompetitions } from './internationalCompetitions';
+import { ensureManagerProfile } from './managerEngine';
 import { ensurePlayerCareerProfile } from './retirement';
 import { createStarterSponsorContract } from './sponsors';
 import { DEFAULT_AUDIO_SETTINGS, normalizeAudioSettings } from './stadiumAudioLogic';
+import { createDefaultClubTactics } from './tacticsEngine';
+import { createInitialYouthAcademy } from './youthAcademy';
 import type { AppLanguage, AudioSettings, CareerState, MatchSpeedSettings } from './types';
 
 const CAREER_STORAGE_KEY = 'touchline26_career_v1';
@@ -23,6 +32,109 @@ export function saveCareer(state: CareerState): void {
   }
 }
 
+export function migrateCareerState(parsed: CareerState): CareerState {
+  if (!parsed.hallOfFame || !parsed.retiredNumbers) {
+    const seeded = buildInitialHallOfFameAndRetired(parsed.clubs);
+    parsed.hallOfFame = parsed.hallOfFame ?? seeded.hallOfFame;
+    parsed.retiredNumbers = parsed.retiredNumbers ?? seeded.retiredNumbers;
+  }
+
+  for (const [clubId, club] of Object.entries(parsed.clubs)) {
+    const normalized = club.squad.map((p) => {
+      const prepped = ensurePlayerCondition(
+        ensurePlayerCareerProfile({
+          ...p,
+          monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
+          shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
+        })
+      );
+      return {
+        ...prepped,
+        achievements: ensurePlayerAchievements(prepped),
+      };
+    });
+    club.squad = assignSquadShirtNumbers(normalized, parsed.retiredNumbers[clubId] ?? []);
+    if (!club.tactics) {
+      club.tactics = createDefaultClubTactics(club);
+    }
+  }
+
+  const userClub = parsed.clubs[parsed.userClubId];
+  if (!parsed.clubManagement && userClub) {
+    parsed.clubManagement = createInitialClubManagement(userClub);
+  } else if (parsed.clubManagement && !parsed.clubManagement.activeSponsor && userClub) {
+    const starter = createStarterSponsorContract(userClub);
+    parsed.clubManagement.sponsorId = starter.sponsorId;
+    parsed.clubManagement.activeSponsor = starter;
+  }
+
+  if (typeof parsed.trophiesWon !== 'number') {
+    parsed.trophiesWon = (parsed.history ?? []).filter((h) => h.finalRank === 1).length;
+  }
+
+  if (!Array.isArray(parsed.retirementNotifications)) {
+    parsed.retirementNotifications = [];
+  }
+  if (!Array.isArray(parsed.retiredPlayers)) {
+    parsed.retiredPlayers = [];
+  }
+
+  // Migrate all 10 major systems seamlessly for existing save files
+  if (!parsed.clubHistories) {
+    parsed.clubHistories = buildInitialClubHistories(parsed.clubs, parsed.hallOfFame);
+  }
+  if (!parsed.fans) {
+    parsed.fans = buildInitialFanStates(parsed.clubs);
+  }
+  if (!Array.isArray(parsed.rivalries)) {
+    parsed.rivalries = buildInitialRivalries(parsed.clubs);
+  }
+  if (!Array.isArray(parsed.activeLoans)) {
+    parsed.activeLoans = [];
+  }
+  if (!Array.isArray(parsed.transferNews)) {
+    parsed.transferNews = [];
+  }
+  if (!parsed.youthAcademy && userClub) {
+    parsed.youthAcademy = createInitialYouthAcademy(userClub, parsed.season ?? 1);
+  }
+  if (!parsed.clubReputations && userClub) {
+    parsed.clubReputations = buildInitialClubReputations(
+      parsed.clubs,
+      parsed.clubHistories,
+      parsed.userClubId,
+      parsed.clubManagement,
+      parsed.youthAcademy?.facilityLevel ?? 1
+    );
+  }
+  if (!parsed.dressingRoom && userClub) {
+    parsed.dressingRoom = buildDressingRoom(userClub);
+  }
+
+  // Migrate Manager Identity, International Competitions & Global Awards seamlessly
+  if (!parsed.manager) {
+    parsed.manager = ensureManagerProfile(parsed);
+  }
+  if (!parsed.internationalCompetitions && userClub) {
+    parsed.internationalCompetitions = createInitialInternationalCompetitions(
+      parsed.clubs,
+      parsed.leagueId,
+      parsed.userClubId,
+      parsed.season ?? 1
+    );
+  }
+  if (!parsed.globalAwards && userClub) {
+    parsed.globalAwards = createInitialGlobalAwardsState(
+      parsed.clubs,
+      parsed.userClubId,
+      parsed.season ?? 1,
+      parsed.internationalCompetitions
+    );
+  }
+
+  return parsed;
+}
+
 export function loadCareer(): CareerState | null {
   try {
     const raw = localStorage.getItem(CAREER_STORAGE_KEY);
@@ -31,45 +143,7 @@ export function loadCareer(): CareerState | null {
     if (!parsed || parsed.version !== 1 || !parsed.userClubId || !parsed.clubs) {
       return null;
     }
-
-    if (!parsed.hallOfFame || !parsed.retiredNumbers) {
-      const seeded = buildInitialHallOfFameAndRetired(parsed.clubs);
-      parsed.hallOfFame = parsed.hallOfFame ?? seeded.hallOfFame;
-      parsed.retiredNumbers = parsed.retiredNumbers ?? seeded.retiredNumbers;
-    }
-
-    for (const [clubId, club] of Object.entries(parsed.clubs)) {
-      const normalized = club.squad.map((p) =>
-        ensurePlayerCareerProfile({
-          ...p,
-          monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
-          shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
-        })
-      );
-      club.squad = assignSquadShirtNumbers(normalized, parsed.retiredNumbers[clubId] ?? []);
-    }
-
-    const userClub = parsed.clubs[parsed.userClubId];
-    if (!parsed.clubManagement && userClub) {
-      parsed.clubManagement = createInitialClubManagement(userClub);
-    } else if (parsed.clubManagement && !parsed.clubManagement.activeSponsor && userClub) {
-      const starter = createStarterSponsorContract(userClub);
-      parsed.clubManagement.sponsorId = starter.sponsorId;
-      parsed.clubManagement.activeSponsor = starter;
-    }
-
-    if (typeof parsed.trophiesWon !== 'number') {
-      parsed.trophiesWon = (parsed.history ?? []).filter((h) => h.finalRank === 1).length;
-    }
-
-    if (!Array.isArray(parsed.retirementNotifications)) {
-      parsed.retirementNotifications = [];
-    }
-    if (!Array.isArray(parsed.retiredPlayers)) {
-      parsed.retiredPlayers = [];
-    }
-
-    return parsed;
+    return migrateCareerState(parsed);
   } catch {
     return null;
   }
@@ -158,4 +232,3 @@ export function saveMatchSpeedSettings(settings: MatchSpeedSettings): void {
     // Ignore
   }
 }
-

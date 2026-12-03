@@ -191,6 +191,51 @@ export function buildBroadcastCommentaryLine(
           variant
         );
 
+      case 'red':
+        if (event.situationTag === 'second-yellow') {
+          return `کارت زرد دوم و اخراج! ${player} (${teamName}) زمین بازی را ترک می‌کند!`;
+        }
+        if (event.situationTag === 'professional-foul') {
+          return `کارت قرمز مستقیم برای ${player} (${teamName}) به‌خاطر خطای آخرین نفر و جلوگیری از موقعیت مسلم گل!`;
+        }
+        return `کارت قرمز مستقیم! تکل خطرناک ${player} (${teamName}) داور را ناچار به اخراج کرد!`;
+
+      case 'var':
+        if (event.situationTag === 'var-goal-overturned') {
+          return `بازبینی VAR! گل ${teamName} مردود اعلام شد — جنجال بزرگ در ورزشگاه!`;
+        }
+        if (event.situationTag === 'var-penalty-awarded') {
+          return `دخالت VAR! داور پس از تماشای صحنه، نقطه پنالتی را به سود ${teamName} نشان می‌دهد!`;
+        }
+        if (event.situationTag === 'var-penalty-cancelled') {
+          return `تصمیم VAR: پنالتی اعلام‌شده لغو شد و بازی با دراپ‌بال ادامه پیدا می‌کند!`;
+        }
+        if (event.situationTag === 'var-red-card') {
+          return `پس از بازبینی VAR، داور کارت قرمز مستقیم را مقابل ${player} بالا می‌برد!`;
+        }
+        return `توقف کوتاه برای بررسی صحنه مشکوک در اتاق VAR — تصمیم اولیه داور تایید شد.`;
+
+      case 'offside':
+        return pickVariant(
+          [
+            `پرچم کمک‌داور بالا رفت؛ ${player} (${teamName}) در موقعیت آفساید قرار داشت.`,
+            `آفساید میلی‌متری علیه ${player}؛ حمله سریع ${teamName} متوقف شد.`,
+          ],
+          variant
+        );
+
+      case 'handball':
+        return pickVariant(
+          [
+            `سوت داور به نشانه خطای هند! ${player} توپ را با دست لمس کرد.`,
+            `خطای هند در برخورد نزدیک محوطه از ${player} (${teamName}).`,
+          ],
+          variant
+        );
+
+      case 'injury':
+        return `نگرانی برای کادر پزشکی ${teamName}: ${player} دچار مصدومیت شد و نیاز به مداوا دارد.`;
+
       case 'corner':
         return pickVariant(
           [
@@ -399,6 +444,51 @@ export function buildBroadcastCommentaryLine(
         ],
         variant
       );
+
+    case 'red':
+      if (event.situationTag === 'second-yellow') {
+        return `SECOND YELLOW — RED CARD! ${player} (${teamName}) is sent off!`;
+      }
+      if (event.situationTag === 'professional-foul') {
+        return `STRAIGHT RED! ${player} (${teamName}) hauled down the last runner — denial of a clear goalscoring opportunity!`;
+      }
+      return `STRAIGHT RED CARD! Reckless, dangerous lunge by ${player} (${teamName}) leaves the referee no choice!`;
+
+    case 'var':
+      if (event.situationTag === 'var-goal-overturned') {
+        return `VAR INTERVENTION! Goal for ${teamName} RULED OUT after video review — furious protests!`;
+      }
+      if (event.situationTag === 'var-penalty-awarded') {
+        return `VAR PENALTY! After checking the pitchside monitor, the referee points to the spot for ${teamName}!`;
+      }
+      if (event.situationTag === 'var-penalty-cancelled') {
+        return `VAR OVERTURN! The penalty award is rescinded following video review!`;
+      }
+      if (event.situationTag === 'var-red-card') {
+        return `VAR UPGRADE! The yellow is overturned — straight RED CARD shown to ${player}!`;
+      }
+      return `Brief VAR check completed — the referee's on-field decision stands.`;
+
+    case 'offside':
+      return pickVariant(
+        [
+          `Flag goes up! ${player} (${teamName}) strayed just offside behind the backline.`,
+          `Tight offside call cuts short ${teamName}'s attack — ${player} went a fraction early.`,
+        ],
+        variant
+      );
+
+    case 'handball':
+      return pickVariant(
+        [
+          `Whistle blown for handball! The ball struck ${player}'s outstretched arm.`,
+          `Handball called against ${player} (${teamName}) as play is pulled back.`,
+        ],
+        variant
+      );
+
+    case 'injury':
+      return `Injury worry for ${teamName}: ${player} pulls up gingerly and signals to the medical bench.`;
 
     case 'corner':
       return pickVariant(

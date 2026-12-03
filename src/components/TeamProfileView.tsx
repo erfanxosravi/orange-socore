@@ -20,6 +20,7 @@ import { buildTeamProfileSummary } from '../engine/teamProfiles';
 import type { CareerState, Player } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { PlayerProfileSheet } from './PlayerProfileSheet';
 
 type ProfileTab = 'overview' | 'squad' | 'stats' | 'club';
 
@@ -39,6 +40,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
   const { lang, isRtl, t } = useLanguage();
   const [tab, setTab] = useState<ProfileTab>('overview');
   const [inspectedStarterIdx, setInspectedStarterIdx] = useState<number | null>(null);
+  const [profilePlayer, setProfilePlayer] = useState<Player | null>(null);
 
   const profile = useMemo(() => buildTeamProfileSummary(career, clubId), [career, clubId]);
 
@@ -48,12 +50,12 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[44px] px-3 -ms-1 rounded-xl text-xs font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[44px] px-3 -ms-1 rounded-xl text-xs font-semibold text-orange-600 dark:text-orange-400 inline-flex items-center gap-1.5 cursor-pointer"
         >
           <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} aria-hidden="true" />
           <span>{t('prof.leagueTable')}</span>
         </button>
-        <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-6 text-center text-sm text-slate-500 dark:text-slate-400">
+        <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-6 text-center text-sm text-neutral-500 dark:text-neutral-400">
           {t('prof.notFound')}
         </div>
       </div>
@@ -98,18 +100,18 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
         <button
           type="button"
           onClick={onBack}
-          className="min-h-[44px] px-3 -ms-1 rounded-xl text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 inline-flex items-center gap-1.5 cursor-pointer"
+          className="min-h-[44px] px-3 -ms-1 rounded-xl text-xs font-semibold text-orange-600 dark:text-orange-400 hover:bg-neutral-200/60 dark:hover:bg-neutral-800/60 inline-flex items-center gap-1.5 cursor-pointer"
         >
           <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} aria-hidden="true" />
           <span>{t('prof.backToLeague')}</span>
         </button>
-        <span className="text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+        <span className="text-xs text-neutral-500 dark:text-neutral-400 font-medium truncate">
           {t('prof.teamProfile', { short: club.shortName })}
         </span>
       </div>
 
       {/* Team Overview Hero Card */}
-      <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3.5">
+      <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <ClubCrest
@@ -119,7 +121,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
               size="lg"
             />
             <div className="min-w-0">
-              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                 {localizedLeague} · {clubInfo.city}
                 {isUserClub ? ` · ${t('prof.yourClub')}` : ''}
               </div>
@@ -128,49 +130,49 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </div>
 
           <div className="text-end shrink-0 font-mono-num">
-            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 leading-none">
+            <div className="text-2xl font-extrabold text-orange-600 dark:text-orange-400 leading-none">
               {lineRatings.overall}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
               {t('setup.ovr')}
             </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 font-mono-num">
+        <div className="grid grid-cols-4 gap-2 pt-3 border-t border-neutral-100 dark:border-neutral-800 font-mono-num">
           <div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{t('prof.table')}</div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">{t('prof.table')}</div>
             <div className="text-sm font-bold mt-0.5">
               {formatRankOrdinal(standingsRow.rank, lang)}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
               {t('dash.ptsShort', { pts: standingsRow.points })}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{t('prof.record')}</div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">{t('prof.record')}</div>
             <div className="text-sm font-bold mt-0.5 ltr-nums">
               {standingsRow.won}-{standingsRow.drawn}-{standingsRow.lost}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
               {t('prof.played', { count: standingsRow.played })}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{t('prof.goals')}</div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">{t('prof.goals')}</div>
             <div className="text-sm font-bold mt-0.5 ltr-nums">
               {standingsRow.gf}:{standingsRow.ga}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 ltr-nums">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 ltr-nums">
               {t('dash.colGD')} {standingsRow.gd > 0 ? `+${standingsRow.gd}` : standingsRow.gd}
             </div>
           </div>
           <div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{t('prof.rep')}</div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">{t('prof.rep')}</div>
             <div className="text-sm font-bold text-amber-600 dark:text-amber-400 mt-0.5 ltr-nums">
               {reputation.stars}/5
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
               {localizedRep.split(' ')[0]}
             </div>
           </div>
@@ -181,7 +183,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
       <div
         role="tablist"
         aria-label={t('prof.teamProfile', { short: club.shortName })}
-        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800"
+        className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-neutral-200/80 dark:bg-neutral-800"
       >
         {(
           [
@@ -199,8 +201,8 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
             onClick={() => setTab(item.id)}
             className={`min-h-[44px] px-1.5 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
               tab === item.id
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
+                ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-xs'
+                : 'text-neutral-600 dark:text-neutral-400'
             }`}
           >
             {item.label}
@@ -212,15 +214,15 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
       {tab === 'overview' && (
         <div className="space-y-4">
           {/* Club Snapshot: Stadium, Finances, Reputation & Objective */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden">
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">{t('prof.stadium')}</div>
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">{t('prof.stadium')}</div>
                 <div className="font-semibold text-sm truncate">{club.stadium}</div>
               </div>
               <div className="text-end shrink-0 font-mono-num">
                 <div className="text-sm font-bold">{stadiumCapacity.toLocaleString()}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {localizedStadiumTier}
                 </div>
               </div>
@@ -228,7 +230,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
 
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('prof.financialStatus')}
                 </div>
                 <div className="font-semibold text-sm">
@@ -237,10 +239,10 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                 </div>
               </div>
               <div className="text-end shrink-0 font-mono-num">
-                <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
+                <div className="text-sm font-bold text-orange-600 dark:text-orange-400 ltr-nums">
                   {formatMoney(financialStatus.budget)}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('transfers.perWeek', { amount: formatMoney(financialStatus.weeklyWages) })}
                 </div>
               </div>
@@ -248,16 +250,16 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
 
             <div className="px-4 py-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('prof.reputation')}
                 </div>
                 <div className="font-semibold text-sm">{localizedRep}</div>
               </div>
               <div className="text-end shrink-0">
-                <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <div className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
                   {t('club.board')} {translateObjective(club.objective.label, lang)}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num">
                   {t('prof.manager', { name: localizedManager })}
                 </div>
               </div>
@@ -265,14 +267,14 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Best Player by Line */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
               <h3 className="font-semibold text-sm">{t('prof.keyPosLeaders')}</h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.bestByLine')}
               </span>
             </div>
-            <div className="grid grid-cols-2 divide-x divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="grid grid-cols-2 divide-x divide-y divide-neutral-100 dark:divide-neutral-800">
               {[
                 { label: t('prof.bestAtt'), player: bestPlayers.bestAttacker },
                 { label: t('prof.bestMid'), player: bestPlayers.bestMidfielder },
@@ -280,22 +282,22 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                 { label: t('prof.bestGk'), player: bestPlayers.bestGoalkeeper },
               ].map((slot) => (
                 <div key={slot.label} className="p-3.5 min-w-0 space-y-1">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{slot.label}</div>
+                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400">{slot.label}</div>
                   {slot.player ? (
                     <>
                       <div className="font-semibold text-sm truncate">{slot.player.name}</div>
                       <div className="flex items-center justify-between gap-1 text-xs font-mono-num">
-                        <span className="text-slate-500 dark:text-slate-400 truncate">
+                        <span className="text-neutral-500 dark:text-neutral-400 truncate">
                           {slot.player.role} · {t('setup.ageUnit', { age: slot.player.age })} ·{' '}
                           {slot.player.nationality}
                         </span>
-                        <span className="font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                        <span className="font-bold text-orange-600 dark:text-orange-400 shrink-0">
                           {slot.player.rating}
                         </span>
                       </div>
                     </>
                   ) : (
-                    <div className="text-xs text-slate-400">—</div>
+                    <div className="text-xs text-neutral-400">—</div>
                   )}
                 </div>
               ))}
@@ -303,28 +305,33 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Highest-Rated Players */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
               <h3 className="font-semibold text-sm">{t('prof.highestRated')}</h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.top5Ovr')}
               </span>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
               {bestPlayers.highestRated.map((p, idx) => (
-                <div key={p.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setProfilePlayer(p)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-start hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer"
+                >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="w-5 font-mono-num text-xs font-bold text-slate-400 shrink-0">
+                    <span className="w-5 font-mono-num text-xs font-bold text-neutral-400 shrink-0">
                       {idx + 1}
                     </span>
                     <div className="min-w-0">
                       <div className="font-semibold text-sm truncate">
-                        <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400 me-1.5 ltr-nums">
+                        <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400 me-1.5 ltr-nums">
                           #{p.shirtNumber}
                         </span>
                         {p.name}
                       </div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                         {p.role} · {t('setup.ageUnit', { age: p.age })} · {p.nationality}
                       </div>
                     </div>
@@ -332,36 +339,36 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
 
                   <div className="text-end shrink-0 font-mono-num">
                     <div className="text-base font-bold leading-none">{p.rating}</div>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
                       {t('dash.goalsShort', { g: p.goals })} · {t('dash.assistsShort', { a: p.assists })}
                     </div>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </section>
 
           {/* Top Scorers & Assist Leaders */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800">
               <h3 className="font-semibold text-sm">{t('prof.goalsPlaymaking')}</h3>
             </div>
-            <div className="grid grid-cols-2 divide-x divide-slate-100 dark:divide-slate-800">
+            <div className="grid grid-cols-2 divide-x divide-neutral-100 dark:divide-neutral-800">
               <div className="p-3.5 space-y-2 min-w-0">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
                   {t('prof.topScorers')}
                 </div>
                 {bestPlayers.topScorers.map((p) => (
                   <div key={`g-${p.id}`} className="flex items-center justify-between gap-1.5 text-xs">
                     <span className="truncate font-medium">{p.name}</span>
-                    <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 shrink-0">
                       {t('dash.goalsShort', { g: p.goals })}
                     </span>
                   </div>
                 ))}
               </div>
               <div className="p-3.5 space-y-2 min-w-0">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
                   {t('prof.mostAssists')}
                 </div>
                 {bestPlayers.topAssists.map((p) => (
@@ -382,17 +389,17 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
       {tab === 'squad' && (
         <div className="space-y-4">
           {/* Preferred Formation, Tactical Style & Squad Depth */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-xs text-slate-500 dark:text-slate-400">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">
                   {t('prof.tacticalIdentity')}
                 </div>
                 <div className="font-semibold text-sm truncate">
                   <span className="ltr-nums">{squadStats.preferredFormation}</span> ·{' '}
                   {translateMentality(squadStats.mentality, lang)}
                 </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
                   {squadStats.tacticalStyleLabel}
                 </div>
               </div>
@@ -400,17 +407,17 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                 <div className="text-sm font-bold">
                   {t('prof.playersCount', { count: club.squad.length })}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.subsCount', { count: squadStats.bench.length })}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800 text-center font-mono-num text-xs">
+            <div className="grid grid-cols-4 gap-1.5 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-center font-mono-num text-xs">
               {(['GK', 'DEF', 'MID', 'FWD'] as const).map((pos) => (
-                <div key={pos} className="py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+                <div key={pos} className="py-1.5 rounded-lg bg-neutral-50 dark:bg-neutral-800/60">
                   <div className="font-bold">{squadStats.depthByPosition[pos]}</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                     {translatePosFilter(pos, lang)}
                   </div>
                 </div>
@@ -420,21 +427,21 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
 
           {/* Visual Football Pitch Formation */}
           <section
-            className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5 space-y-2.5"
+            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-2.5"
             aria-label={t('tactics.pitchAria')}
           >
             <div className="flex items-center justify-between px-0.5">
               <h3 className="font-semibold text-sm">
                 {t('tactics.startingXITitle', { formation: squadStats.preferredFormation })}
               </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.tapInspect')}
               </span>
             </div>
 
             <div
               dir="ltr"
-              className="relative w-full aspect-[4/5] rounded-2xl overflow-hidden border border-emerald-800/40 bg-emerald-900 select-none"
+              className="relative w-full aspect-[4/5] rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-950 select-none"
             >
               <svg viewBox="0 0 400 500" className="absolute inset-0 w-full h-full" aria-hidden="true">
                 {Array.from({ length: 10 }).map((_, idx) => (
@@ -444,7 +451,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     y={idx * 50}
                     width="400"
                     height="50"
-                    fill={idx % 2 === 0 ? '#14532D' : '#166534'}
+                    fill={idx % 2 === 0 ? '#111111' : '#171717'}
                   />
                 ))}
                 <rect
@@ -453,7 +460,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                   width="368"
                   height="468"
                   fill="none"
-                  stroke="rgba(255,255,255,0.42)"
+                  stroke="rgba(255,255,255,0.22)"
                   strokeWidth="2"
                 />
                 <line
@@ -461,7 +468,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                   y1="250"
                   x2="384"
                   y2="250"
-                  stroke="rgba(255,255,255,0.42)"
+                  stroke="rgba(255,255,255,0.22)"
                   strokeWidth="2"
                 />
                 <circle
@@ -469,10 +476,10 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                   cy="250"
                   r="46"
                   fill="none"
-                  stroke="rgba(255,255,255,0.42)"
+                  stroke="rgba(255,255,255,0.22)"
                   strokeWidth="2"
                 />
-                <circle cx="200" cy="250" r="3" fill="rgba(255,255,255,0.6)" />
+                <circle cx="200" cy="250" r="3.5" fill="#f97316" />
                 <rect
                   x="105"
                   y="16"
@@ -551,10 +558,10 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     <div
                       className={`w-10 h-10 rounded-full flex flex-col items-center justify-center border-2 shadow-md font-mono-num ${
                         isSelected
-                          ? 'bg-amber-400 text-slate-950 border-white ring-4 ring-amber-300/60'
+                          ? 'bg-amber-400 text-neutral-950 border-white ring-4 ring-amber-300/60'
                           : outOfPos
                             ? 'bg-amber-950/90 text-amber-200 border-amber-400'
-                            : 'bg-slate-950/90 text-white border-white/85'
+                            : 'bg-neutral-950/90 text-white border-white/85'
                       }`}
                     >
                       <span className="text-xs font-bold leading-none">{eff}</span>
@@ -565,8 +572,8 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     <span
                       className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold leading-tight max-w-[90px] truncate ${
                         isSelected
-                          ? 'bg-amber-400 text-slate-950'
-                          : 'bg-slate-950/85 text-white'
+                          ? 'bg-amber-400 text-neutral-950'
+                          : 'bg-neutral-950/85 text-white'
                       }`}
                     >
                       #{player.shirtNumber} {surname}
@@ -577,13 +584,13 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
             </div>
 
             {inspectedPlayer && inspectedStarterIdx !== null && (
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+              <div className="rounded-xl bg-neutral-50 dark:bg-neutral-800/70 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
                   <div className="font-semibold truncate">
                     <span className="ltr-nums">#{inspectedPlayer.shirtNumber}</span>{' '}
                     {inspectedPlayer.name}
                   </div>
-                  <div className="text-slate-500 dark:text-slate-400 truncate">
+                  <div className="text-neutral-500 dark:text-neutral-400 truncate">
                     {slots[inspectedStarterIdx]?.label} ({inspectedPlayer.role}) ·{' '}
                     {t('setup.ageUnit', { age: inspectedPlayer.age })} ·{' '}
                     {inspectedPlayer.nationality} ·{' '}
@@ -591,10 +598,10 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                   </div>
                 </div>
                 <div className="text-end font-mono-num shrink-0">
-                  <div className="font-bold text-emerald-600 dark:text-emerald-400">
+                  <div className="font-bold text-orange-600 dark:text-orange-400">
                     {inspectedPlayer.rating} {t('setup.ovr')}
                   </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                     {t('dash.goalsShort', { g: inspectedPlayer.goals })} ·{' '}
                     {t('dash.assistsShort', { a: inspectedPlayer.assists })}
                   </div>
@@ -605,16 +612,16 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
 
           {/* Complete First-Team Squad & Substitutes */}
           <section
-            className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden"
+            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden"
             aria-label={t('prof.tabSquad')}
           >
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex items-center justify-between">
+            <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/30 flex items-center justify-between">
               <h3 className="font-semibold text-sm">{t('tactics.startingXICount')}</h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400 ltr-nums">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400 ltr-nums">
                 {squadStats.preferredFormation}
               </span>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
               {squadStats.starters.map((p, idx) => {
                 const slot = slots[idx];
                 return (
@@ -623,26 +630,28 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     player={p}
                     slotLabel={slot?.label ?? p.role}
                     isStarter
+                    onInspect={() => setProfilePlayer(p)}
                   />
                 );
               })}
             </div>
 
-            <div className="px-4 py-2.5 border-y border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 flex items-center justify-between">
+            <div className="px-4 py-2.5 border-y border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/30 flex items-center justify-between">
               <h3 className="font-semibold text-sm">
                 {t('prof.subsDepth', { count: squadStats.bench.length })}
               </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.reserves')}
               </span>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
               {squadStats.bench.map((p, idx) => (
                 <SquadReadonlyRow
                   key={p.id}
                   player={p}
                   slotLabel={t('tactics.subSlot', { num: idx + 1 })}
                   isStarter={false}
+                  onInspect={() => setProfilePlayer(p)}
                 />
               ))}
             </div>
@@ -654,28 +663,28 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
       {tab === 'stats' && (
         <div className="space-y-4">
           {/* Squad & Tactical Line Ratings */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3.5">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3.5">
             <h3 className="font-semibold text-sm">{t('prof.squadStrength')}</h3>
             <div className="grid grid-cols-3 gap-2 font-mono-num">
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.avgRating')}
                 </div>
                 <div className="text-lg font-bold mt-0.5">{squadStats.averageRating}</div>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.avgAge')}
                 </div>
                 <div className="text-lg font-bold mt-0.5">
                   {t('setup.ageUnit', { age: squadStats.averageAge })}
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.chemistry')}
                 </div>
-                <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                <div className="text-lg font-bold text-orange-600 dark:text-orange-400 mt-0.5">
                   {harmony.harmonyScore}%
                 </div>
               </div>
@@ -689,16 +698,16 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
               ].map((line) => (
                 <div key={line.label} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-600 dark:text-slate-300 font-medium">
+                    <span className="text-neutral-600 dark:text-neutral-300 font-medium">
                       {line.label}
                     </span>
                     <span className="font-mono-num font-bold">
                       {line.value} {t('setup.ovr')}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
                     <div
-                      className="h-full bg-emerald-600"
+                      className="h-full bg-orange-500"
                       style={{ width: `${Math.max(25, Math.min(100, line.value))}%` }}
                     />
                   </div>
@@ -708,39 +717,39 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Match Performance Metrics */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-sm">{t('prof.seasonMatchStats')}</h3>
-              <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-mono-num text-neutral-500 dark:text-neutral-400">
                 {t('prof.matchesCount', { count: matchStats.played })}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2.5 font-mono-num">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.cleanSheets')}
                 </div>
                 <div className="text-base font-bold mt-0.5">{matchStats.cleanSheets}</div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.avgPoss')}
                 </div>
                 <div className="text-base font-bold mt-0.5">
                   {matchStats.avgPossession !== null ? `${matchStats.avgPossession}%` : '—'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.goalsPerMatch')}
                 </div>
-                <div className="text-base font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                <div className="text-base font-bold text-orange-600 dark:text-orange-400 mt-0.5">
                   {matchStats.goalsPerGame !== null ? matchStats.goalsPerGame.toFixed(2) : '—'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.concededPerMatch')}
                 </div>
                 <div className="text-base font-bold mt-0.5">
@@ -749,16 +758,16 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     : '—'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.shotsPerMatch')}
                 </div>
                 <div className="text-base font-bold mt-0.5">
                   {matchStats.avgShotsPerGame !== null ? matchStats.avgShotsPerGame.toFixed(1) : '—'}
                 </div>
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.harmonyTier')}
                 </div>
                 <div className="text-sm font-bold mt-1 truncate">
@@ -769,21 +778,21 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Recent Form & Last 5 Results */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
               <h3 className="font-semibold text-sm">{t('prof.recentForm5')}</h3>
               <div className="flex items-center gap-1">
                 {standingsRow.form.length === 0 ? (
-                  <span className="text-xs text-slate-400">{t('prof.noneYet')}</span>
+                  <span className="text-xs text-neutral-400">{t('prof.noneYet')}</span>
                 ) : (
                   standingsRow.form.map((res, idx) => (
                     <span
                       key={idx}
                       className={`w-5 h-5 rounded text-[10px] font-bold font-mono-num flex items-center justify-center ${
                         res === 'W'
-                          ? 'bg-emerald-600 text-white'
+                          ? 'bg-orange-500 text-white'
                           : res === 'D'
-                            ? 'bg-amber-500 text-slate-950'
+                            ? 'bg-amber-500 text-neutral-950'
                             : 'bg-rose-600 text-white'
                       }`}
                     >
@@ -795,28 +804,28 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
             </div>
 
             {matchStats.recentMatches.length === 0 ? (
-              <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-5 text-center text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.playMd1')}
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
                 {matchStats.recentMatches.map((m) => (
                   <div
                     key={`rm-${m.matchday}`}
                     className="px-4 py-3 flex items-center justify-between gap-2 text-xs"
                   >
                     <div className="min-w-0 flex items-center gap-2">
-                      <span className="font-mono-num text-slate-400 shrink-0">
+                      <span className="font-mono-num text-neutral-400 shrink-0">
                         {t('dash.mdShort', { md: m.matchday })}
                       </span>
-                      <span className="font-mono-num font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                      <span className="font-mono-num font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
                         {translateVenue(m.venue, lang)}
                       </span>
                       {onSelectOpponentClub ? (
                         <button
                           type="button"
                           onClick={() => onSelectOpponentClub(m.opponentId)}
-                          className="font-semibold truncate hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer text-start"
+                          className="font-semibold truncate hover:text-orange-600 dark:hover:text-orange-400 cursor-pointer text-start"
                         >
                           {t('dash.vs')} {m.opponentName}
                         </button>
@@ -833,9 +842,9 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                       <span
                         className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${
                           m.outcome === 'W'
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-orange-500 text-white'
                             : m.outcome === 'D'
-                              ? 'bg-amber-500 text-slate-950'
+                              ? 'bg-amber-500 text-neutral-950'
                               : 'bg-rose-600 text-white'
                         }`}
                       >
@@ -854,23 +863,23 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
       {tab === 'club' && (
         <div className="space-y-4">
           {/* History, Manager & Identity */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
             <div className="flex items-center gap-2 font-semibold text-sm">
-              <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <Shield className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
               <span>{t('prof.heritage')}</span>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+            <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
               {clubInfo.historySummary}
             </p>
 
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-neutral-100 dark:border-neutral-800 text-xs">
               <div>
-                <div className="text-slate-500 dark:text-slate-400">{t('prof.currentManager')}</div>
+                <div className="text-neutral-500 dark:text-neutral-400">{t('prof.currentManager')}</div>
                 <div className="font-semibold mt-0.5">{localizedManager}</div>
               </div>
               <div>
-                <div className="text-slate-500 dark:text-slate-400">{t('prof.foundedCity')}</div>
+                <div className="text-neutral-500 dark:text-neutral-400">{t('prof.foundedCity')}</div>
                 <div className="font-semibold mt-0.5">
                   {clubInfo.founded} · {clubInfo.city.split(',')[0]}
                 </div>
@@ -879,7 +888,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Major Trophies & Honours */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-4 space-y-3">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-sm">
                 <Trophy className="w-4 h-4 text-amber-500" aria-hidden="true" />
@@ -891,57 +900,96 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center font-mono-num">
-              <div className="py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div className="py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
                 <div className="text-lg font-bold">{clubInfo.trophies.leagueTitles}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.league')}
                 </div>
               </div>
-              <div className="py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div className="py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
                 <div className="text-lg font-bold">{clubInfo.trophies.domesticCups}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.domesticCups')}
                 </div>
               </div>
-              <div className="py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div className="py-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
                 <div className="text-lg font-bold">{clubInfo.trophies.continentalTitles}</div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
                   {t('prof.european')}
                 </div>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+            <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1 text-xs text-neutral-600 dark:text-neutral-300">
               {clubInfo.achievements.map((ach, i) => (
                 <div key={i}>· {ach}</div>
               ))}
               {clubInfo.trophies.careerTrophies > 0 && (
-                <div className="font-semibold text-emerald-600 dark:text-emerald-400">
+                <div className="font-semibold text-orange-600 dark:text-orange-400">
                   · {t('prof.careerTitlesWon', { count: clubInfo.trophies.careerTrophies })}
                 </div>
               )}
             </div>
           </section>
 
+          {/* Club Valuation, Reputation & Records */}
+          {(career.clubReputations?.[club.id] || career.clubHistories?.[club.id]) && (
+            <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
+              <h3 className="font-semibold text-sm">{t('hist.clubRecordsValuation')}</h3>
+              <div className="grid grid-cols-3 gap-2 text-center font-mono-num">
+                {career.clubReputations?.[club.id] && (
+                  <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                    <div className="text-xs font-bold text-orange-600 dark:text-orange-400 ltr-nums">
+                      {formatMoney(career.clubReputations[club.id].clubValuation)}
+                    </div>
+                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                      {t('growth.valuation')}
+                    </div>
+                  </div>
+                )}
+                {career.clubHistories?.[club.id] && (
+                  <>
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                      <div className="text-xs font-bold ltr-nums">
+                        {career.clubHistories[club.id].records.biggestWin.score}
+                      </div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        {t('hist.biggestWin')}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-800/60">
+                      <div className="text-xs font-bold ltr-nums">
+                        {career.clubHistories[club.id].records.longestUnbeatenRun}
+                      </div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        {t('hist.unbeatenRun')}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* Best-Performing Players */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2">
-              <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center gap-2">
+              <Users className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
               <h3 className="font-semibold text-sm">{t('prof.bestPerformers')}</h3>
             </div>
-            <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
               {bestPlayers.bestPerformers.map((p) => (
                 <div key={`perf-${p.id}`} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="font-semibold text-sm truncate">
                       <span className="ltr-nums">#{p.shirtNumber}</span> {p.name}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                       {p.role} · {t('prof.played', { count: p.appearances })} · {p.rating}{' '}
                       {t('setup.ovr')}
                     </div>
                   </div>
-                  <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <div className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
                     {t('dash.goalsShort', { g: p.goals })} · {t('dash.assistsShort', { a: p.assists })}
                   </div>
                 </div>
@@ -950,8 +998,8 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
 
           {/* Club Legends & Hall of Fame */}
-          <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-sm">
                 <Award className="w-4 h-4 text-amber-500" aria-hidden="true" />
                 <span>{t('prof.legendsHof')}</span>
@@ -967,11 +1015,11 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
             </div>
 
             {clubInfo.hallOfFame.length === 0 ? (
-              <div className="p-5 text-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="p-5 text-center text-xs text-neutral-500 dark:text-neutral-400">
                 {t('prof.noLegends')}
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
                 {clubInfo.hallOfFame.map((legend) => (
                   <div key={legend.id} className="p-4 space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -982,7 +1030,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                           </span>
                           {legend.playerName}
                         </div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400">
+                        <div className="text-xs text-neutral-500 dark:text-neutral-400">
                           {legend.role} · {legend.nationality} · {legend.era}
                           {legend.retiredNumber ? ` · ${t('prof.shirtRetired')}` : ''}
                         </div>
@@ -992,7 +1040,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="text-xs font-mono-num text-slate-600 dark:text-slate-300">
+                    <div className="text-xs font-mono-num text-neutral-600 dark:text-neutral-300">
                       {t('prof.legendStats', {
                         apps: legend.appearances,
                         goals: legend.goals,
@@ -1001,7 +1049,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                       })}
                     </div>
 
-                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug">
                       {legend.memorableMoment}
                     </p>
                   </div>
@@ -1011,6 +1059,12 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
           </section>
         </div>
       )}
+
+      <PlayerProfileSheet
+        player={profilePlayer}
+        clubName={club.name}
+        onClose={() => setProfilePlayer(null)}
+      />
     </div>
   );
 };
@@ -1019,30 +1073,40 @@ interface SquadReadonlyRowProps {
   player: Player;
   slotLabel: string;
   isStarter: boolean;
+  onInspect: () => void;
 }
 
-const SquadReadonlyRow: React.FC<SquadReadonlyRowProps> = ({ player, slotLabel, isStarter }) => {
+const SquadReadonlyRow: React.FC<SquadReadonlyRowProps> = ({
+  player,
+  slotLabel,
+  isStarter,
+  onInspect,
+}) => {
   const { t } = useLanguage();
   return (
-    <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+    <button
+      type="button"
+      onClick={onInspect}
+      className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-neutral-50 dark:hover:bg-neutral-800/50 cursor-pointer"
+    >
       <div className="flex items-center gap-3 min-w-0">
         <span
           className={`min-w-[50px] py-1 px-1.5 rounded-lg text-center font-mono-num text-[11px] font-semibold shrink-0 ${
             isStarter
-              ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+              ? 'bg-orange-600/15 text-orange-700 dark:text-orange-300'
+              : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
           }`}
         >
           {slotLabel}
         </span>
         <div className="min-w-0">
-          <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-            <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400 me-1.5 ltr-nums">
+          <div className="font-semibold text-sm text-neutral-900 dark:text-neutral-100 truncate">
+            <span className="font-mono-num text-xs text-neutral-500 dark:text-neutral-400 me-1.5 ltr-nums">
               #{player.shirtNumber}
             </span>
             {player.name}
           </div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
             {player.role} · {t('setup.ageUnit', { age: player.age })} · {player.nationality} ·{' '}
             <span className="ltr-nums">{formatMoney(player.value)}</span>
           </div>
@@ -1051,10 +1115,10 @@ const SquadReadonlyRow: React.FC<SquadReadonlyRowProps> = ({ player, slotLabel, 
 
       <div className="text-end shrink-0 font-mono-num">
         <div className="text-sm font-bold leading-none">{player.rating}</div>
-        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+        <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
           {t('dash.goalsShort', { g: player.goals })} · {t('dash.assistsShort', { a: player.assists })}
         </div>
       </div>
-    </div>
+    </button>
   );
 };

@@ -215,10 +215,12 @@ export function getSponsorBrand(id: SponsorId): RealSponsorBrand {
 export function isSponsorUnlocked(
   brand: RealSponsorBrand,
   club: Club,
-  trophiesWon: number
+  trophiesWon: number,
+  overallReputation?: number
 ): boolean {
-  // Winning a league title gives +2 OVR equivalent prestige unlock discount
-  const prestigeOvr = club.baseOvr + Math.min(3, trophiesWon * 2);
+  // Winning a league title gives +2 OVR equivalent prestige unlock discount; high reputation also unlocks tiers
+  const repBoost = overallReputation && overallReputation > club.baseOvr ? Math.min(4, Math.floor((overallReputation - club.baseOvr) * 0.5)) : 0;
+  const prestigeOvr = club.baseOvr + Math.min(3, trophiesWon * 2) + repBoost;
   return prestigeOvr >= brand.minOvr;
 }
 
@@ -300,7 +302,14 @@ export function negotiateSponsorContract(
   const brand = REAL_SPONSOR_BRANDS.find((b) => b.id === sponsorId);
   if (!brand) return { state, error: 'Sponsor brand not found.' };
 
-  if (!isSponsorUnlocked(brand, club, state.trophiesWon ?? 0)) {
+  if (
+    !isSponsorUnlocked(
+      brand,
+      club,
+      state.trophiesWon ?? 0,
+      state.clubReputations?.[club.id]?.overallRep
+    )
+  ) {
     return {
       state,
       error: `${brand.name} requires ${brand.minOvr}+ OVR club prestige (or ${brand.minOvr - 2}+ OVR with a league trophy).`,

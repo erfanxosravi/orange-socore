@@ -365,6 +365,51 @@ export function deriveAudioCuesForEvent(
           : `Jeers and whistles from the stands after the booking`,
       };
 
+    case 'red':
+      return {
+        ...baseMeta,
+        cues: ['whistle-penalty', 'player-protest', 'crowd-boo', 'crowd-shock'],
+        crowdReaction: 'home-boo',
+        crowdEnergy: 0.99,
+        statusMoodText: isFa
+          ? `انفجار اعتراض و هیاهو در ورزشگاه پس از کارت قرمز!`
+          : `Furious uproar around the stadium after the red card!`,
+      };
+
+    case 'var':
+      return {
+        ...baseMeta,
+        cues: ['whistle-foul', 'crowd-anticipation', 'crowd-boo', 'player-protest'],
+        crowdReaction: 'tense-swell',
+        crowdEnergy: 0.96,
+        statusMoodText: isFa
+          ? `سکوت نفس‌گیر و سپس اعتراض سکوها هم‌زمان با تصمیم VAR`
+          : `Tense hush followed by loud jeers for the VAR decision`,
+      };
+
+    case 'offside':
+    case 'handball':
+      return {
+        ...baseMeta,
+        cues: ['whistle-foul', 'player-protest', 'crowd-gasp'],
+        crowdReaction: 'home-groan',
+        crowdEnergy: Math.min(0.88, baseEnergy + 0.1),
+        statusMoodText: isFa
+          ? `سوت داور و واکنش معترضانه بازیکنان و تماشاگران`
+          : `Sharp whistle and frustrated murmurs around the ground`,
+      };
+
+    case 'injury':
+      return {
+        ...baseMeta,
+        cues: ['whistle-foul', 'player-call', 'crowd-gasp'],
+        crowdReaction: 'quiet-shock',
+        crowdEnergy: Math.max(0.35, baseEnergy - 0.12),
+        statusMoodText: isFa
+          ? `سکوت نگران‌کننده در ورزشگاه با ورود کادر پزشکی به زمین`
+          : `Concerned hush around the stands as medics sprint onto the pitch`,
+      };
+
     case 'corner':
       return {
         ...baseMeta,

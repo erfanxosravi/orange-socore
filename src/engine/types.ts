@@ -22,6 +22,302 @@ export type RetirementStatus =
 
 export type PlayerPersonality = 'driven' | 'loyal' | 'balanced' | 'relaxed';
 
+export type TacticalStyle =
+  | 'possession'
+  | 'counter'
+  | 'gegenpressing'
+  | 'high-press'
+  | 'defensive-block'
+  | 'direct-play';
+
+export type PlayerInstruction = 'balanced' | 'attack' | 'support' | 'defend' | 'roam';
+
+export type TrainingIntensity = 'light' | 'normal' | 'intense';
+
+export type InjuryType =
+  | 'minor-knock'
+  | 'muscle-strain'
+  | 'hamstring'
+  | 'ligament-tear'
+  | 'fracture';
+
+export type InjurySeverity = 'minor' | 'moderate' | 'severe';
+
+export type RehabPlan = 'standard' | 'physio-rehab' | 'rush-back';
+
+export interface PlayerInjury {
+  type: InjuryType;
+  severity: InjurySeverity;
+  matchesRemaining: number;
+  initialMatches: number;
+  rehabPlan: RehabPlan;
+  diagnosedMatchday: number;
+  diagnosedSeason: number;
+  reinjuryRisk: number; // 0..1
+}
+
+export interface InjuryHistoryItem {
+  season: number;
+  matchday: number;
+  type: InjuryType;
+  severity: InjurySeverity;
+  matchesMissed: number;
+}
+
+export type RefereeStyle = 'strict' | 'balanced' | 'lenient' | 'card-happy' | 'physical';
+
+export interface RefereeProfile {
+  id: string;
+  name: string;
+  nationality: string;
+  style: RefereeStyle;
+  strictness: number; // 0.25 .. 0.95
+  cardTendency: number; // 0.3 .. 0.95
+  penaltyThreshold: number; // 0.3 .. 0.9 (lower = awards penalties easier)
+  varReliance: number; // 0.4 .. 0.95
+  consistency: number; // 0.55 .. 0.95
+  controversyRate: number; // 0.03 .. 0.22
+}
+
+export interface RefereeMatchReport {
+  refereeId: string;
+  refereeName: string;
+  refereeStyle: RefereeStyle;
+  rating: number; // 4.0 .. 9.8
+  yellowCards: number;
+  redCards: number;
+  penaltiesAwarded: number;
+  varChecks: number;
+  varOverturns: number;
+  controversialCalls: number;
+  summaryKey: 'excellent' | 'solid' | 'mixed' | 'controversial';
+}
+
+export type DefensiveLineLevel = 'low' | 'medium' | 'high';
+export type PressingIntensityLevel = 'low' | 'medium' | 'high';
+export type PassingStyleOption = 'short' | 'mixed' | 'direct';
+export type TeamWidthOption = 'narrow' | 'balanced' | 'wide';
+
+export type LiveMatchTacticId =
+  | 'attacking'
+  | 'defensive'
+  | 'balanced'
+  | 'counter'
+  | 'high-press'
+  | 'possession';
+
+export interface ClubTacticalSetup {
+  style: TacticalStyle;
+  mentality: Mentality;
+  formation: FormationId;
+  instructions: Record<number, PlayerInstruction>; // slot index 0..10
+  defensiveLine?: DefensiveLineLevel;
+  pressingIntensity?: PressingIntensityLevel;
+  passingStyle?: PassingStyleOption;
+  teamWidth?: TeamWidthOption;
+}
+
+export interface ClubTacticsProfile {
+  home: ClubTacticalSetup;
+  away: ClubTacticalSetup;
+  familiarity: number; // 0..100
+  trainingIntensity: TrainingIntensity;
+  lastTacticalTrainingMatchday: number;
+  aiAdaptationNote?: string;
+}
+
+export type FanMood = 'ecstatic' | 'happy' | 'content' | 'restless' | 'protesting';
+
+export interface FanReactionEntry {
+  id: string;
+  season: number;
+  matchday: number;
+  delta: number;
+  reason: string;
+  reasonFa: string;
+}
+
+export interface FanState {
+  satisfaction: number; // 0..100
+  loyalty: number; // 0..100
+  supporterBase: number; // global/local fanbase count
+  expectationTier: 'title' | 'europe' | 'midtable' | 'survival';
+  mood: FanMood;
+  protestActive: boolean;
+  recentReactions: FanReactionEntry[];
+}
+
+export interface RivalryMeeting {
+  season: number;
+  matchday: number;
+  homeClubId: string;
+  awayClubId: string;
+  homeGoals: number;
+  awayGoals: number;
+  wasControversial?: boolean;
+}
+
+export interface RivalryRecord {
+  id: string;
+  clubAId: string;
+  clubBId: string;
+  name: string;
+  nameFa: string;
+  intensity: number; // 30..100
+  isHistorical: boolean;
+  clubAWins: number;
+  clubBWins: number;
+  draws: number;
+  clubAGoals: number;
+  clubBGoals: number;
+  recentMeetings: RivalryMeeting[];
+}
+
+export interface ClubReputationState {
+  domesticRep: number; // 1..100
+  internationalRep: number; // 1..100
+  overallRep: number; // 1..100
+  clubValuation: number; // EUR
+  financialStability: number; // 0..100
+  trainingLevel: number; // 1..5
+}
+
+export interface ClubAllTimeStatEntry {
+  playerName: string;
+  position: Position;
+  appearances: number;
+  goals: number;
+  assists: number;
+  era: string;
+  active?: boolean;
+}
+
+export interface HistoricalManagerEntry {
+  name: string;
+  era: string;
+  trophies: number;
+  highlight: string;
+}
+
+export interface ClubSeasonArchiveEntry {
+  season: number;
+  rank: number;
+  points: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  trophyWon: boolean;
+}
+
+export interface ClubRecordsBook {
+  biggestWin: { opponentName: string; score: string; margin: number; season: number };
+  longestWinStreak: number;
+  longestUnbeatenRun: number;
+  currentWinStreak: number;
+  currentUnbeatenRun: number;
+}
+
+export interface ClubHistoryRecord {
+  domesticTitles: number;
+  internationalTitles: number;
+  seasonArchive: ClubSeasonArchiveEntry[];
+  allTimeStats: ClubAllTimeStatEntry[];
+  managers: HistoricalManagerEntry[];
+  records: ClubRecordsBook;
+}
+
+export type ScoutingRegion = 'domestic' | 'europe' | 'south-america' | 'africa' | 'global';
+
+export interface YouthProspect {
+  id: string;
+  name: string;
+  age: number; // 15..18
+  position: Position;
+  role: string;
+  nationality: string;
+  rating: number; // 54..76
+  potential: number; // hidden true ceiling 68..95
+  scoutedPotMin: number;
+  scoutedPotMax: number;
+  personality: PlayerPersonality;
+  academyAppearances: number;
+  academyGoals: number;
+  academyAssists: number;
+  joinedSeason: number;
+  developmentTrend: 'surging' | 'steady' | 'stalled';
+}
+
+export interface YouthAcademyState {
+  facilityLevel: number; // 1..5
+  coachLevel: number; // 1..5
+  scoutingRegion: ScoutingRegion;
+  lastScoutMatchday: number;
+  youthLeaguePoints: number;
+  youthLeaguePlayed: number;
+  youthLeagueWins: number;
+  prospects: YouthProspect[];
+}
+
+export type RelationshipKind = 'friendship' | 'mentorship' | 'conflict';
+
+export interface PlayerRelationship {
+  id: string;
+  playerAId: string;
+  playerBId: string;
+  playerAName: string;
+  playerBName: string;
+  kind: RelationshipKind;
+  strength: number; // 1..100
+  note: string;
+  noteFa: string;
+}
+
+export interface DressingRoomState {
+  captainId?: string;
+  atmosphereScore: number; // 0..100
+  relationships: PlayerRelationship[];
+  chemistryBoost: number; // -2 .. +3 OVR match coordination modifier
+}
+
+export interface LoanDeal {
+  id: string;
+  player: Player;
+  fromClubId: string;
+  fromClubName: string;
+  toClubId: string;
+  toClubName: string;
+  direction: 'in' | 'out';
+  seasonsRemaining: number;
+  buyOptionFee?: number;
+  loanFee: number;
+  startedSeason: number;
+}
+
+export interface TransferNewsItem {
+  id: string;
+  season: number;
+  matchday: number;
+  playerName: string;
+  rating: number;
+  position: Position;
+  fromClubName: string;
+  toClubName: string;
+  fee: number;
+  type: 'permanent' | 'loan';
+}
+
+export interface ContractOffer {
+  transferFee: number;
+  weeklyWage: number;
+  contractYears: number; // 1..5
+  signingBonus: number;
+  releaseClause: number;
+  isLoan?: boolean;
+  buyOptionFee?: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -48,7 +344,7 @@ export interface Player {
   ambition?: number;
   /** Current desire to keep playing (1..100) */
   motivation?: number;
-  /** Personality archetype influencing retirement timing */
+  /** Personality archetype influencing retirement timing & dressing room */
   personality?: PlayerPersonality;
   /** Cumulative career totals preserved through seasons and into retirement */
   careerAppearances?: number;
@@ -59,6 +355,328 @@ export interface Player {
   retirementStatus?: RetirementStatus;
   /** Season in which the player announced retirement or considering status */
   retirementAnnouncementSeason?: number;
+  /** True potential rating ceiling (important for youth & transfers) */
+  potential?: number;
+  /** Contract years remaining (1..5) */
+  contractYears?: number;
+  /** Release clause in EUR */
+  releaseClause?: number;
+  /** Current morale 0..100 */
+  morale?: number;
+  /** Current fatigue 0..100 (higher = more tired) */
+  fatigue?: number;
+  /** Match sharpness 0..100 */
+  sharpness?: number;
+  /** Active injury if currently sidelined */
+  injury?: PlayerInjury;
+  /** Historical injuries */
+  injuryHistory?: InjuryHistoryItem[];
+  /** Whether player requested a transfer due to unhappiness or low playing time */
+  transferRequested?: boolean;
+  /** Whether promoted from the club's youth academy */
+  isAcademyGraduate?: boolean;
+  /** Red cards collected this season */
+  redCards?: number;
+  /** Matches suspended after red card */
+  suspendedMatches?: number;
+  /** Clean sheets recorded this season (primarily GK/DEF) */
+  cleanSheets?: number;
+  /** Cumulative career clean sheets */
+  careerCleanSheets?: number;
+  /** Cumulative match rating sum to compute seasonal average rating */
+  matchRatingSum?: number;
+  /** Seasonal goals in international competitions */
+  internationalGoals?: number;
+  /** Seasonal assists in international competitions */
+  internationalAssists?: number;
+  /** Player career awards, trophies, and personal records */
+  achievements?: PlayerCareerAchievements;
+}
+
+export interface PlayerAwardEntry {
+  season: number;
+  awardId: GlobalAwardId;
+  awardName: string;
+  awardNameFa: string;
+  clubName: string;
+}
+
+export interface PlayerCareerAchievements {
+  individualAwards: PlayerAwardEntry[];
+  goldenBoots: number;
+  bestPlayerAwards: number;
+  leagueTitles: number;
+  championsLeagueTitles: number;
+  internationalTrophies: number;
+  personalRecords: string[];
+  personalRecordsFa: string[];
+}
+
+// ─── Personalized Manager Identity ─────────────────────────────────────────────
+
+export type ManagerAvatarId =
+  | 'classic-suit'
+  | 'tracksuit'
+  | 'tactician'
+  | 'modern-boss'
+  | 'veteran-coach'
+  | 'legend';
+
+export interface ManagerCareerHistoryEntry {
+  season: number;
+  clubId: string;
+  clubName: string;
+  leagueName: string;
+  finalRank: number;
+  trophies: string[];
+  internationalResult?: string;
+  highlight: string;
+  highlightFa: string;
+}
+
+export interface ManagerCareerStats {
+  matchesManaged: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  trophies: number;
+  leagueTitles: number;
+  continentalTitles: number;
+  playerMajorAwards: number;
+}
+
+export interface ManagerProfile {
+  firstName: string;
+  lastName: string;
+  nationality: string;
+  dateOfBirth?: string; // ISO YYYY-MM-DD optional
+  avatarId: ManagerAvatarId;
+  reputation: number; // 1..100
+  joinedSeason: number;
+  stats: ManagerCareerStats;
+  history: ManagerCareerHistoryEntry[];
+}
+
+// ─── International Club Competitions ───────────────────────────────────────────
+
+export type ConfederationId = 'UEFA' | 'AFC' | 'CONMEBOL' | 'CAF' | 'CONCACAF';
+
+export type InternationalCompetitionId =
+  | 'ucl'
+  | 'uel'
+  | 'uecl'
+  | 'usc'
+  | 'acle'
+  | 'acl2'
+  | 'libertadores'
+  | 'sudamericana'
+  | 'caf-cl'
+  | 'concacaf-cc';
+
+export type CompetitionStage =
+  | 'league-phase'
+  | 'quarter-finals'
+  | 'semi-finals'
+  | 'final'
+  | 'super-cup';
+
+export interface InternationalClubSummary {
+  id: string;
+  name: string;
+  shortName: string;
+  country: string;
+  confederation: ConfederationId;
+  primaryColor: string;
+  secondaryColor: string;
+  ovr: number;
+  starPlayerName: string;
+  starPlayerPos: Position;
+  starPlayerNat: string;
+  starPlayerAge: number;
+  starPlayerOvr: number;
+  isDomesticClub: boolean;
+}
+
+export interface CompetitionStandingsRow {
+  rank: number;
+  clubId: string;
+  clubName: string;
+  shortName: string;
+  country: string;
+  primaryColor: string;
+  secondaryColor: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  gd: number;
+  points: number;
+  qualified?: boolean;
+}
+
+export interface CompetitionMatch {
+  id: string;
+  competitionId: InternationalCompetitionId;
+  stage: CompetitionStage;
+  roundNumber: number; // 1..6 for league phase, 7=QF1, 8=QF2, 9=SF1, 10=SF2, 11=Final, 0=Super Cup
+  scheduledMatchday: number; // aligned with domestic matchday 1..18 without conflict
+  leg?: 1 | 2;
+  tieId?: string;
+  homeClubId: string;
+  homeClubName: string;
+  homeShortName: string;
+  homeColor: string;
+  awayClubId: string;
+  awayClubName: string;
+  awayShortName: string;
+  awayColor: string;
+  played: boolean;
+  homeGoals: number;
+  awayGoals: number;
+  penaltiesWinnerId?: string;
+  scorers: { clubId: string; playerId?: string; playerName: string; minute: number }[];
+}
+
+export interface CompetitionScorerEntry {
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  shortName: string;
+  nationality: string;
+  goals: number;
+  assists: number;
+}
+
+export interface CompetitionEdition {
+  competitionId: InternationalCompetitionId;
+  season: number;
+  phase: 'league-phase' | 'knockout-qf' | 'knockout-sf' | 'final' | 'completed';
+  participants: InternationalClubSummary[];
+  standings: CompetitionStandingsRow[];
+  matches: CompetitionMatch[];
+  topScorers: CompetitionScorerEntry[];
+  championId?: string;
+  championName?: string;
+  runnerUpId?: string;
+  runnerUpName?: string;
+  finalScore?: string;
+  userParticipating: boolean;
+  userStatus?: string;
+  userStatusFa?: string;
+  userPrizeEarned: number;
+}
+
+export interface CompetitionHistoryRecord {
+  competitionId: InternationalCompetitionId;
+  season: number;
+  championName: string;
+  championCountry: string;
+  runnerUpName: string;
+  finalScore: string;
+  topScorerName: string;
+  topScorerGoals: number;
+}
+
+export interface InternationalCompetitionsState {
+  season: number;
+  editions: Record<InternationalCompetitionId, CompetitionEdition>;
+  history: CompetitionHistoryRecord[];
+  lastProcessedMatchday: number;
+}
+
+// ─── Global Football Awards & Rankings ─────────────────────────────────────────
+
+export type GlobalAwardCategory = 'europe' | 'asia' | 'global';
+
+export type GlobalAwardId =
+  | 'ballon-dor'
+  | 'european-golden-shoe'
+  | 'uefa-poty'
+  | 'ucl-pots'
+  | 'golden-boy'
+  | 'european-golden-boy'
+  | 'afc-poty'
+  | 'afc-intl-poty'
+  | 'best-asian-young'
+  | 'fifa-the-best'
+  | 'fifa-puskas'
+  | 'world-golden-boot'
+  | 'best-goalkeeper'
+  | 'best-defender'
+  | 'best-midfielder'
+  | 'best-young-player';
+
+export interface AwardNominee {
+  playerId: string;
+  playerName: string;
+  clubId: string;
+  clubName: string;
+  shortName: string;
+  primaryColor: string;
+  nationality: string;
+  confederation: ConfederationId;
+  position: Position;
+  age: number;
+  rating: number;
+  goals: number;
+  assists: number;
+  appearances: number;
+  cleanSheets: number;
+  avgMatchRating: number;
+  internationalGoals: number;
+  trophiesWonSeason: string[];
+  score: number;
+  isUserClubPlayer: boolean;
+}
+
+export interface AwardResult {
+  awardId: GlobalAwardId;
+  category: GlobalAwardCategory;
+  winner: AwardNominee;
+  finalists: AwardNominee[]; // top 3
+  nominees: AwardNominee[]; // top 5
+}
+
+export interface GlobalRankingsSnapshot {
+  season: number;
+  world: AwardNominee[];
+  europe: AwardNominee[];
+  asia: AwardNominee[];
+  africa: AwardNominee[];
+  southAmerica: AwardNominee[];
+  northAmerica: AwardNominee[];
+  young: AwardNominee[];
+  byPosition: Record<Position, AwardNominee[]>;
+}
+
+export interface AwardNewsNotification {
+  id: string;
+  season: number;
+  awardId: GlobalAwardId;
+  headline: string;
+  headlineFa: string;
+  detail: string;
+  detailFa: string;
+  isUserClub: boolean;
+}
+
+export interface AwardCeremonyEdition {
+  season: number;
+  awards: AwardResult[];
+  rankings: GlobalRankingsSnapshot;
+  news: AwardNewsNotification[];
+}
+
+export interface GlobalAwardsState {
+  currentRankings: GlobalRankingsSnapshot;
+  latestCeremony?: AwardCeremonyEdition;
+  ceremonyHistory: AwardCeremonyEdition[];
+  news: AwardNewsNotification[];
 }
 
 export interface BoardObjective {
@@ -82,6 +700,8 @@ export interface Club {
   mentality: Mentality;
   /** Ordered array of 21+ players: indices 0..10 are Starting XI matching formation slots, 11.. are Bench */
   squad: Player[];
+  /** Advanced tactical setup (style, home/away presets, instructions, familiarity) */
+  tactics?: ClubTacticsProfile;
 }
 
 export interface LeagueDef {
@@ -107,6 +727,7 @@ export interface Fixture {
   awayOnTarget: number;
   homePossession: number;
   events: MatchEvent[];
+  refereeReport?: RefereeMatchReport;
 }
 
 export type MatchEventType =
@@ -116,6 +737,11 @@ export type MatchEventType =
   | 'miss'
   | 'woodwork'
   | 'yellow'
+  | 'red'
+  | 'var'
+  | 'offside'
+  | 'handball'
+  | 'injury'
   | 'corner'
   | 'freekick'
   | 'penalty'
@@ -132,7 +758,14 @@ export type CommentarySituationTag =
   | 'late-winner'
   | 'extend'
   | 'penalty-goal'
-  | 'penalty-save';
+  | 'penalty-save'
+  | 'var-goal-overturned'
+  | 'var-penalty-awarded'
+  | 'var-penalty-cancelled'
+  | 'var-red-card'
+  | 'second-yellow'
+  | 'dangerous-tackle'
+  | 'professional-foul';
 
 export interface MatchEvent {
   minute: number;
@@ -147,6 +780,8 @@ export interface MatchEvent {
   scoreAway?: number;
   variant?: number;
   situationTag?: CommentarySituationTag;
+  injuryType?: InjuryType;
+  isControversial?: boolean;
   text: string;
 }
 
@@ -169,6 +804,15 @@ export interface LiveMatchState {
   events: MatchEvent[];
   goalScorerIds: { teamId: string; playerId: string; assistId?: string }[];
   yellowCardIds: string[];
+  redCardIds?: string[];
+  injuredPlayers?: { teamId: string; playerId: string; type: InjuryType; severity: InjurySeverity }[];
+  referee?: RefereeProfile;
+  refereeReport?: RefereeMatchReport;
+  isDerby?: boolean;
+  rivalryName?: string;
+  homeTacticalStyle?: TacticalStyle;
+  awayTacticalStyle?: TacticalStyle;
+  aiAdaptationNote?: string;
 }
 
 export interface StandingsRow {
@@ -192,8 +836,14 @@ export interface StandingsRow {
 export interface TransferTarget {
   id: string;
   player: Player;
+  sellerClubId?: string;
   sellerClubName: string;
   askingPrice: number;
+  demandLevel?: 'normal' | 'rising' | 'hot';
+  competingClubs?: string[];
+  loanAvailable?: boolean;
+  loanFee?: number;
+  buyOptionFee?: number;
 }
 
 export type TicketPriceTier = 'budget' | 'standard' | 'premium' | 'vip';
@@ -351,6 +1001,27 @@ export interface CareerState {
   trophiesWon: number;
   retirementNotifications?: RetirementNotification[];
   retiredPlayers?: RetiredPlayerRecord[];
+  /** System 2: Complete Club History & Legacy per club */
+  clubHistories?: Record<string, ClubHistoryRecord>;
+  /** System 3: Fan Satisfaction & Supporter Culture per club */
+  fans?: Record<string, FanState>;
+  /** System 4: Rivalry & Derby records */
+  rivalries?: RivalryRecord[];
+  /** System 5: Loans & AI Transfer News */
+  activeLoans?: LoanDeal[];
+  transferNews?: TransferNewsItem[];
+  /** System 6: Dynamic Club Reputation & Valuation per club */
+  clubReputations?: Record<string, ClubReputationState>;
+  /** System 8: Youth Academy state for user club */
+  youthAcademy?: YouthAcademyState;
+  /** System 10: Dressing Room & Player Relationships for user club */
+  dressingRoom?: DressingRoomState;
+  /** Personalized Manager Identity & Career Record */
+  manager?: ManagerProfile;
+  /** Official-style International Club Competitions across UEFA, AFC, CONMEBOL, CAF, CONCACAF */
+  internationalCompetitions?: InternationalCompetitionsState;
+  /** Global Football Awards Ceremonies, History, News & World Player Rankings */
+  globalAwards?: GlobalAwardsState;
 }
 
 export interface AudioSettings {
@@ -362,8 +1033,10 @@ export interface AudioSettings {
 }
 
 export type MatchSpeedPreset = 'slow' | 'normal' | 'fast' | 'custom';
+export type MatchSpeedMultiplier = 1.25 | 1.5;
 
 export interface MatchSpeedSettings {
   preset: MatchSpeedPreset;
   customMsPerMinute: number;
+  multiplier?: MatchSpeedMultiplier;
 }

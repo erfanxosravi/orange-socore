@@ -1,9 +1,47 @@
 import { buildBroadcastCommentaryLine, computeGoalSituationTag } from './commentary';
 import { getMentalityModifiers, getTeamLineRatings } from './formations';
-import type { Club, Fixture, LiveMatchState, MatchEvent, Player } from './types';
+import { getPlayerConditionModifier, rollInMatchInjury } from './injuriesAndMorale';
+import {
+  assignMatchReferee,
+  buildRefereeMatchReport,
+  evaluateFoulDecision,
+  evaluateGoalVarCheck,
+  evaluatePenaltyIncident,
+  REFEREE_POOL,
+} from './referees';
+import { computeTacticalMatchupModifiers, ensureClubTactics } from './tacticsEngine';
+import type {
+  Club,
+  Fixture,
+  LiveMatchState,
+  MatchEvent,
+  Player,
+  RivalryRecord,
+} from './types';
 
-function pickWeightedScorer(club: Club, rng: () => number): { scorer: Player; assister?: Player } {
-  const starters = club.squad.slice(0, 11);
+export interface MatchSimContext {
+  userClubId?: string;
+  rivalry?: RivalryRecord | null;
+  homeChemistryBoost?: number;
+  awayChemistryBoost?: number;
+  rng?: () => number;
+}
+
+function getEligibleStarters(club: Club, redCardIds: string[], injuredIds: Set<string>): Player[] {
+  const redSet = new Set(redCardIds);
+  const active = club.squad
+    .slice(0, 11)
+    .filter((p) => !redSet.has(p.id) && !injuredIds.has(p.id));
+  return active.length > 0 ? active : club.squad.slice(0, 11);
+}
+
+function pickWeightedScorer(
+  club: Club,
+  redCardIds: string[],
+  injuredIds: Set<string>,
+  rng: () => number
+): { scorer: Player; assister?: Player } {
+  const starters = getEligibleStarters(club, redCardIds, injuredIds);
   const weights = starters.map((p, idx) => {
     if (idx === 0 || p.position === 'GK') return 0.02;
     if (p.position === 'FWD') return 6.5 + (p.rating - 70) * 0.12;
@@ -43,8 +81,16 @@ function pickWeightedScorer(club: Club, rng: () => number): { scorer: Player; as
   return { scorer, assister };
 }
 
-function pickRandomOutfielder(club: Club, rng: () => number): Player {
-  const outfield = club.squad.slice(1, 11);
+function pickRandomOutfielder(
+  club: Club,
+  redCardIds: string[],
+  injuredIds: Set<string>,
+  rng: () => number
+): Player {
+  const redSet = new Set(redCardIds);
+  const outfield = club.squad
+    .slice(1, 11)
+    .filter((p) => !redSet.has(p.id) && !injuredIds.has(p.id));
   if (outfield.length === 0) return club.squad[0];
   return outfield[Math.floor(rng() * outfield.length)];
 }
@@ -68,17 +114,40 @@ function makeEvent(
   return draft;
 }
 
-export function createLiveMatch(fixture: Fixture, homeClub: Club, awayClub: Club): LiveMatchState {
+function getAverageConditionDelta(club: Club): number {
+  const xi = club.squad.slice(0, 11);
+  if (xi.length === 0) return 0;
+  const sum = xi.reduce((acc, p) => acc + getPlayerConditionModifier(p), 0);
+  return sum / xi.length;
+}
+
+export function createLiveMatch(
+  fixture: Fixture,
+  homeClub: Club,
+  awayClub: Club,
+  ctx?: MatchSimContext
+): LiveMatchState {
+  const rng = ctx?.rng ?? Math.random;
+  const isDerby = Boolean(ctx?.rivalry);
+  const referee = assignMatchReferee(fixture, isDerby, rng);
+  const matchup = computeTacticalMatchupModifiers(homeClub, awayClub, ctx?.userClubId);
+
   const homeRates = getTeamLineRatings(homeClub);
   const awayRates = getTeamLineRatings(awayClub);
   const homeMent = getMentalityModifiers(homeClub.mentality);
   const awayMent = getMentalityModifiers(awayClub.mentality);
 
-  const midDiff = homeRates.midfield - awayRates.midfield;
+  const midDiff =
+    homeRates.midfield + matchup.homeBonus.midfield - (awayRates.midfield + matchup.awayBonus.midfield);
   const rawPoss = Math.round(
-    50 + midDiff * 0.8 + homeMent.possessionBonus - awayMent.possessionBonus + 2
+    50 +
+      midDiff * 0.8 +
+      homeMent.possessionBonus -
+      awayMent.possessionBonus +
+      (matchup.homeBonus.possession - matchup.awayBonus.possession) * 0.55 +
+      2
   );
-  const homePossession = Math.max(32, Math.min(68, rawPoss));
+  const homePossession = Math.max(30, Math.min(70, rawPoss));
 
   const kickoffEvent = makeEvent(
     {
@@ -111,6 +180,14 @@ export function createLiveMatch(fixture: Fixture, homeClub: Club, awayClub: Club
     events: [kickoffEvent],
     goalScorerIds: [],
     yellowCardIds: [],
+    redCardIds: [],
+    injuredPlayers: [],
+    referee,
+    isDerby,
+    rivalryName: ctx?.rivalry?.name,
+    homeTacticalStyle: matchup.homeStyle,
+    awayTacticalStyle: matchup.awayStyle,
+    aiAdaptationNote: matchup.aiAdaptationNote,
   };
 }
 
@@ -118,29 +195,63 @@ export function stepLiveMatchMinute(
   state: LiveMatchState,
   homeClub: Club,
   awayClub: Club,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  ctx?: MatchSimContext
 ): LiveMatchState {
   if (state.finished || state.minute >= 90) {
     return { ...state, finished: true };
   }
 
   const nextMinute = state.minute + 1;
+  const referee = state.referee ?? REFEREE_POOL[0];
+  const isDerby = Boolean(state.isDerby || ctx?.rivalry);
+  const redCardIds = [...(state.redCardIds ?? [])];
+  const injuredPlayers = [...(state.injuredPlayers ?? [])];
+  const injuredIdSet = new Set(injuredPlayers.map((i) => i.playerId));
+
+  // Count sent-off players per team for realistic numeric disadvantage
+  const homeRedCount = homeClub.squad.filter((p) => redCardIds.includes(p.id)).length;
+  const awayRedCount = awayClub.squad.filter((p) => redCardIds.includes(p.id)).length;
+
+  const matchup = computeTacticalMatchupModifiers(
+    homeClub,
+    awayClub,
+    ctx?.userClubId,
+    state.homeTacticalStyle,
+    state.awayTacticalStyle
+  );
+
   const homeRates = getTeamLineRatings(homeClub);
   const awayRates = getTeamLineRatings(awayClub);
   const homeMent = getMentalityModifiers(homeClub.mentality);
   const awayMent = getMentalityModifiers(awayClub.mentality);
 
+  const homeCond = getAverageConditionDelta(homeClub);
+  const awayCond = getAverageConditionDelta(awayClub);
+  const homeChem = ctx?.homeChemistryBoost ?? 0;
+  const awayChem = ctx?.awayChemistryBoost ?? 0;
+  const derbyBoost = isDerby ? 0.9 : 0;
+
+  const effHomeAtk =
+    homeRates.attack + matchup.homeBonus.attack + homeCond * 0.45 + homeChem * 0.55 + derbyBoost - homeRedCount * 4.2;
+  const effHomeDef =
+    homeRates.defense + matchup.homeBonus.defense + homeCond * 0.45 + homeChem * 0.45 - homeRedCount * 4.5;
+  const effAwayAtk =
+    awayRates.attack + matchup.awayBonus.attack + awayCond * 0.45 + awayChem * 0.55 + derbyBoost - awayRedCount * 4.2;
+  const effAwayDef =
+    awayRates.defense + matchup.awayBonus.defense + awayCond * 0.45 + awayChem * 0.45 - awayRedCount * 4.5;
+
   // Home advantage ~ +2.2 OVR
-  const homeAttackEdge = (homeRates.attack + 2.2 - awayRates.defense) * 0.015;
-  const awayAttackEdge = (awayRates.attack - (homeRates.defense + 1.8)) * 0.015;
+  const homeAttackEdge = (effHomeAtk + 2.2 - effAwayDef) * 0.015;
+  const awayAttackEdge = (effAwayAtk - (effHomeDef + 1.8)) * 0.015;
 
   const homeChanceProb = Math.max(
-    0.055,
-    Math.min(0.24, (0.125 + homeAttackEdge) * homeMent.attackFactor / awayMent.defenseFactor)
+    0.05,
+    Math.min(0.25, ((0.125 + homeAttackEdge) * homeMent.attackFactor) / awayMent.defenseFactor)
   );
   const awayChanceProb = Math.max(
-    0.045,
-    Math.min(0.22, (0.11 + awayAttackEdge) * awayMent.attackFactor / homeMent.defenseFactor)
+    0.04,
+    Math.min(0.23, ((0.11 + awayAttackEdge) * awayMent.attackFactor) / homeMent.defenseFactor)
   );
 
   let homeGoals = state.homeGoals;
@@ -171,118 +282,77 @@ export function stepLiveMatchMinute(
     );
   }
 
-  // Evaluate home chance
-  if (rng() < homeChanceProb) {
-    homeShots++;
-    const xGShot = 0.06 + rng() * 0.16;
-    homeXG = Number((homeXG + xGShot).toFixed(2));
-    const goalThreshold = Math.max(0.06, Math.min(0.24, 0.11 + homeAttackEdge * 0.65));
-    const roll = rng();
-    const { scorer, assister } = pickWeightedScorer(homeClub, rng);
+  // Helper to process an attacking chance for either side (with VAR offside/handball checks)
+  const evaluateAttackChance = (forHome: boolean) => {
+    const atkClub = forHome ? homeClub : awayClub;
+    const defClub = forHome ? awayClub : homeClub;
+    const atkEdge = forHome ? homeAttackEdge : awayAttackEdge;
 
-    if (roll < goalThreshold) {
-      homeGoals++;
-      homeOnTarget++;
-      goalScorerIds.push({
-        teamId: homeClub.id,
-        playerId: scorer.id,
-        assistId: assister?.id,
-      });
+    // Occasional offside interruption on high-tempo attacks
+    if (rng() < 0.085) {
+      const { scorer } = pickWeightedScorer(atkClub, redCardIds, injuredIdSet, rng);
       events.push(
         makeEvent(
           {
             minute: nextMinute,
-            type: 'goal',
-            teamId: homeClub.id,
+            type: 'offside',
+            teamId: atkClub.id,
             playerId: scorer.id,
             playerName: scorer.name,
-            assistName: assister?.name,
-            scoreHome: homeGoals,
-            scoreAway: awayGoals,
-            situationTag: computeGoalSituationTag(nextMinute, true, homeGoals, awayGoals),
-            variant: pickVariantAvoidingRepeat(events, 'goal', rng),
+            variant: pickVariantAvoidingRepeat(events, 'offside', rng),
           },
           homeClub,
           awayClub
         )
       );
-    } else if (roll < goalThreshold + 0.34) {
-      homeOnTarget++;
-      const gk = awayClub.squad[0];
-      events.push(
-        makeEvent(
-          {
-            minute: nextMinute,
-            type: 'save',
-            teamId: homeClub.id,
-            playerName: scorer.name,
-            gkName: gk?.name,
-            variant: pickVariantAvoidingRepeat(events, 'save', rng),
-          },
-          homeClub,
-          awayClub
-        )
-      );
-      if (rng() < 0.45) {
+      return;
+    }
+
+    if (forHome) {
+      homeShots++;
+      homeXG = Number((homeXG + 0.06 + rng() * 0.16).toFixed(2));
+    } else {
+      awayShots++;
+      awayXG = Number((awayXG + 0.05 + rng() * 0.15).toFixed(2));
+    }
+
+    const baseGoalTh = forHome ? 0.11 : 0.105;
+    const goalThreshold = Math.max(0.05, Math.min(0.24, baseGoalTh + atkEdge * 0.65));
+    const roll = rng();
+    const { scorer, assister } = pickWeightedScorer(atkClub, redCardIds, injuredIdSet, rng);
+
+    if (roll < goalThreshold) {
+      // Smart VAR check on tight goals (offside or handball in build-up)
+      const varCheck = evaluateGoalVarCheck(referee, rng);
+      if (varCheck.overturned) {
         events.push(
           makeEvent(
             {
               minute: nextMinute,
-              type: 'corner',
-              teamId: homeClub.id,
+              type: 'var',
+              teamId: atkClub.id,
+              playerId: scorer.id,
               playerName: scorer.name,
-              variant: pickVariantAvoidingRepeat(events, 'corner', rng),
+              situationTag: 'var-goal-overturned',
+              isControversial: varCheck.isControversial,
+              variant: pickVariantAvoidingRepeat(events, 'var', rng),
             },
             homeClub,
             awayClub
           )
         );
+        return;
       }
-    } else if (roll < goalThreshold + 0.42) {
-      events.push(
-        makeEvent(
-          {
-            minute: nextMinute,
-            type: 'woodwork',
-            teamId: homeClub.id,
-            playerName: scorer.name,
-            variant: pickVariantAvoidingRepeat(events, 'woodwork', rng),
-          },
-          homeClub,
-          awayClub
-        )
-      );
-    } else if (rng() < 0.28) {
-      events.push(
-        makeEvent(
-          {
-            minute: nextMinute,
-            type: 'miss',
-            teamId: homeClub.id,
-            playerName: scorer.name,
-            variant: pickVariantAvoidingRepeat(events, 'miss', rng),
-          },
-          homeClub,
-          awayClub
-        )
-      );
-    }
-  }
 
-  // Evaluate away chance
-  if (rng() < awayChanceProb) {
-    awayShots++;
-    const xGShot = 0.05 + rng() * 0.15;
-    awayXG = Number((awayXG + xGShot).toFixed(2));
-    const goalThreshold = Math.max(0.05, Math.min(0.22, 0.105 + awayAttackEdge * 0.65));
-    const roll = rng();
-    const { scorer, assister } = pickWeightedScorer(awayClub, rng);
-
-    if (roll < goalThreshold) {
-      awayGoals++;
-      awayOnTarget++;
+      if (forHome) {
+        homeGoals++;
+        homeOnTarget++;
+      } else {
+        awayGoals++;
+        awayOnTarget++;
+      }
       goalScorerIds.push({
-        teamId: awayClub.id,
+        teamId: atkClub.id,
         playerId: scorer.id,
         assistId: assister?.id,
       });
@@ -291,13 +361,13 @@ export function stepLiveMatchMinute(
           {
             minute: nextMinute,
             type: 'goal',
-            teamId: awayClub.id,
+            teamId: atkClub.id,
             playerId: scorer.id,
             playerName: scorer.name,
             assistName: assister?.name,
             scoreHome: homeGoals,
             scoreAway: awayGoals,
-            situationTag: computeGoalSituationTag(nextMinute, false, homeGoals, awayGoals),
+            situationTag: computeGoalSituationTag(nextMinute, forHome, homeGoals, awayGoals),
             variant: pickVariantAvoidingRepeat(events, 'goal', rng),
           },
           homeClub,
@@ -305,14 +375,15 @@ export function stepLiveMatchMinute(
         )
       );
     } else if (roll < goalThreshold + 0.34) {
-      awayOnTarget++;
-      const gk = homeClub.squad[0];
+      if (forHome) homeOnTarget++;
+      else awayOnTarget++;
+      const gk = defClub.squad[0];
       events.push(
         makeEvent(
           {
             minute: nextMinute,
             type: 'save',
-            teamId: awayClub.id,
+            teamId: atkClub.id,
             playerName: scorer.name,
             gkName: gk?.name,
             variant: pickVariantAvoidingRepeat(events, 'save', rng),
@@ -327,7 +398,7 @@ export function stepLiveMatchMinute(
             {
               minute: nextMinute,
               type: 'corner',
-              teamId: awayClub.id,
+              teamId: atkClub.id,
               playerName: scorer.name,
               variant: pickVariantAvoidingRepeat(events, 'corner', rng),
             },
@@ -342,7 +413,7 @@ export function stepLiveMatchMinute(
           {
             minute: nextMinute,
             type: 'woodwork',
-            teamId: awayClub.id,
+            teamId: atkClub.id,
             playerName: scorer.name,
             variant: pickVariantAvoidingRepeat(events, 'woodwork', rng),
           },
@@ -350,13 +421,13 @@ export function stepLiveMatchMinute(
           awayClub
         )
       );
-    } else if (rng() < 0.25) {
+    } else if (rng() < 0.26) {
       events.push(
         makeEvent(
           {
             minute: nextMinute,
             type: 'miss',
-            teamId: awayClub.id,
+            teamId: atkClub.id,
             playerName: scorer.name,
             variant: pickVariantAvoidingRepeat(events, 'miss', rng),
           },
@@ -365,75 +436,88 @@ export function stepLiveMatchMinute(
         )
       );
     }
-  }
+  };
 
-  // Occasional penalty kick drama
-  if (rng() < 0.008 && nextMinute > 12 && nextMinute < 87) {
+  if (rng() < homeChanceProb) evaluateAttackChance(true);
+  if (rng() < awayChanceProb) evaluateAttackChance(false);
+
+  // Box incidents: penalty fouls, handballs & VAR reviews governed by referee personality
+  const boxIncidentRate = 0.011 + (isDerby ? 0.004 : 0);
+  if (rng() < boxIncidentRate && nextMinute > 10 && nextMinute < 88) {
     const forHome = rng() < 0.54;
     const atkClub = forHome ? homeClub : awayClub;
     const defClub = forHome ? awayClub : homeClub;
-    const { scorer } = pickWeightedScorer(atkClub, rng);
-    events.push(
-      makeEvent(
-        {
-          minute: nextMinute,
-          type: 'penalty',
-          teamId: atkClub.id,
-          playerId: scorer.id,
-          playerName: scorer.name,
-          variant: pickVariantAvoidingRepeat(events, 'penalty', rng),
-        },
-        homeClub,
-        awayClub
-      )
-    );
-    if (forHome) {
-      homeShots++;
-      homeOnTarget++;
-      homeXG = Number((homeXG + 0.76).toFixed(2));
-      if (rng() < 0.78) {
-        homeGoals++;
-        goalScorerIds.push({ teamId: atkClub.id, playerId: scorer.id });
-        events.push(
-          makeEvent(
-            {
-              minute: nextMinute,
-              type: 'goal',
-              teamId: atkClub.id,
-              playerId: scorer.id,
-              playerName: scorer.name,
-              scoreHome: homeGoals,
-              scoreAway: awayGoals,
-              situationTag: 'penalty-goal',
-              variant: pickVariantAvoidingRepeat(events, 'goal', rng),
-            },
-            homeClub,
-            awayClub
-          )
-        );
+    const incidentReason: 'foul' | 'handball' = rng() < 0.34 ? 'handball' : 'foul';
+    const intensity = 0.32 + rng() * 0.65;
+    const penDecision = evaluatePenaltyIncident(referee, intensity, incidentReason, rng);
+
+    if (incidentReason === 'handball') {
+      const defPlayer = pickRandomOutfielder(defClub, redCardIds, injuredIdSet, rng);
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'handball',
+            teamId: defClub.id,
+            playerId: defPlayer.id,
+            playerName: defPlayer.name,
+            isControversial: penDecision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'handball', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+    }
+
+    if (penDecision.viaVar) {
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'var',
+            teamId: atkClub.id,
+            situationTag: penDecision.varCancelled ? 'var-penalty-cancelled' : 'var-penalty-awarded',
+            isControversial: penDecision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'var', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+    }
+
+    if (penDecision.awarded) {
+      const { scorer } = pickWeightedScorer(atkClub, redCardIds, injuredIdSet, rng);
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'penalty',
+            teamId: atkClub.id,
+            playerId: scorer.id,
+            playerName: scorer.name,
+            isControversial: penDecision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'penalty', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+
+      if (forHome) {
+        homeShots++;
+        homeOnTarget++;
+        homeXG = Number((homeXG + 0.76).toFixed(2));
       } else {
-        events.push(
-          makeEvent(
-            {
-              minute: nextMinute,
-              type: 'save',
-              teamId: atkClub.id,
-              playerName: scorer.name,
-              gkName: defClub.squad[0]?.name,
-              situationTag: 'penalty-save',
-              variant: pickVariantAvoidingRepeat(events, 'save', rng),
-            },
-            homeClub,
-            awayClub
-          )
-        );
+        awayShots++;
+        awayOnTarget++;
+        awayXG = Number((awayXG + 0.76).toFixed(2));
       }
-    } else {
-      awayShots++;
-      awayOnTarget++;
-      awayXG = Number((awayXG + 0.76).toFixed(2));
+
       if (rng() < 0.78) {
-        awayGoals++;
+        if (forHome) homeGoals++;
+        else awayGoals++;
         goalScorerIds.push({ teamId: atkClub.id, playerId: scorer.id });
         events.push(
           makeEvent(
@@ -476,7 +560,7 @@ export function stepLiveMatchMinute(
   if (rng() < 0.036 && nextMinute > 3 && nextMinute < 89 && nextMinute !== 45) {
     const forHome = rng() < state.homePossession / 100;
     const club = forHome ? homeClub : awayClub;
-    const player = pickRandomOutfielder(club, rng);
+    const player = pickRandomOutfielder(club, redCardIds, injuredIdSet, rng);
     const kindRoll = rng();
     const type: MatchEvent['type'] =
       kindRoll < 0.34 ? 'freekick' : kindRoll < 0.68 ? 'tackle' : 'pass';
@@ -500,7 +584,7 @@ export function stepLiveMatchMinute(
     const subClub = nextMinute === 64 ? homeClub : awayClub;
     const subIn = subClub.squad[12] ?? subClub.squad[11];
     const subOut = subClub.squad[9] ?? subClub.squad[8];
-    if (subIn && subOut) {
+    if (subIn && subOut && !subIn.injury) {
       events.push(
         makeEvent(
           {
@@ -519,26 +603,129 @@ export function stepLiveMatchMinute(
     }
   }
 
-  // Occasional yellow card
-  if (rng() < 0.022 && nextMinute > 8 && nextMinute < 88) {
+  // Smart Referee discipline checks (yellow cards, second yellows, straight reds + VAR)
+  const foulCheckProb = (0.024 + referee.strictness * 0.015) * (isDerby ? 1.32 : 1.0);
+  if (rng() < foulCheckProb && nextMinute > 6 && nextMinute < 89) {
     const bookedHome = rng() < 0.48;
     const club = bookedHome ? homeClub : awayClub;
-    const player = pickRandomOutfielder(club, rng);
-    yellowCardIds.push(player.id);
-    events.push(
-      makeEvent(
-        {
-          minute: nextMinute,
-          type: 'yellow',
+    const player = pickRandomOutfielder(club, redCardIds, injuredIdSet, rng);
+    const alreadyYellow = yellowCardIds.includes(player.id);
+    const severity = 0.25 + rng() * 0.72;
+    const decision = evaluateFoulDecision(referee, severity, alreadyYellow, isDerby, rng);
+
+    if (decision.decision === 'yellow') {
+      yellowCardIds.push(player.id);
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'yellow',
+            teamId: club.id,
+            playerId: player.id,
+            playerName: player.name,
+            isControversial: decision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'yellow', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+    } else if (decision.decision === 'second-yellow') {
+      yellowCardIds.push(player.id);
+      redCardIds.push(player.id);
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'red',
+            teamId: club.id,
+            playerId: player.id,
+            playerName: player.name,
+            situationTag: 'second-yellow',
+            isControversial: decision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'red', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+    } else if (decision.decision === 'straight-red') {
+      redCardIds.push(player.id);
+      if (decision.varChecked) {
+        events.push(
+          makeEvent(
+            {
+              minute: nextMinute,
+              type: 'var',
+              teamId: club.id,
+              playerId: player.id,
+              playerName: player.name,
+              situationTag: 'var-red-card',
+              isControversial: decision.isControversial,
+              variant: pickVariantAvoidingRepeat(events, 'var', rng),
+            },
+            homeClub,
+            awayClub
+          )
+        );
+      }
+      events.push(
+        makeEvent(
+          {
+            minute: nextMinute,
+            type: 'red',
+            teamId: club.id,
+            playerId: player.id,
+            playerName: player.name,
+            situationTag: decision.reason,
+            isControversial: decision.isControversial,
+            variant: pickVariantAvoidingRepeat(events, 'red', rng),
+          },
+          homeClub,
+          awayClub
+        )
+      );
+    }
+  }
+
+  // Realistic in-match injury window (checked once per half window around min 28 and 71)
+  if ((nextMinute === 28 || nextMinute === 71) && injuredPlayers.length < 2) {
+    const checkSide = (club: Club, style: LiveMatchState['homeTacticalStyle']) => {
+      const candidate = pickRandomOutfielder(club, redCardIds, injuredIdSet, rng);
+      const tactics = ensureClubTactics(club);
+      const inj = rollInMatchInjury(
+        candidate,
+        style ?? tactics.home.style,
+        tactics.trainingIntensity,
+        rng
+      );
+      if (inj) {
+        injuredPlayers.push({
           teamId: club.id,
-          playerId: player.id,
-          playerName: player.name,
-          variant: pickVariantAvoidingRepeat(events, 'yellow', rng),
-        },
-        homeClub,
-        awayClub
-      )
-    );
+          playerId: candidate.id,
+          type: inj.type,
+          severity: inj.severity,
+        });
+        injuredIdSet.add(candidate.id);
+        events.push(
+          makeEvent(
+            {
+              minute: nextMinute,
+              type: 'injury',
+              teamId: club.id,
+              playerId: candidate.id,
+              playerName: candidate.name,
+              injuryType: inj.type,
+              variant: pickVariantAvoidingRepeat(events, 'injury', rng),
+            },
+            homeClub,
+            awayClub
+          )
+        );
+      }
+    };
+    checkSide(homeClub, state.homeTacticalStyle);
+    checkSide(awayClub, state.awayTacticalStyle);
   }
 
   const finished = nextMinute >= 90;
@@ -557,7 +744,31 @@ export function stepLiveMatchMinute(
     );
   }
 
-  return {
+  const midDiffLive =
+    homeRates.midfield + matchup.homeBonus.midfield - (awayRates.midfield + matchup.awayBonus.midfield);
+  const targetPoss = Math.max(
+    28,
+    Math.min(
+      72,
+      Math.round(
+        50 +
+          midDiffLive * 0.75 +
+          homeMent.possessionBonus -
+          awayMent.possessionBonus +
+          (matchup.homeBonus.possession - matchup.awayBonus.possession) * 0.65 +
+          2
+      )
+    )
+  );
+  // Smoothly shift live match possession toward the active tactical setup's target
+  const nextHomePossession =
+    state.homePossession < targetPoss
+      ? Math.min(targetPoss, state.homePossession + 1)
+      : state.homePossession > targetPoss
+        ? Math.max(targetPoss, state.homePossession - 1)
+        : state.homePossession;
+
+  const nextState: LiveMatchState = {
     ...state,
     minute: nextMinute,
     finished,
@@ -569,21 +780,36 @@ export function stepLiveMatchMinute(
     awayOnTarget,
     homeXG,
     awayXG,
+    homePossession: nextHomePossession,
     events,
     goalScorerIds,
     yellowCardIds,
+    redCardIds,
+    injuredPlayers,
+    referee,
+    isDerby,
+    homeTacticalStyle: matchup.homeStyle,
+    awayTacticalStyle: matchup.awayStyle,
+    aiAdaptationNote: matchup.aiAdaptationNote ?? state.aiAdaptationNote,
   };
+
+  if (finished) {
+    nextState.refereeReport = buildRefereeMatchReport(nextState);
+  }
+
+  return nextState;
 }
 
 export function simulateRemainingMatch(
   state: LiveMatchState,
   homeClub: Club,
   awayClub: Club,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  ctx?: MatchSimContext
 ): LiveMatchState {
   let current = state;
   while (!current.finished && current.minute < 90) {
-    current = stepLiveMatchMinute(current, homeClub, awayClub, rng);
+    current = stepLiveMatchMinute(current, homeClub, awayClub, rng, ctx);
   }
   return current;
 }
@@ -592,8 +818,9 @@ export function simulateFullFixture(
   fixture: Fixture,
   homeClub: Club,
   awayClub: Club,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  ctx?: MatchSimContext
 ): LiveMatchState {
-  const initial = createLiveMatch(fixture, homeClub, awayClub);
-  return simulateRemainingMatch(initial, homeClub, awayClub, rng);
+  const initial = createLiveMatch(fixture, homeClub, awayClub, { ...ctx, rng });
+  return simulateRemainingMatch(initial, homeClub, awayClub, rng, ctx);
 }

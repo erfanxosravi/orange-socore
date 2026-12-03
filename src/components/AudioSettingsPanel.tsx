@@ -87,14 +87,14 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
   return (
     <div className="space-y-3">
       {/* Master Control Row */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5 space-y-3">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 settings.muted
                   ? 'bg-rose-500/12 text-rose-600 dark:text-rose-400'
-                  : 'bg-emerald-600/12 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-orange-600/12 text-orange-600 dark:text-orange-400'
               }`}
             >
               {settings.muted ? (
@@ -105,7 +105,7 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
             </div>
             <div className="min-w-0">
               <div className="font-semibold text-sm truncate">{t('audio.masterTitle')}</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                 {settings.muted
                   ? t('audio.allMuted')
                   : t('audio.activeSummary', { crowd: settings.crowd, sfx: settings.sfx })}
@@ -120,7 +120,7 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
             className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold shrink-0 transition-colors active:scale-[0.97] cursor-pointer ${
               settings.muted
                 ? 'bg-rose-600 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                : 'bg-orange-500 hover:bg-orange-400 text-white'
             }`}
           >
             {settings.muted ? t('audio.muted') : t('audio.soundOn')}
@@ -132,9 +132,9 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
             <button
               type="button"
               onClick={onTestSound}
-              className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/70 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
+              className="flex-1 min-h-[44px] px-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-700/70 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-transform cursor-pointer"
             >
-              <Play className="w-3.5 h-3.5 fill-current text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <Play className="w-3.5 h-3.5 fill-current text-orange-600 dark:text-orange-400" aria-hidden="true" />
               <span>{t('audio.preview')}</span>
             </button>
           )}
@@ -142,7 +142,7 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
             type="button"
             onClick={handleReset}
             aria-label={t('audio.resetAria')}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700/70 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 transition-transform cursor-pointer"
+            className="min-h-[44px] px-3.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 hover:bg-neutral-100 dark:hover:bg-neutral-700/70 active:scale-[0.98] text-xs font-semibold inline-flex items-center justify-center gap-1.5 text-neutral-600 dark:text-neutral-300 transition-transform cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
             <span>{t('audio.reset')}</span>
@@ -151,7 +151,7 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
       </div>
 
       {/* 6 Independent Audio Channel Sliders */}
-      <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
+      <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden">
         {CHANNELS.map((ch) => {
           const Icon = ch.icon;
           const val = settings[ch.key];
@@ -166,21 +166,21 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
                   className="flex items-center gap-2.5 min-w-0 cursor-pointer"
                 >
                   <Icon
-                    className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                    className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0"
                     aria-hidden="true"
                   />
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
                       {label}
                     </div>
                     {!compact && (
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
                         {hint}
                       </div>
                     )}
                   </div>
                 </label>
-                <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0 ltr-nums">
+                <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0 ltr-nums">
                   {settings.muted ? '0%' : `${val}%`}
                 </span>
               </div>
@@ -195,7 +195,7 @@ export const AudioSettingsPanel: React.FC<AudioSettingsPanelProps> = ({
                   value={val}
                   aria-label={label}
                   onChange={(e) => handleChannelChange(ch.key, Number(e.target.value))}
-                  className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-emerald-600 bg-slate-200 dark:bg-slate-800"
+                  className="w-full h-2 rounded-lg appearance-none cursor-pointer accent-orange-500 bg-neutral-200 dark:bg-neutral-800"
                 />
               </div>
             </div>

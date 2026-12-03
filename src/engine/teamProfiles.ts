@@ -2,6 +2,7 @@ import { createInitialClubManagement, getStadiumCapacity, getStadiumTierLabel } 
 import { getClubsForLeague, getLeagueDef } from './data';
 import { getTeamLineRatings } from './formations';
 import { getClubHarmony } from './harmony';
+import { getManagerFullName } from './managerEngine';
 import { computeStandings } from './season';
 import type {
   CareerState,
@@ -1014,7 +1015,11 @@ export function buildTeamProfileSummary(
     clubInfo: {
       founded: meta.founded,
       city: meta.city,
-      manager: isUserClub ? 'You (Head Coach)' : meta.manager,
+      manager: isUserClub
+        ? career.manager
+          ? getManagerFullName(career.manager)
+          : 'You (Head Coach)'
+        : meta.manager,
       historySummary: meta.historySummary,
       achievements: meta.achievements,
       trophies: {

@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { getLeagueDef } from '../engine/data';
 import { translateLeagueName, translateObjective } from '../engine/i18n';
-import type { CareerState } from '../engine/types';
+import type { CareerState, Player } from '../engine/types';
+import { AwardsHubView } from './AwardsHubView';
 import type { LeagueSubTab } from './DashboardView';
 import { FixturesView } from './FixturesView';
+import { InternationalCompetitionsView } from './InternationalCompetitionsView';
 import { useLanguage } from './LanguageContext';
+import { PlayerProfileSheet } from './PlayerProfileSheet';
 import { StandingsView } from './StandingsView';
 import { TeamProfileView } from './TeamProfileView';
 
@@ -23,6 +26,9 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
 }) => {
   const { lang, t } = useLanguage();
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+  const [inspectedPlayer, setInspectedPlayer] = useState<{ player: Player; clubName: string } | null>(
+    null
+  );
   const leagueDef = getLeagueDef(career.leagueId);
   const leagueName = translateLeagueName(leagueDef.id, leagueDef.name, lang);
   const userClub = career.clubs[career.userClubId];
@@ -30,10 +36,12 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
   useEffect(() => {
     if (resetSignal > 0) {
       setSelectedClubId(null);
+      setInspectedPlayer(null);
     }
   }, [resetSignal]);
 
   const handleOpenClub = (clubId: string) => {
+    if (!career.clubs[clubId]) return;
     setSelectedClubId(clubId);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
@@ -52,12 +60,26 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
     );
   }
 
+  const tabs: { id: LeagueSubTab; label: string }[] = [
+    { id: 'table', label: t('league.tabTable') },
+    { id: 'fixtures', label: t('league.tabFixtures') },
+    { id: 'scorers', label: t('league.tabScorers') },
+    { id: 'international', label: t('league.tabWorldCups') },
+    { id: 'awards', label: t('league.tabAwards') },
+  ];
+
   return (
     <div className="space-y-4">
       <div className="space-y-2.5">
         <div>
-          <h2 className="font-display text-2xl font-bold">{leagueName}</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <h2 className="font-display text-2xl font-bold">
+            {subTab === 'international'
+              ? t('league.worldCupsHeader')
+              : subTab === 'awards'
+                ? t('league.awardsHeader')
+                : leagueName}
+          </h2>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
             {t('league.seasonObjective', {
               season: career.season,
               objective: translateObjective(userClub.objective.label, lang),
@@ -65,22 +87,16 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800">
-          {(
-            [
-              { id: 'table', label: t('league.tabTable') },
-              { id: 'fixtures', label: t('league.tabFixtures') },
-              { id: 'scorers', label: t('league.tabScorers') },
-            ] as const
-          ).map((item) => (
+        <div className="flex overflow-x-auto no-scrollbar gap-1 p-1 rounded-xl bg-neutral-200/80 dark:bg-neutral-800">
+          {tabs.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onChangeSubTab(item.id)}
-              className={`min-h-[44px] text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+              className={`min-h-[40px] flex-1 min-w-[70px] px-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 subTab === item.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'bg-orange-500 text-white shadow-xs'
+                  : 'text-neutral-600 dark:text-neutral-400'
               }`}
             >
               {item.label}
@@ -91,9 +107,22 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
 
       {subTab === 'fixtures' ? (
         <FixturesView career={career} onSelectClub={handleOpenClub} />
+      ) : subTab === 'international' ? (
+        <InternationalCompetitionsView career={career} onSelectClub={handleOpenClub} />
+      ) : subTab === 'awards' ? (
+        <AwardsHubView
+          career={career}
+          onInspectPlayer={(player, clubName) => setInspectedPlayer({ player, clubName })}
+        />
       ) : (
         <StandingsView career={career} mode={subTab} onSelectClub={handleOpenClub} />
       )}
+
+      <PlayerProfileSheet
+        player={inspectedPlayer?.player ?? null}
+        clubName={inspectedPlayer?.clubName ?? ''}
+        onClose={() => setInspectedPlayer(null)}
+      />
     </div>
   );
 };

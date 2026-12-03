@@ -54,6 +54,7 @@ import {
   estimateSpeechDurationMs,
   getAdaptiveTickDelayMs,
   getEventCommentaryPriority,
+  getNextMatchSpeedMultiplier,
   normalizeMatchSpeedSettings,
   resolveMatchSpeedConfig,
   shouldSpeakEventAtSpeed,
@@ -68,6 +69,74 @@ import {
   translateLeagueName,
   translateObjective,
 } from './i18n';
+import {
+  assignMatchReferee,
+  buildRefereeMatchReport,
+  evaluateFoulDecision,
+  evaluateGoalVarCheck,
+  evaluatePenaltyIncident,
+  REFEREE_POOL,
+} from './referees';
+import { updateClubHistoriesAfterMatchday } from './clubHistory';
+import {
+  applyFanActionReaction,
+  findRivalry,
+  getFanAttendanceMultiplier,
+  updateFanStateAfterMatch,
+  updateRivalriesAfterMatch,
+} from './fansAndRivals';
+import {
+  calculateClubValuation,
+  upgradeTrainingFacility,
+} from './clubGrowth';
+import {
+  applyLiveTacticToClub,
+  computeAdvancedTacticModifiers,
+  computeTacticalMatchupModifiers,
+  deriveInitialLiveTactic,
+  LIVE_MATCH_TACTICS,
+  runTacticalTrainingSession,
+  setClubTrainingIntensity,
+  updateClubTacticalSetup,
+  updateSlotInstruction,
+} from './tacticsEngine';
+import {
+  buildManagerPressHeadline,
+  getManagerFullName,
+  updateManagerProfile,
+} from './managerEngine';
+import {
+  INTERNATIONAL_COMPETITIONS,
+  INTERNATIONAL_COMPETITION_LIST,
+} from './internationalCompetitions';
+import {
+  computeGlobalRankings,
+  evaluateProjectedAwards,
+  GLOBAL_AWARD_LIST,
+} from './awardsEngine';
+import type { CareerState } from './types';
+import {
+  promoteYouthProspect,
+  scoutYouthRegion,
+  simulateYouthMatchday,
+  upgradeYouthAcademy,
+} from './youthAcademy';
+import {
+  applyDepartureMoraleImpact,
+  buildDressingRoom,
+  createPlayerInjury,
+  setPlayerRehabPlan,
+  setTeamCaptain,
+} from './injuriesAndMorale';
+import {
+  evaluateContractOffer,
+  exerciseLoanBuyOption,
+  loanOutSquadPlayer,
+  negotiateMarketTransfer,
+  recallLoanedOutPlayer,
+  simulateAiTransferActivity,
+} from './transfersEngine';
+import { migrateCareerState } from './storage';
 import {
   computePerformanceRatio,
   computeRetirementInclination,
@@ -729,11 +798,11 @@ test('team profile engine covers all 60 clubs, positional leaders, squad stats, 
   let career = createNewCareer('premier-league', 'ars', rng);
   career = upgradeStadium(career).state;
 
-  // User club profile uses user manager label, stadium upgrades, and real squad breakdown
+  // User club profile uses personalized manager name, stadium upgrades, and real squad breakdown
   const userProfile = buildTeamProfileSummary(career, 'ars')!;
   assert.ok(userProfile);
   assert.equal(userProfile.isUserClub, true);
-  assert.equal(userProfile.clubInfo.manager, 'You (Head Coach)');
+  assert.equal(userProfile.clubInfo.manager, getManagerFullName(career.manager!));
   assert.ok(userProfile.stadiumCapacity > 60700);
   assert.equal(userProfile.bestPlayers.highestRated.length, 5);
   assert.equal(userProfile.bestPlayers.bestAttacker?.position, 'FWD');
@@ -991,11 +1060,22 @@ test('dynamic player retirement respects performance, fitness, ambition (Ronaldo
 test('match speed presets and smart commentary synchronization prevent overlaps and stale lag', () => {
   // Preset configs & custom clamping
   const slowCfg = resolveMatchSpeedConfig({ preset: 'slow', customMsPerMinute: 680 });
+  const normal125Cfg = resolveMatchSpeedConfig({
+    preset: 'normal',
+    customMsPerMinute: 544,
+    multiplier: 1.25,
+  });
   const normalCfg = resolveMatchSpeedConfig(DEFAULT_MATCH_SPEED_SETTINGS);
   const fastCfg = resolveMatchSpeedConfig({ preset: 'fast', customMsPerMinute: 680 });
   const customClamped = normalizeMatchSpeedSettings({ preset: 'custom', customMsPerMinute: 50 });
 
-  assert.ok(slowCfg.baseMsPerMinute > normalCfg.baseMsPerMinute);
+  assert.equal(DEFAULT_MATCH_SPEED_SETTINGS.multiplier, 1.5);
+  assert.equal(normal125Cfg.baseMsPerMinute, 544);
+  assert.equal(normalCfg.baseMsPerMinute, 453);
+  assert.equal(getNextMatchSpeedMultiplier(1.5), 1.25);
+  assert.equal(getNextMatchSpeedMultiplier(1.25), 1.5);
+  assert.ok(slowCfg.baseMsPerMinute > normal125Cfg.baseMsPerMinute);
+  assert.ok(normal125Cfg.baseMsPerMinute > normalCfg.baseMsPerMinute);
   assert.ok(normalCfg.baseMsPerMinute > fastCfg.baseMsPerMinute);
   assert.equal(customClamped.customMsPerMinute, 220);
 
@@ -1081,6 +1161,622 @@ test('match speed presets and smart commentary synchronization prevent overlaps 
   });
   assert.ok(goalDelay > quietDelay * 2, `Expected goalDelay (${goalDelay}) > 2x quietDelay (${quietDelay})`);
 });
+
+test('System 1: Smart Referee System supports distinct styles, cards, penalties, VAR and post-match evaluation', () => {
+  assert.ok(REFEREE_POOL.length >= 12);
+  const strictRef = REFEREE_POOL.find((r) => r.style === 'strict')!;
+  const lenientRef = REFEREE_POOL.find((r) => r.style === 'lenient')!;
+  assert.ok(strictRef.strictness > lenientRef.strictness);
+
+  // Strict ref awards straight red on extreme fouls and second yellow when already booked
+  const severeDecision = evaluateFoulDecision(strictRef, 0.96, false, false, () => 0.1);
+  assert.equal(severeDecision.decision, 'straight-red');
+  const secondYellow = evaluateFoulDecision(strictRef, 0.72, true, false, () => 0.5);
+  assert.equal(secondYellow.decision, 'second-yellow');
+
+  // Penalty & VAR decisions
+  const penRes = evaluatePenaltyIncident(strictRef, 0.85, 'foul', () => 0.5);
+  assert.equal(typeof penRes.awarded, 'boolean');
+  assert.equal(penRes.awarded, true);
+  const varCheck = evaluateGoalVarCheck(strictRef, () => 0.01);
+  assert.equal(varCheck.overturned, true);
+  assert.ok(varCheck.reason === 'offside' || varCheck.reason === 'handball');
+
+  // Full live match generates assigned referee and post-match evaluation report
+  const rng = makeSeededRng(1001);
+  const career = createNewCareer('premier-league', 'ars', rng);
+  const fx = career.fixtures[0];
+  const home = career.clubs[fx.homeClubId];
+  const away = career.clubs[fx.awayClubId];
+  const ref = assignMatchReferee(fx, true, rng);
+  assert.ok(ref.name.length > 0);
+  const live = createLiveMatch(fx, home, away, { rng });
+  assert.ok(live.referee && live.referee.name.length > 0);
+  const finished = simulateRemainingMatch(live, home, away, rng);
+  assert.ok(finished.refereeReport, 'Finished match must contain referee evaluation report');
+  assert.ok(finished.refereeReport!.rating >= 4.0 && finished.refereeReport!.rating <= 9.8);
+  const manualReport = buildRefereeMatchReport(finished);
+  assert.equal(manualReport.refereeId, live.referee!.id);
+});
+
+test('Systems 2, 3, 4: Club History, Fan Culture & Protests, and Historical/Emergent Rivalries work together', () => {
+  const rng = makeSeededRng(2028);
+  const career = createNewCareer('premier-league', 'ars', rng);
+  const ars = career.clubs['ars'];
+  const tot = career.clubs['tot'];
+
+  // Historical North London Derby exists
+  const nld = findRivalry(career.rivalries ?? [], 'ars', 'tot');
+  assert.ok(nld && nld.isHistorical && nld.name.includes('North London'));
+
+  // Club History initialized for all clubs
+  assert.ok(career.clubHistories && career.clubHistories['ars']);
+  assert.ok(career.clubHistories['ars'].allTimeStats.length >= 3);
+  assert.ok(career.clubHistories['ars'].managers.length >= 1);
+
+  // Fan satisfaction drops on bad derby loss and triggers protest when very low
+  let fan = career.fans!['ars'];
+  const startSat = fan.satisfaction;
+  fan = updateFanStateAfterMatch(fan, ars, 7, 'L', -4, true, tot.shortName, 1, 2);
+  assert.ok(fan.satisfaction < startSat, 'Derby heavy defeat should lower fan satisfaction');
+
+  for (let i = 0; i < 6; i++) {
+    fan = applyFanActionReaction(fan, -12, 'Poor spell', 'نتایج ضعیف', 1, 3 + i);
+  }
+  assert.equal(fan.protestActive, true, 'Repeated drops should trigger supporter protests');
+  assert.equal(fan.mood, 'protesting');
+  assert.ok(getFanAttendanceMultiplier(fan) < 0.85, 'Protesting fans should reduce attendance');
+
+  // Emergent rivalry forms on thrilling top-table clash with controversy
+  const standings = [
+    { clubId: 'mci', clubName: 'Manchester City', shortName: 'MCI', primaryColor: '#6CABDD', secondaryColor: '#1C2C5B', rank: 1, played: 8, won: 7, drawn: 1, lost: 0, gf: 20, ga: 5, gd: 15, points: 22, form: [] },
+    { clubId: 'new', clubName: 'Newcastle United', shortName: 'NEW', primaryColor: '#241F20', secondaryColor: '#FFFFFF', rank: 2, played: 8, won: 6, drawn: 1, lost: 1, gf: 17, ga: 7, gd: 10, points: 19, form: [] },
+  ];
+  const updatedRivals = updateRivalriesAfterMatch(
+    career.rivalries ?? [],
+    career.clubs['mci'],
+    career.clubs['new'],
+    3,
+    2,
+    standings,
+    1,
+    8,
+    true
+  );
+  const emergent = findRivalry(updatedRivals, 'mci', 'new');
+  assert.ok(emergent && !emergent.isHistorical, 'High-stakes controversial top clash should create emergent rivalry');
+
+  // Club history records biggest win & streaks after matchday
+  const histAfter = updateClubHistoriesAfterMatchday(
+    career.clubHistories!,
+    career.clubs,
+    [
+      {
+        id: 'fx-big',
+        matchday: 1,
+        homeClubId: 'ars',
+        awayClubId: 'tot',
+        played: true,
+        homeGoals: 6,
+        awayGoals: 0,
+        homeShots: 20,
+        awayShots: 3,
+        homeOnTarget: 12,
+        awayOnTarget: 1,
+        homePossession: 65,
+        events: [],
+      },
+    ],
+    1
+  );
+  assert.equal(histAfter['ars'].records.biggestWin.score, '6-0');
+  assert.equal(histAfter['ars'].records.currentWinStreak, 1);
+});
+
+test('Systems 5 & 6: Intelligent Transfer Negotiations, Loans, AI Transfers & Club Reputation/Valuation', () => {
+  const rng = makeSeededRng(3030);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const userClub = career.clubs['ars'];
+  const startVal = career.clubReputations!['ars'].clubValuation;
+  assert.ok(startVal > 100_000_000, 'Premier League club valuation should exceed €100M');
+
+  // Upgrade training facility boosts trainingLevel & updates valuation
+  const trainRes = upgradeTrainingFacility(career);
+  assert.equal(trainRes.error, undefined);
+  career = trainRes.state;
+  assert.ok(career.clubReputations!['ars'].trainingLevel >= 2);
+  assert.ok(
+    calculateClubValuation(
+      career.clubs['ars'],
+      career.clubReputations!['ars'],
+      career.clubManagement,
+      career.youthAcademy?.facilityLevel ?? 1
+    ) > 0
+  );
+
+  // Contract negotiation: lowball fee rejected, fair offer accepted
+  const target = career.transferMarket[0];
+  assert.ok(target);
+  const lowEval = evaluateContractOffer(
+    target,
+    {
+      transferFee: Math.round(target.askingPrice * 0.4),
+      weeklyWage: target.player.wage,
+      contractYears: 3,
+      signingBonus: 0,
+      releaseClause: target.askingPrice * 2,
+    },
+    userClub,
+    career.clubReputations!['ars'].overallRep
+  );
+  assert.equal(lowEval.accepted, false);
+
+  const fairNeg = negotiateMarketTransfer(career, target.id, {
+    transferFee: target.askingPrice,
+    weeklyWage: Math.round(target.player.wage * 1.35),
+    contractYears: 4,
+    signingBonus: Math.round(target.askingPrice * 0.06),
+    releaseClause: Math.round(target.askingPrice * 1.8),
+  });
+  assert.equal(fairNeg.evaluation.accepted, true);
+  career = fairNeg.state;
+
+  // Loan-in with buy option & exercise buy option
+  const loanTarget = career.transferMarket.find((t) => t.loanAvailable) ?? career.transferMarket[0];
+  const loanInRes = negotiateMarketTransfer(career, loanTarget.id, {
+    transferFee: loanTarget.loanFee ?? Math.round(loanTarget.askingPrice * 0.15),
+    weeklyWage: Math.round(loanTarget.player.wage * 1.3),
+    contractYears: 1,
+    signingBonus: 0,
+    releaseClause: loanTarget.askingPrice * 2,
+    isLoan: true,
+    buyOptionFee: 1_000_000,
+  });
+  assert.equal(loanInRes.evaluation.accepted, true);
+  career = loanInRes.state;
+  const loanInDeal = career.activeLoans!.find((l) => l.direction === 'in')!;
+  assert.ok(loanInDeal);
+  const buyOpt = exerciseLoanBuyOption(career, loanInDeal.id);
+  assert.equal(buyOpt.error, undefined);
+  career = buyOpt.state;
+
+  // Loan out bench player & recall
+  const benchPlayer = career.clubs['ars'].squad[12];
+  const loanOutRes = loanOutSquadPlayer(career, benchPlayer.id, rng);
+  assert.equal(loanOutRes.error, undefined);
+  career = loanOutRes.state;
+  const outDeal = loanOutRes.deal!;
+  const recallRes = recallLoanedOutPlayer(career, outDeal.id);
+  assert.equal(recallRes.error, undefined);
+  career = recallRes.state;
+
+  // AI-to-AI transfer activity runs on even matchdays and updates transferNews
+  const evenDayCareer = { ...career, matchday: 2 };
+  const afterAi = simulateAiTransferActivity(evenDayCareer, () => 0.05);
+  assert.ok(Array.isArray(afterAi.transferNews));
+  assert.ok(afterAi.transferNews!.length >= (career.transferNews?.length ?? 0));
+});
+
+test('Systems 7, 8, 9, 10: Advanced Tactics, Youth Academy, Medical/Rehab, Dressing Room & Save Migration', () => {
+  const rng = makeSeededRng(4040);
+  let career = createNewCareer('la-liga', 'fcb', rng);
+
+  // System 7: Tactical style counters, home/away setup, slot instructions, familiarity training
+  career = updateClubTacticalSetup(career, 'away', { style: 'counter', mentality: 'defensive' });
+  career = updateSlotInstruction(career, 'home', 9, 'attack');
+  career = setClubTrainingIntensity(career, 'intense');
+  const famBefore = career.clubs['fcb'].tactics!.familiarity;
+  const trainSession = runTacticalTrainingSession(career);
+  assert.equal(trainSession.error, undefined);
+  career = trainSession.state;
+  assert.ok(career.clubs['fcb'].tactics!.familiarity > famBefore);
+
+  const matchup = computeTacticalMatchupModifiers(
+    career.clubs['fcb'],
+    career.clubs['rma'],
+    'fcb',
+    'possession',
+    'defensive-block'
+  );
+  assert.equal(typeof matchup.homeBonus.attack, 'number');
+  assert.ok(matchup.homeBonus.midfield > matchup.awayBonus.midfield);
+
+  // System 8: Youth Academy scouting, upgrade, U18 sim, and promotion
+  const yaUpgrade = upgradeYouthAcademy(career, 'facility');
+  assert.equal(yaUpgrade.error, undefined);
+  career = yaUpgrade.state;
+  const scoutRes = scoutYouthRegion(career, 'south-america', rng);
+  assert.equal(scoutRes.error, undefined);
+  assert.ok((scoutRes.found?.length ?? 0) >= 1);
+  career = scoutRes.state;
+  const afterU18 = simulateYouthMatchday(career.youthAcademy!, rng);
+  assert.equal(afterU18.youthLeaguePlayed, 1);
+  career = { ...career, youthAcademy: afterU18 };
+  const prospect = career.youthAcademy!.prospects[0];
+  const promRes = promoteYouthProspect(career, prospect.id);
+  assert.equal(promRes.error, undefined);
+  assert.equal(promRes.promoted?.isAcademyGraduate, true);
+  career = promRes.state;
+
+  // System 9: Realistic injury, physio rehab & rush-back
+  const injuredTarget = career.clubs['fcb'].squad[5];
+  const inj = createPlayerInjury(injuredTarget, 'hamstring', 3, 1, () => 0.5);
+  career = {
+    ...career,
+    clubs: {
+      ...career.clubs,
+      fcb: {
+        ...career.clubs['fcb'],
+        squad: career.clubs['fcb'].squad.map((p) =>
+          p.id === injuredTarget.id ? { ...p, injury: inj } : p
+        ),
+      },
+    },
+  };
+  const physioRes = setPlayerRehabPlan(career, injuredTarget.id, 'physio-rehab');
+  assert.equal(physioRes.error, undefined);
+  career = physioRes.state;
+  const updatedInj = career.clubs['fcb'].squad.find((p) => p.id === injuredTarget.id)!.injury!;
+  assert.equal(updatedInj.rehabPlan, 'physio-rehab');
+  assert.ok(updatedInj.reinjuryRisk < inj.reinjuryRisk);
+
+  // System 10: Dressing room, captain selection, departure impact
+  const newCaptain = career.clubs['fcb'].squad[2];
+  career = setTeamCaptain(career, newCaptain.id);
+  assert.equal(career.dressingRoom?.captainId, newCaptain.id);
+  const room = buildDressingRoom(career.clubs['fcb'], career.dressingRoom);
+  assert.ok(room.relationships.length >= 1);
+  const dep = applyDepartureMoraleImpact(career.clubs['fcb'], room.relationships[0].playerAId, room);
+  assert.ok(dep.club.squad.length === career.clubs['fcb'].squad.length);
+
+  // Legacy Save Migration cleanly backfills all 10 systems without throwing
+  const legacyRaw = { ...career };
+  delete legacyRaw.clubHistories;
+  delete legacyRaw.fans;
+  delete legacyRaw.rivalries;
+  delete legacyRaw.clubReputations;
+  delete legacyRaw.youthAcademy;
+  delete legacyRaw.dressingRoom;
+  delete legacyRaw.activeLoans;
+  delete legacyRaw.transferNews;
+  const migrated = migrateCareerState(legacyRaw);
+  assert.ok(migrated.clubHistories && migrated.clubHistories['fcb']);
+  assert.ok(migrated.fans && migrated.fans['fcb']);
+  assert.ok(migrated.rivalries && migrated.rivalries.length > 0);
+  assert.ok(migrated.clubReputations && migrated.clubReputations['fcb']);
+  assert.ok(migrated.youthAcademy && migrated.youthAcademy.prospects.length > 0);
+  assert.ok(migrated.dressingRoom && migrated.dressingRoom.captainId);
+});
+
+test('live match 6 tactical controls and 5 advanced tactical settings dynamically influence match play', () => {
+  const rng = makeSeededRng(7711);
+  let career = createNewCareer('premier-league', 'ars', rng);
+
+  // All 6 quick live tactical styles exist with bilingual labels
+  assert.equal(LIVE_MATCH_TACTICS.length, 6);
+  const tacticIds = LIVE_MATCH_TACTICS.map((item) => item.id);
+  assert.deepEqual(tacticIds, [
+    'attacking',
+    'defensive',
+    'balanced',
+    'counter',
+    'high-press',
+    'possession',
+  ]);
+
+  // Applying a live tactic updates style, mentality, and all 5 advanced tactical dimensions
+  const highPressClub = applyLiveTacticToClub(career.clubs['ars'], true, 'high-press');
+  assert.equal(highPressClub.mentality, 'attacking');
+  assert.equal(highPressClub.tactics?.home.style, 'high-press');
+  assert.equal(highPressClub.tactics?.home.defensiveLine, 'high');
+  assert.equal(highPressClub.tactics?.home.pressingIntensity, 'high');
+  assert.equal(deriveInitialLiveTactic(highPressClub, true), 'high-press');
+
+  const defensiveClub = applyLiveTacticToClub(career.clubs['ars'], true, 'defensive');
+  assert.equal(defensiveClub.mentality, 'defensive');
+  assert.equal(defensiveClub.tactics?.home.defensiveLine, 'low');
+  assert.equal(defensiveClub.tactics?.home.pressingIntensity, 'low');
+  assert.equal(deriveInitialLiveTactic(defensiveClub, true), 'defensive');
+
+  // 5 Advanced Tactical Settings update via updateClubTacticalSetup and alter tactical modifiers
+  career = updateClubTacticalSetup(career, 'home', {
+    mentality: 'attacking',
+    defensiveLine: 'high',
+    pressingIntensity: 'high',
+    passingStyle: 'short',
+    teamWidth: 'wide',
+  });
+  const attackingSetup = career.clubs['ars'].tactics!.home;
+  assert.equal(attackingSetup.defensiveLine, 'high');
+  assert.equal(attackingSetup.pressingIntensity, 'high');
+  assert.equal(attackingSetup.passingStyle, 'short');
+  assert.equal(attackingSetup.teamWidth, 'wide');
+  const atkMods = computeAdvancedTacticModifiers(attackingSetup);
+
+  career = updateClubTacticalSetup(career, 'home', {
+    mentality: 'defensive',
+    defensiveLine: 'low',
+    pressingIntensity: 'low',
+    passingStyle: 'direct',
+    teamWidth: 'narrow',
+  });
+  const defSetup = career.clubs['ars'].tactics!.home;
+  const defMods = computeAdvancedTacticModifiers(defSetup);
+
+  assert.ok(atkMods.attack > defMods.attack, 'Attacking high-line setup should produce higher attack delta');
+  assert.ok(atkMods.possession > defMods.possession, 'Short passing + high line should produce higher possession delta');
+  assert.ok(defMods.defense > atkMods.defense, 'Low block + narrow setup should produce higher defense delta');
+
+  // Live minute-by-minute simulation adapts possession toward active live tactical style
+  const fx = career.fixtures.find(
+    (f) => f.matchday === 1 && (f.homeClubId === 'ars' || f.awayClubId === 'ars')
+  )!;
+  const possHome = applyLiveTacticToClub(career.clubs[fx.homeClubId], true, 'possession');
+  const defAway = applyLiveTacticToClub(career.clubs[fx.awayClubId], false, 'defensive');
+  let live = createLiveMatch(fx, possHome, defAway);
+  for (let m = 0; m < 25; m++) {
+    live = stepLiveMatchMinute(live, possHome, defAway, rng);
+  }
+  const possAfterPossession = live.homePossession;
+
+  const defHome = applyLiveTacticToClub(career.clubs[fx.homeClubId], true, 'defensive');
+  const possAway = applyLiveTacticToClub(career.clubs[fx.awayClubId], false, 'possession');
+  let liveDef = createLiveMatch(fx, defHome, possAway);
+  for (let m = 0; m < 25; m++) {
+    liveDef = stepLiveMatchMinute(liveDef, defHome, possAway, rng);
+  }
+  assert.ok(
+    possAfterPossession > liveDef.homePossession,
+    `Possession style (${possAfterPossession}%) should achieve higher possession than defensive block (${liveDef.homePossession}%)`
+  );
+});
+
+test('Major Update: Personalized Manager Identity creation, validation, editing, and career stats tracking', () => {
+  const rng = makeSeededRng(4242);
+  let career = createNewCareer('premier-league', 'ars', rng, {
+    firstName: 'Darius',
+    lastName: 'Kiani',
+    nationality: 'IRN',
+    dateOfBirth: '1988-04-12',
+    avatarId: 'tactician',
+  });
+
+  assert.ok(career.manager);
+  assert.equal(getManagerFullName(career.manager), 'Darius Kiani');
+  assert.equal(career.manager.nationality, 'IRN');
+  assert.equal(career.manager.avatarId, 'tactician');
+  assert.equal(career.manager.dateOfBirth, '1988-04-12');
+
+  // Empty name update is rejected safely
+  const badRes = updateManagerProfile(career, { firstName: '   ', lastName: 'Kiani' });
+  assert.ok(badRes.error, 'Empty first name must return validation error');
+  assert.equal(getManagerFullName(badRes.state.manager!), 'Darius Kiani');
+
+  // Valid edit updates identity across profile and press headlines
+  const goodRes = updateManagerProfile(career, {
+    firstName: 'Sina',
+    lastName: 'Moradi',
+    nationality: 'ESP',
+    avatarId: 'modern-boss',
+  });
+  assert.equal(goodRes.error, undefined);
+  career = goodRes.state;
+  assert.equal(getManagerFullName(career.manager!), 'Sina Moradi');
+  assert.equal(career.manager!.nationality, 'ESP');
+  const headlineEn = buildManagerPressHeadline(career.manager!, 'Arsenal', 1, 5, 'en');
+  assert.ok(headlineEn.includes('Sina Moradi'), 'Press headline must feature manager full name');
+  const headlineFa = buildManagerPressHeadline(career.manager!, 'Arsenal', 1, 5, 'fa');
+  assert.ok(headlineFa.includes('Sina Moradi'), 'Persian press headline must feature manager full name');
+
+  // TeamProfile reflects personalized manager name
+  const profile = buildTeamProfileSummary(career, 'ars')!;
+  assert.equal(profile.clubInfo.manager, 'Sina Moradi');
+});
+
+test('Major Update: All 10 International Competitions run full season without duplicate fixtures and progress cleanly to Season 2', () => {
+  const rng = makeSeededRng(7788);
+  let career = createNewCareer('premier-league', 'mci', rng);
+
+  assert.equal(INTERNATIONAL_COMPETITION_LIST.length, 10);
+  assert.ok(career.internationalCompetitions);
+  const compIds = Object.keys(career.internationalCompetitions.editions);
+  assert.equal(compIds.length, 10);
+  for (const id of [
+    'ucl',
+    'uel',
+    'uecl',
+    'usc',
+    'acle',
+    'acl2',
+    'libertadores',
+    'sudamericana',
+    'caf-cl',
+    'concacaf-cc',
+  ] as const) {
+    assert.ok(INTERNATIONAL_COMPETITIONS[id], `Competition definition ${id} exists`);
+    assert.ok(career.internationalCompetitions.editions[id], `Edition ${id} initialized`);
+  }
+
+  // Play all 18 matchdays of Season 1
+  for (let md = 1; md <= 18; md++) {
+    const userFx = career.fixtures.find(
+      (f) =>
+        f.matchday === md &&
+        (f.homeClubId === career.userClubId || f.awayClubId === career.userClubId)
+    )!;
+    const live = createLiveMatch(
+      userFx,
+      career.clubs[userFx.homeClubId],
+      career.clubs[userFx.awayClubId],
+      { rng }
+    );
+    const finished = simulateRemainingMatch(
+      live,
+      career.clubs[userFx.homeClubId],
+      career.clubs[userFx.awayClubId],
+      rng
+    );
+    career = commitMatchday(career, finished, rng);
+  }
+
+  assert.equal(career.seasonComplete, true);
+  assert.equal(career.manager!.stats.matchesManaged, 18);
+
+  // Every single one of the 10 competitions must crown a champion with zero duplicate match IDs
+  for (const def of INTERNATIONAL_COMPETITION_LIST) {
+    const ed = career.internationalCompetitions!.editions[def.id];
+    assert.equal(ed.phase, 'completed', `${def.nameEn} should be completed by MD 18`);
+    assert.ok(ed.championId && ed.championName, `${def.nameEn} must crown a champion`);
+    const ids = new Set(ed.matches.map((m) => m.id));
+    assert.equal(ids.size, ed.matches.length, `${def.nameEn} must have zero duplicate fixtures`);
+    const playedMatches = ed.matches.filter((m) => m.played);
+    assert.equal(playedMatches.length, ed.matches.length, `All ${def.nameEn} matches played`);
+  }
+
+  // Advance to Season 2 and verify fresh editions + archived history + manager season history
+  const s2 = advanceToNewSeason(career, rng);
+  assert.equal(s2.season, 2);
+  assert.equal(s2.manager!.history.length, 1);
+  assert.equal(s2.internationalCompetitions!.editions.ucl.season, 2);
+  assert.equal(s2.internationalCompetitions!.editions.ucl.phase, 'league-phase');
+  assert.ok(
+    s2.internationalCompetitions!.history.some((h) => h.competitionId === 'ucl' && h.season === 1),
+    'Season 1 UCL champion must be archived in competition history'
+  );
+  assert.ok(
+    s2.internationalCompetitions!.history.some((h) => h.competitionId === 'acle' && h.season === 1),
+    'Season 1 AFC CL Elite champion must be archived in competition history'
+  );
+});
+
+test('Major Update: All 16 Global Awards are deterministic, performance-based, populate Player Achievements & Rankings, and legacy saves migrate cleanly', () => {
+  const rng = makeSeededRng(9090);
+  let career = createNewCareer('premier-league', 'ars', rng, {
+    firstName: 'Kian',
+    lastName: 'Amini',
+    nationality: 'IRN',
+  });
+
+  // Boost a specific forward with massive goals to verify Golden Boot & Ballon d'Or respond to real stats
+  const ars = career.clubs['ars'];
+  const starFwd = ars.squad.find((p) => p.position === 'FWD')!;
+  starFwd.goals = 42;
+  starFwd.assists = 16;
+  starFwd.appearances = 18;
+  starFwd.matchRatingSum = 18 * 8.9;
+  starFwd.internationalGoals = 12;
+
+  // Boost a specific goalkeeper with huge clean sheets to verify Best Goalkeeper award
+  const starGk = ars.squad.find((p) => p.position === 'GK')!;
+  starGk.rating = 91;
+  starGk.appearances = 18;
+  starGk.cleanSheets = 15;
+  starGk.matchRatingSum = 18 * 8.4;
+
+  // Determinism check: running evaluateProjectedAwards twice returns identical winners & scores
+  const runA = evaluateProjectedAwards(
+    career.clubs,
+    career.userClubId,
+    career.internationalCompetitions,
+    'ars',
+    18
+  );
+  const runB = evaluateProjectedAwards(
+    career.clubs,
+    career.userClubId,
+    career.internationalCompetitions,
+    'ars',
+    18
+  );
+  assert.equal(runA.length, 16);
+  assert.equal(GLOBAL_AWARD_LIST.length, 16);
+  for (let i = 0; i < runA.length; i++) {
+    assert.equal(runA[i].awardId, runB[i].awardId);
+    assert.equal(runA[i].winner.playerId, runB[i].winner.playerId);
+    assert.equal(runA[i].winner.score, runB[i].winner.score);
+    assert.equal(runA[i].finalists.length, 3, `${runA[i].awardId} must have top 3 finalists`);
+    assert.ok(
+      runA[i].nominees.length >= 3 && runA[i].nominees.length <= 5,
+      `${runA[i].awardId} must have up to 5 nominees`
+    );
+  }
+
+  // Performance-based verification
+  const euroBoot = runA.find((a) => a.awardId === 'european-golden-shoe')!;
+  assert.equal(euroBoot.winner.playerId, starFwd.id, '42-goal striker must win European Golden Shoe');
+  const worldBoot = runA.find((a) => a.awardId === 'world-golden-boot')!;
+  assert.equal(worldBoot.winner.playerId, starFwd.id, '42-goal striker must win World Golden Boot');
+  const bestGk = runA.find((a) => a.awardId === 'best-goalkeeper')!;
+  assert.equal(bestGk.winner.playerId, starGk.id, '15 clean-sheet GK must win Best Goalkeeper');
+  const goldenBoy = runA.find((a) => a.awardId === 'golden-boy')!;
+  assert.ok(goldenBoy.winner.age <= 21, `Golden Boy winner must be U21 (got ${goldenBoy.winner.age})`);
+
+  // Global Rankings cover all regions, U21, and all 4 positions
+  const rankings = computeGlobalRankings(
+    career.clubs,
+    career.userClubId,
+    career.season,
+    career.internationalCompetitions
+  );
+  assert.ok(rankings.world.length >= 10);
+  assert.ok(rankings.europe.length >= 5);
+  assert.ok(rankings.asia.length >= 5);
+  assert.ok(rankings.africa.length >= 3);
+  assert.ok(rankings.southAmerica.length >= 5);
+  assert.ok(rankings.northAmerica.length >= 2);
+  assert.ok(rankings.young.every((n) => n.age <= 21));
+  assert.ok(rankings.byPosition.GK.every((n) => n.position === 'GK'));
+  assert.ok(rankings.byPosition.DEF.every((n) => n.position === 'DEF'));
+  assert.ok(rankings.byPosition.MID.every((n) => n.position === 'MID'));
+  assert.ok(rankings.byPosition.FWD.every((n) => n.position === 'FWD'));
+
+  // Complete season ceremony records awards on player.achievements and creates award news
+  for (let md = 1; md <= 18; md++) {
+    const userFx = career.fixtures.find(
+      (f) =>
+        f.matchday === md &&
+        (f.homeClubId === career.userClubId || f.awayClubId === career.userClubId)
+    )!;
+    const live = createLiveMatch(
+      userFx,
+      career.clubs[userFx.homeClubId],
+      career.clubs[userFx.awayClubId],
+      { rng }
+    );
+    const finished = simulateRemainingMatch(
+      live,
+      career.clubs[userFx.homeClubId],
+      career.clubs[userFx.awayClubId],
+      rng
+    );
+    career = commitMatchday(career, finished, rng);
+  }
+  assert.equal(career.globalAwards!.ceremonyHistory.length, 1);
+  assert.equal(career.globalAwards!.ceremonyHistory[0].awards.length, 16);
+  assert.ok(career.globalAwards!.news.length >= 5);
+  const updatedStar = career.clubs['ars'].squad.find((p) => p.id === starFwd.id)!;
+  assert.ok(
+    (updatedStar.achievements?.individualAwards.length ?? 0) >= 1,
+    'Award winner must have individual awards logged in achievements'
+  );
+
+  // Legacy save migration cleanly backfills manager, internationalCompetitions, globalAwards, and player achievements
+  const legacyRaw = { ...career } as Partial<CareerState>;
+  delete legacyRaw.manager;
+  delete legacyRaw.internationalCompetitions;
+  delete legacyRaw.globalAwards;
+  const migrated = migrateCareerState(legacyRaw as CareerState);
+  assert.ok(migrated.manager && getManagerFullName(migrated.manager).length > 2);
+  assert.ok(
+    migrated.internationalCompetitions &&
+      Object.keys(migrated.internationalCompetitions.editions).length === 10
+  );
+  assert.ok(migrated.globalAwards && migrated.globalAwards.currentRankings.world.length >= 10);
+  assert.ok(migrated.clubs[migrated.userClubId].squad[0].achievements);
+});
+
+
+
 
 
 
