@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
+import { useLanguage } from './LanguageContext';
 
 interface FixturesViewProps {
   career: CareerState;
@@ -9,6 +10,7 @@ interface FixturesViewProps {
 }
 
 export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub }) => {
+  const { isRtl, t } = useLanguage();
   const defaultMd = Math.min(18, Math.max(1, career.matchday));
   const [selectedMd, setSelectedMd] = useState<number>(defaultMd);
   const [myClubOnly, setMyClubOnly] = useState<boolean>(false);
@@ -19,6 +21,9 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
       )
     : career.fixtures.filter((f) => f.matchday === selectedMd);
 
+  const PrevIcon = isRtl ? ChevronRight : ChevronLeft;
+  const NextIcon = isRtl ? ChevronLeft : ChevronRight;
+
   return (
     <div className="space-y-3.5">
       {/* Matchday Stepper + Club Filter */}
@@ -27,33 +32,33 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
           <div className="flex items-center justify-between gap-1 border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-1">
             <button
               type="button"
-              aria-label="Previous matchday"
+              aria-label={t('fixtures.prevMd')}
               disabled={selectedMd <= 1}
               onClick={() => setSelectedMd((m) => Math.max(1, m - 1))}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
             >
-              <ChevronLeft className="w-5 h-5" aria-hidden="true" />
+              <PrevIcon className="w-5 h-5" aria-hidden="true" />
             </button>
             <select
-              aria-label="Select matchday"
+              aria-label={t('fixtures.selectMd')}
               value={selectedMd}
               onChange={(e) => setSelectedMd(Number(e.target.value))}
               className="flex-1 text-center bg-transparent text-base font-mono-num font-semibold py-2 focus:outline-none cursor-pointer"
             >
               {Array.from({ length: 18 }, (_, i) => i + 1).map((md) => (
                 <option key={md} value={md} className="dark:bg-slate-900">
-                  Matchday {md} of 18
+                  {t('fixtures.mdOf18', { md })}
                 </option>
               ))}
             </select>
             <button
               type="button"
-              aria-label="Next matchday"
+              aria-label={t('fixtures.nextMd')}
               disabled={selectedMd >= 18}
               onClick={() => setSelectedMd((m) => Math.min(18, m + 1))}
               className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer"
             >
-              <ChevronRight className="w-5 h-5" aria-hidden="true" />
+              <NextIcon className="w-5 h-5" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -67,7 +72,7 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
               : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
           }`}
         >
-          {myClubOnly ? 'Showing: My Club Full Schedule (Tap for All)' : 'Filter: My Club Schedule Only'}
+          {myClubOnly ? t('fixtures.showingMyClub') : t('fixtures.filterMyClub')}
         </button>
       </div>
 
@@ -88,11 +93,11 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
               }`}
             >
               <div className="flex items-center justify-between text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                <span>Matchday {fx.matchday}</span>
-                <span>{fx.played ? 'Full Time' : 'Upcoming'}</span>
+                <span>{t('fixtures.matchday', { md: fx.matchday })}</span>
+                <span>{fx.played ? t('fixtures.fullTime') : t('fixtures.upcoming')}</span>
               </div>
 
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 min-w-0">
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 min-w-0" dir="ltr">
                 <button
                   type="button"
                   onClick={() => onSelectClub?.(home.id)}
@@ -111,11 +116,11 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
 
                 <div className="min-w-[54px] text-center shrink-0">
                   {fx.played ? (
-                    <span className="font-mono-num font-bold text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 whitespace-nowrap">
+                    <span className="font-mono-num ltr-nums font-bold text-xs px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 whitespace-nowrap">
                       {fx.homeGoals} - {fx.awayGoals}
                     </span>
                   ) : (
-                    <span className="text-xs font-mono-num text-slate-400">vs</span>
+                    <span className="text-xs font-mono-num text-slate-400">{t('dash.vs')}</span>
                   )}
                 </div>
 
@@ -139,12 +144,19 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
               {fx.played && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5 pt-0.5">
                   <div>
-                    Shots {fx.homeShots}–{fx.awayShots} · On Target {fx.homeOnTarget}–
-                    {fx.awayOnTarget} · Poss {fx.homePossession}%–{100 - fx.homePossession}%
+                    {t('fixtures.statsLine', {
+                      hs: fx.homeShots,
+                      as: fx.awayShots,
+                      hot: fx.homeOnTarget,
+                      aot: fx.awayOnTarget,
+                      hp: fx.homePossession,
+                      ap: 100 - fx.homePossession,
+                    })}
                   </div>
                   {goals.length > 0 && (
                     <div className="text-slate-600 dark:text-slate-300">
-                      Scorers: {goals.map((g) => `${g.playerName} (${g.minute}')`).join(', ')}
+                      {t('fixtures.scorers')}{' '}
+                      {goals.map((g) => `${g.playerName} (${g.minute}')`).join(', ')}
                     </div>
                   )}
                 </div>

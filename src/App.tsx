@@ -11,6 +11,8 @@ import { CareerSetup } from './components/CareerSetup';
 import { ClubCrest } from './components/ClubCrest';
 import { ClubView } from './components/ClubView';
 import { DashboardView, type LeagueSubTab, type NavTab } from './components/DashboardView';
+import { LanguageProvider } from './components/LanguageContext';
+import { LanguagePickerModal } from './components/LanguagePickerModal';
 import { LeagueHubView } from './components/LeagueHubView';
 import { LiveMatchView } from './components/LiveMatchView';
 import { SeasonEndView } from './components/SeasonEndView';
@@ -26,6 +28,7 @@ import {
 } from './engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from './engine/data';
 import { inductPlayerToHallOfFame, retireShirtNumber } from './engine/hallOfFame';
+import { translate, translateLeagueName, type TranslationKey } from './engine/i18n';
 import {
   advanceToNewSeason,
   buyMarketPlayer,
@@ -38,12 +41,15 @@ import {
   clearSavedCareer,
   loadAudioSettings,
   loadCareer,
+  loadLanguage,
   loadTheme,
   saveAudioSettings,
   saveCareer,
+  saveLanguage,
   saveTheme,
 } from './engine/storage';
 import type {
+  AppLanguage,
   AudioSettings,
   CareerState,
   Club,
@@ -53,15 +59,35 @@ import type {
   TicketPriceTier,
 } from './engine/types';
 
-const NAV_ITEMS: { id: NavTab; label: string; icon: React.FC<{ className?: string }> }[] = [
-  { id: 'dashboard', label: 'Home', icon: Home },
-  { id: 'tactics', label: 'Squad', icon: Shield },
-  { id: 'league', label: 'League', icon: Trophy },
-  { id: 'transfers', label: 'Market', icon: ArrowLeftRight },
-  { id: 'club', label: 'Club', icon: Building2 },
+const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ className?: string }> }[] = [
+  { id: 'dashboard', labelKey: 'nav.home', icon: Home },
+  { id: 'tactics', labelKey: 'nav.squad', icon: Shield },
+  { id: 'league', labelKey: 'nav.league', icon: Trophy },
+  { id: 'transfers', labelKey: 'nav.market', icon: ArrowLeftRight },
+  { id: 'club', labelKey: 'nav.club', icon: Building2 },
 ];
 
+function getInitialLanguageSetup(): { lang: AppLanguage; needsPick: boolean } {
+  const params = new URLSearchParams(window.location.search);
+  const urlLang = params.get('lang');
+  if (urlLang === 'fa' || urlLang === 'en') {
+    saveLanguage(urlLang);
+    return { lang: urlLang, needsPick: false };
+  }
+  const stored = loadLanguage();
+  if (stored) {
+    return { lang: stored, needsPick: false };
+  }
+  if (params.get('autostart') === '1') {
+    return { lang: 'en', needsPick: false };
+  }
+  return { lang: 'en', needsPick: true };
+}
+
 export default function App() {
+  const initialLangSetup = useMemo(() => getInitialLanguageSetup(), []);
+  const [language, setLanguage] = useState<AppLanguage>(initialLangSetup.lang);
+  const [needsLanguagePick, setNeedsLanguagePick] = useState<boolean>(initialLangSetup.needsPick);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(() => loadAudioSettings());
   const [savedCareer, setSavedCareer] = useState<CareerState | null>(() => loadCareer());
@@ -97,9 +123,26 @@ export default function App() {
     saveTheme(theme);
   }, [theme]);
 
+  // Sync language, RTL direction, document title, and speech engine language
+  useEffect(() => {
+    const root = document.documentElement;
+    root.lang = language;
+    root.dir = language === 'fa' ? 'rtl' : 'ltr';
+    document.title =
+      language === 'fa'
+        ? 'تاچ‌لاین ۲۶ — شبیه‌ساز مربیگری فوتبال'
+        : 'Touchline 26 — Football Career Manager';
+    stadiumAudio.setLanguage(language);
+    if (!needsLanguagePick) {
+      saveLanguage(language);
+    }
+  }, [language, needsLanguagePick]);
+
   // Sync body state attribute
   useEffect(() => {
-    if (!career) {
+    if (needsLanguagePick) {
+      document.body.dataset.state = 'language';
+    } else if (!career) {
       document.body.dataset.state = 'title';
     } else if (inLiveMatch) {
       document.body.dataset.state = 'match';
@@ -108,7 +151,7 @@ export default function App() {
     } else {
       document.body.dataset.state = 'playing';
     }
-  }, [career, inLiveMatch, showSeasonEnd]);
+  }, [needsLanguagePick, career, inLiveMatch, showSeasonEnd]);
 
   // Autosave whenever career changes
   useEffect(() => {
@@ -128,6 +171,18 @@ export default function App() {
     if (!career) return [];
     return computeStandings(getClubsForLeague(career.clubs, career.leagueId), career.fixtures);
   }, [career]);
+
+  const handleSelectInitialLanguage = (nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    setNeedsLanguagePick(false);
+    saveLanguage(nextLang);
+  };
+
+  const handleChangeLanguage = (nextLang: AppLanguage) => {
+    setLanguage(nextLang);
+    setNeedsLanguagePick(false);
+    saveLanguage(nextLang);
+  };
 
   const handleUpdateAudioSettings = (next: AudioSettings) => {
     setAudioSettings(next);
@@ -284,28 +339,44 @@ export default function App() {
     };
   };
 
+  if (needsLanguagePick) {
+    return (
+      <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
+        <div className="min-h-dvh bg-slate-200 dark:bg-black">
+          <LanguagePickerModal onSelectLanguage={handleSelectInitialLanguage} />
+        </div>
+      </LanguageProvider>
+    );
+  }
+
   if (!career) {
     const savedSummary = savedCareer
       ? {
           clubName: savedCareer.clubs[savedCareer.userClubId]?.name ?? 'Saved Club',
           shortName: savedCareer.clubs[savedCareer.userClubId]?.shortName ?? 'SAV',
-          leagueName: getLeagueDef(savedCareer.leagueId).name,
+          leagueName: translateLeagueName(
+            savedCareer.leagueId,
+            getLeagueDef(savedCareer.leagueId).name,
+            language
+          ),
           season: savedCareer.season,
           matchday: Math.min(18, savedCareer.matchday),
         }
       : undefined;
 
     return (
-      <div className="min-h-dvh bg-slate-200 dark:bg-black">
-        <CareerSetup
-          hasSavedCareer={Boolean(savedCareer)}
-          savedClubSummary={savedSummary}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onContinueCareer={handleContinueCareer}
-          onStartCareer={handleStartCareer}
-        />
-      </div>
+      <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
+        <div className="min-h-dvh bg-slate-200 dark:bg-black">
+          <CareerSetup
+            hasSavedCareer={Boolean(savedCareer)}
+            savedClubSummary={savedSummary}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onContinueCareer={handleContinueCareer}
+            onStartCareer={handleStartCareer}
+          />
+        </div>
+      </LanguageProvider>
     );
   }
 
@@ -318,143 +389,145 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-dvh bg-slate-200 dark:bg-black">
-      <div className="min-h-dvh w-full max-w-lg mx-auto bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-22 flex flex-col">
-        {/* Compact Mobile Top App Bar (52px) */}
-        <header className="sticky top-0 z-30 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-          <div className="px-4 h-13 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ClubCrest
-                shortName={userClub.shortName}
-                primaryColor={userClub.primaryColor}
-                secondaryColor={userClub.secondaryColor}
-                size="sm"
-              />
-              <span className="font-display text-lg font-bold tracking-tight truncate whitespace-nowrap">
-                {userClub.name}
-              </span>
-            </div>
-
-            <div className="shrink-0">
-              {inLiveMatch ? (
-                <span className="text-xs font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                  MD {career.matchday} Live
+    <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
+      <div className="min-h-dvh bg-slate-200 dark:bg-black">
+        <div className="min-h-dvh w-full max-w-lg mx-auto bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 pb-22 flex flex-col">
+          {/* Compact Mobile Top App Bar (52px) */}
+          <header className="sticky top-0 z-30 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+            <div className="px-4 h-13 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <ClubCrest
+                  shortName={userClub.shortName}
+                  primaryColor={userClub.primaryColor}
+                  secondaryColor={userClub.secondaryColor}
+                  size="sm"
+                />
+                <span className="font-display text-lg font-bold tracking-tight truncate whitespace-nowrap">
+                  {userClub.name}
                 </span>
-              ) : career.seasonComplete ? (
-                <button
-                  type="button"
-                  onClick={() => setShowSeasonEnd(true)}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
-                >
-                  <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Verdict</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowSeasonEnd(false);
-                    setInLiveMatch(true);
-                  }}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
-                >
-                  <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                  <span>Play MD {career.matchday}</span>
-                </button>
-              )}
+              </div>
+
+              <div className="shrink-0">
+                {inLiveMatch ? (
+                  <span className="text-xs font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                    {translate(language, 'topbar.mdLive', { md: career.matchday })}
+                  </span>
+                ) : career.seasonComplete ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowSeasonEnd(true)}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
+                  >
+                    <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{translate(language, 'topbar.verdict')}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowSeasonEnd(false);
+                      setInLiveMatch(true);
+                    }}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>{translate(language, 'topbar.playMd', { md: career.matchday })}</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </header>
+          </header>
 
-        {/* Main Content */}
-        <main className="px-3.5 pt-4 flex-1">
-          {inLiveMatch && nextFixture ? (
-            <LiveMatchView
-              fixture={nextFixture}
-              homeClub={career.clubs[nextFixture.homeClubId]}
-              awayClub={career.clubs[nextFixture.awayClubId]}
-              userClubId={userClub.id}
-              standings={currentStandings}
-              audioSettings={audioSettings}
-              onUpdateAudioSettings={handleUpdateAudioSettings}
-              onFinishMatchday={handleFinishMatchday}
-            />
-          ) : showSeasonEnd && career.seasonComplete ? (
-            <SeasonEndView
-              career={career}
-              onStartNewSeason={handleStartNewSeason}
-              onBackToDashboard={() => handleNavigate('league', 'table')}
-            />
-          ) : activeTab === 'dashboard' ? (
-            <DashboardView
-              career={career}
-              onNavigate={handleNavigate}
-              onPlayNextMatch={() => setInLiveMatch(true)}
-              onOpenSeasonEnd={() => setShowSeasonEnd(true)}
-            />
-          ) : activeTab === 'tactics' ? (
-            <TacticsView club={userClub} onUpdateClub={handleUpdateUserClub} />
-          ) : activeTab === 'league' ? (
-            <LeagueHubView
-              career={career}
-              subTab={leagueSubTab}
-              resetSignal={leagueResetTick}
-              onChangeSubTab={setLeagueSubTab}
-            />
-          ) : activeTab === 'transfers' ? (
-            <TransfersView
-              career={career}
-              onBuyPlayer={handleBuyPlayer}
-              onSellPlayer={handleSellPlayer}
-            />
-          ) : (
-            <ClubView
-              career={career}
-              theme={theme}
-              audioSettings={audioSettings}
-              onUpdateAudioSettings={handleUpdateAudioSettings}
-              onToggleTheme={toggleTheme}
-              onResetCareer={handleResetCareer}
-              onUpgradeStadium={handleUpgradeStadium}
-              onSetTicketTier={handleSetTicketTier}
-              onHostEvent={handleHostEvent}
-              onNegotiateSponsor={handleNegotiateSponsor}
-              onUpgradeCommercial={handleUpgradeCommercial}
-              onInductHallOfFame={handleInductHallOfFame}
-              onRetireShirtNumber={handleRetireShirtNumber}
-            />
+          {/* Main Content */}
+          <main className="px-3.5 pt-4 flex-1">
+            {inLiveMatch && nextFixture ? (
+              <LiveMatchView
+                fixture={nextFixture}
+                homeClub={career.clubs[nextFixture.homeClubId]}
+                awayClub={career.clubs[nextFixture.awayClubId]}
+                userClubId={userClub.id}
+                standings={currentStandings}
+                audioSettings={audioSettings}
+                onUpdateAudioSettings={handleUpdateAudioSettings}
+                onFinishMatchday={handleFinishMatchday}
+              />
+            ) : showSeasonEnd && career.seasonComplete ? (
+              <SeasonEndView
+                career={career}
+                onStartNewSeason={handleStartNewSeason}
+                onBackToDashboard={() => handleNavigate('league', 'table')}
+              />
+            ) : activeTab === 'dashboard' ? (
+              <DashboardView
+                career={career}
+                onNavigate={handleNavigate}
+                onPlayNextMatch={() => setInLiveMatch(true)}
+                onOpenSeasonEnd={() => setShowSeasonEnd(true)}
+              />
+            ) : activeTab === 'tactics' ? (
+              <TacticsView club={userClub} onUpdateClub={handleUpdateUserClub} />
+            ) : activeTab === 'league' ? (
+              <LeagueHubView
+                career={career}
+                subTab={leagueSubTab}
+                resetSignal={leagueResetTick}
+                onChangeSubTab={setLeagueSubTab}
+              />
+            ) : activeTab === 'transfers' ? (
+              <TransfersView
+                career={career}
+                onBuyPlayer={handleBuyPlayer}
+                onSellPlayer={handleSellPlayer}
+              />
+            ) : (
+              <ClubView
+                career={career}
+                theme={theme}
+                audioSettings={audioSettings}
+                onUpdateAudioSettings={handleUpdateAudioSettings}
+                onToggleTheme={toggleTheme}
+                onResetCareer={handleResetCareer}
+                onUpgradeStadium={handleUpgradeStadium}
+                onSetTicketTier={handleSetTicketTier}
+                onHostEvent={handleHostEvent}
+                onNegotiateSponsor={handleNegotiateSponsor}
+                onUpgradeCommercial={handleUpgradeCommercial}
+                onInductHallOfFame={handleInductHallOfFame}
+                onRetireShirtNumber={handleRetireShirtNumber}
+              />
+            )}
+          </main>
+
+          {/* Dedicated 5-Tab Mobile Bottom Bar (<= 15% sticky height with top bar) */}
+          {!inLiveMatch && (
+            <nav
+              aria-label={translate(language, 'nav.mobileAria')}
+              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[60px] pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
+            >
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = !showSeasonEnd && activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
+                      isActive
+                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400 font-medium'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5" aria-hidden="true" />
+                    <span className="truncate max-w-full">{translate(language, item.labelKey)}</span>
+                  </button>
+                );
+              })}
+            </nav>
           )}
-        </main>
-
-        {/* Dedicated 5-Tab Mobile Bottom Bar (<= 15% sticky height with top bar) */}
-        {!inLiveMatch && (
-          <nav
-            aria-label="Mobile navigation"
-            className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[60px] pb-safe bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5"
-          >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = !showSeasonEnd && activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleNavigate(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
-                    isActive
-                      ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                      : 'text-slate-500 dark:text-slate-400 font-medium'
-                  }`}
-                >
-                  <Icon className="w-5 h-5" aria-hidden="true" />
-                  <span className="truncate max-w-full">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        </div>
       </div>
-    </div>
+    </LanguageProvider>
   );
 }

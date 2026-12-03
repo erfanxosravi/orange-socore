@@ -6,6 +6,7 @@ import {
   Building,
   Calendar,
   ChevronRight,
+  Globe,
   Moon,
   RotateCcw,
   Sun,
@@ -32,7 +33,19 @@ import {
 } from '../engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from '../engine/data';
 import { getClubHarmony } from '../engine/harmony';
-import { computeStandings, formatMoney, getOrdinal } from '../engine/season';
+import {
+  formatRankOrdinal,
+  translateDemandLabel,
+  translateHarmonyTier,
+  translateLeagueName,
+  translateObjective,
+  translateStadiumEvent,
+  translateStadiumTier,
+  translateTicketTier,
+  translateVerdict,
+  type TranslationKey,
+} from '../engine/i18n';
+import { computeStandings, formatMoney } from '../engine/season';
 import { createStarterSponsorContract, getSponsorBrand } from '../engine/sponsors';
 import type { AudioSettings, CareerState, SponsorId, TicketPriceTier } from '../engine/types';
 import { AudioSettingsPanel } from './AudioSettingsPanel';
@@ -40,6 +53,7 @@ import { ClubCrest } from './ClubCrest';
 import { ClubHallOfFameView } from './ClubHallOfFameView';
 import { ClubSponsorsView } from './ClubSponsorsView';
 import { FinancesView } from './FinancesView';
+import { useLanguage } from './LanguageContext';
 
 type ClubSection =
   | 'hub'
@@ -75,14 +89,14 @@ interface ClubViewProps {
   ) => { retiredNumber?: number; reassignedNote?: string; error?: string };
 }
 
-const SECTION_TITLES: Record<Exclude<ClubSection, 'hub'>, string> = {
-  finances: 'Finances & Ledger',
-  stadium: 'Stadium & Tickets',
-  sponsors: 'Sponsorships & Merch',
-  events: 'Stadium Events',
-  'hall-of-fame': 'Hall of Fame & Shirts',
-  history: 'Harmony & History',
-  audio: 'Matchday Audio',
+const SECTION_TITLE_KEYS: Record<Exclude<ClubSection, 'hub'>, TranslationKey> = {
+  finances: 'club.secFinances',
+  stadium: 'club.secStadium',
+  sponsors: 'club.secSponsors',
+  events: 'club.secEvents',
+  'hall-of-fame': 'club.secHof',
+  history: 'club.secHistory',
+  audio: 'club.secAudio',
 };
 
 export const ClubView: React.FC<ClubViewProps> = ({
@@ -100,19 +114,25 @@ export const ClubView: React.FC<ClubViewProps> = ({
   onInductHallOfFame,
   onRetireShirtNumber,
 }) => {
+  const { lang, isRtl, setLang, t } = useLanguage();
   const [section, setSection] = useState<ClubSection>('hub');
   const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const userClub = career.clubs[career.userClubId];
   const leagueDef = getLeagueDef(career.leagueId);
+  const localizedLeague = translateLeagueName(career.leagueId, leagueDef.name, lang);
   const harmony = getClubHarmony(userClub);
   const mgmt = career.clubManagement ?? createInitialClubManagement(userClub);
   const activeSponsor = mgmt.activeSponsor ?? createStarterSponsorContract(userClub);
   const sponsorBrand = getSponsorBrand(activeSponsor.sponsorId);
 
   const capacity = getStadiumCapacity(mgmt);
-  const stadiumTierLabel = getStadiumTierLabel(mgmt.stadiumLevel);
+  const stadiumTierLabel = translateStadiumTier(
+    mgmt.stadiumLevel,
+    getStadiumTierLabel(mgmt.stadiumLevel),
+    lang
+  );
   const stadiumUpgradeCost = getStadiumUpgradeCost(userClub, mgmt.stadiumLevel);
   const nextCapacity = getStadiumCapacity({
     ...mgmt,
@@ -152,6 +172,8 @@ export const ClubView: React.FC<ClubViewProps> = ({
   const retiredNumbers = career.retiredNumbers?.[userClub.id] ?? [];
   const eventAvailable = !career.seasonComplete && mgmt.lastEventMatchday < career.matchday;
   const activeTicketOpt = getTicketOption(mgmt.ticketTier);
+  const activeTicketLabel = translateTicketTier(mgmt.ticketTier, lang).label;
+  const chevronClass = `w-4 h-4 text-slate-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`;
 
   const openSection = (next: ClubSection) => {
     setSection(next);
@@ -166,17 +188,24 @@ export const ClubView: React.FC<ClubViewProps> = ({
     } else {
       setFeedback({
         type: 'ok',
-        text: `${userClub.stadium} expanded to Lv.${mgmt.stadiumLevel + 1} (${nextCapacity.toLocaleString()} seats).`,
+        text: t('club.fbStadiumExpanded', {
+          stadium: userClub.stadium,
+          lv: mgmt.stadiumLevel + 1,
+          cap: nextCapacity.toLocaleString(),
+        }),
       });
     }
   };
 
   const handleTicketSelect = (tier: TicketPriceTier) => {
     onSetTicketTier(tier);
-    const opt = TICKET_OPTIONS.find((t) => t.id === tier);
+    const opt = TICKET_OPTIONS.find((item) => item.id === tier);
     setFeedback({
       type: 'ok',
-      text: `Matchday tickets set to ${opt?.label ?? tier} (€${opt?.price ?? 45}).`,
+      text: t('club.fbTicketSet', {
+        tier: translateTicketTier(tier, lang).label,
+        price: opt?.price ?? 45,
+      }),
     });
   };
 
@@ -187,7 +216,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
     } else {
       setFeedback({
         type: 'ok',
-        text: `Hosted ${title}! Net +${formatMoney(res.netProfit ?? 0)} added to budget.`,
+        text: t('club.fbEventHosted', {
+          title,
+          amount: formatMoney(res.netProfit ?? 0),
+        }),
       });
     }
   };
@@ -201,7 +233,11 @@ export const ClubView: React.FC<ClubViewProps> = ({
       const cash = res.netBonus ?? 0;
       setFeedback({
         type: 'ok',
-        text: `Signed ${seasons}-season deal with ${brand.name} (${cash >= 0 ? '+' : ''}${formatMoney(cash)} net bonus).`,
+        text: t('club.fbSponsorSigned', {
+          seasons,
+          brand: brand.name,
+          bonus: `${cash >= 0 ? '+' : ''}${formatMoney(cash)}`,
+        }),
       });
     }
   };
@@ -211,9 +247,12 @@ export const ClubView: React.FC<ClubViewProps> = ({
     if (err) {
       setFeedback({ type: 'err', text: err });
     } else {
-      const label = kind === 'merch' ? 'Club Megastore & Merch' : 'VIP Hospitality Boxes';
+      const label = kind === 'merch' ? t('spon.megastoreTitle') : t('spon.hospitalityTitle');
       const nextLv = kind === 'merch' ? mgmt.merchLevel + 1 : mgmt.hospitalityLevel + 1;
-      setFeedback({ type: 'ok', text: `${label} upgraded to Level ${nextLv}.` });
+      setFeedback({
+        type: 'ok',
+        text: t('club.fbCommercialUpgraded', { label, lv: nextLv }),
+      });
     }
   };
 
@@ -224,9 +263,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
     } else {
       setFeedback({
         type: 'ok',
-        text: `${res.playerName ?? 'Player'} inducted into the ${userClub.shortName} Hall of Fame!${
-          res.reassignedNote ? ` (${res.reassignedNote})` : ''
-        }`,
+        text: `${t('club.fbInducted', {
+          name: res.playerName ?? 'Player',
+          club: userClub.shortName,
+        })}${res.reassignedNote ? ` (${res.reassignedNote})` : ''}`,
       });
     }
   };
@@ -238,9 +278,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
     } else {
       setFeedback({
         type: 'ok',
-        text: `Shirt #${res.retiredNumber} permanently retired at ${userClub.name}.${
-          res.reassignedNote ? ` ${res.reassignedNote}.` : ''
-        }`,
+        text: `${t('club.fbRetired', {
+          num: res.retiredNumber ?? 0,
+          club: userClub.name,
+        })}${res.reassignedNote ? ` ${res.reassignedNote}.` : ''}`,
       });
     }
   };
@@ -253,12 +294,14 @@ export const ClubView: React.FC<ClubViewProps> = ({
           <button
             type="button"
             onClick={() => openSection('hub')}
-            className="min-h-[44px] px-3 -ml-1 rounded-xl text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 inline-flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[44px] px-3 -ms-1 rounded-xl text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/60 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-            <span>Club Hub</span>
+            <ArrowLeft className={`w-4 h-4 ${isRtl ? 'rotate-180' : ''}`} aria-hidden="true" />
+            <span>{t('club.hub')}</span>
           </button>
-          <h2 className="font-display text-lg font-bold truncate">{SECTION_TITLES[section]}</h2>
+          <h2 className="font-display text-lg font-bold truncate">
+            {t(SECTION_TITLE_KEYS[section])}
+          </h2>
         </div>
       )}
 
@@ -274,7 +317,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
           <span>{feedback.text}</span>
           <button
             type="button"
-            aria-label="Dismiss message"
+            aria-label={t('transfers.dismiss')}
             onClick={() => setFeedback(null)}
             className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg cursor-pointer shrink-0"
           >
@@ -298,7 +341,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
                 />
                 <div className="min-w-0">
                   <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {leagueDef.name} · {userClub.stadium}
+                    {localizedLeague} · {userClub.stadium}
                   </div>
                   <h2 className="font-display text-2xl font-bold truncate">{userClub.name}</h2>
                 </div>
@@ -306,7 +349,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
               <div
                 className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-xs text-white shrink-0"
                 style={{ backgroundColor: sponsorBrand.brandColor }}
-                title={`Main Sponsor: ${activeSponsor.brandName}`}
+                title={activeSponsor.brandName}
               >
                 {sponsorBrand.monogram}
               </div>
@@ -314,15 +357,19 @@ export const ClubView: React.FC<ClubViewProps> = ({
 
             <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800 font-mono-num">
               <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">Budget</div>
-                <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('club.budget')}
+                </div>
+                <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 ltr-nums">
                   {formatMoney(userClub.budget)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">Net / Week</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('club.netWeek')}
+                </div>
                 <div
-                  className={`text-sm font-bold mt-0.5 ${
+                  className={`text-sm font-bold mt-0.5 ltr-nums ${
                     commercial.totalGuaranteed - weeklyWages >= 0
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-amber-600 dark:text-amber-400'
@@ -333,18 +380,23 @@ export const ClubView: React.FC<ClubViewProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">Trophies</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t('club.trophies')}
+                </div>
                 <div className="text-sm font-bold text-amber-600 dark:text-amber-400 mt-0.5">
-                  {career.trophiesWon ?? 0} Titles
+                  {t('club.titlesCount', { count: career.trophiesWon ?? 0 })}
                 </div>
               </div>
             </div>
 
             <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
               <span className="text-slate-500 dark:text-slate-400 truncate">
-                Board: <strong className="text-slate-800 dark:text-slate-200">{userClub.objective.label}</strong>
+                {t('club.board')}{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {translateObjective(userClub.objective.label, lang)}
+                </strong>
               </span>
-              <span className="font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+              <span className="font-mono-num font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 ltr-nums">
                 +{formatMoney(userClub.objective.prizeBonus)}
               </span>
             </div>
@@ -353,89 +405,99 @@ export const ClubView: React.FC<ClubViewProps> = ({
           {/* Group 1: Commercial & Operations */}
           <section className="space-y-1.5">
             <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Commercial &amp; Operations
+              {t('club.groupCommercial')}
             </h3>
             <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
               <button
                 type="button"
                 onClick={() => openSection('finances')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-emerald-600/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                     <Wallet className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Finances &amp; Ledger</div>
+                    <div className="font-semibold text-sm">{t('club.secFinances')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {career.finances.length}{' '}
-                      {career.finances.length === 1 ? 'record' : 'records'} · Payroll{' '}
-                      {formatMoney(weeklyWages)}/wk
+                      {t('club.recordsPayroll', {
+                        count: career.finances.length,
+                        amount: formatMoney(weeklyWages),
+                      })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => openSection('stadium')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-sky-600/12 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
                     <Building className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Stadium &amp; Tickets</div>
+                    <div className="font-semibold text-sm">{t('club.secStadium')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      Lv.{mgmt.stadiumLevel} ({capacity.toLocaleString()} seats) · {activeTicketOpt.label} €{activeTicketOpt.price}
+                      {t('club.stadiumSummary', {
+                        lv: mgmt.stadiumLevel,
+                        cap: capacity.toLocaleString(),
+                        tier: activeTicketLabel,
+                        price: activeTicketOpt.price,
+                      })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => openSection('sponsors')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-indigo-600/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                     <Briefcase className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Sponsorships &amp; Merch</div>
+                    <div className="font-semibold text-sm">{t('club.secSponsors')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {activeSponsor.brandName} ({activeSponsor.seasonsRemaining}y left) · Merch Lv.{mgmt.merchLevel}
+                      {t('club.sponsorSummary', {
+                        brand: activeSponsor.brandName,
+                        years: activeSponsor.seasonsRemaining,
+                        lv: mgmt.merchLevel,
+                      })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => openSection('events')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-violet-600/12 text-violet-600 dark:text-violet-400 flex items-center justify-center shrink-0">
                     <Calendar className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Stadium Events</div>
+                    <div className="font-semibold text-sm">{t('club.secEvents')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {career.seasonComplete
-                        ? 'Opens in new season'
+                        ? t('club.eventsSeasonDone')
                         : eventAvailable
-                          ? `1 event slot open for MD ${career.matchday}`
-                          : `Booked for MD ${career.matchday}`}
+                          ? t('club.eventsOpen', { md: career.matchday })
+                          : t('club.eventsBooked', { md: career.matchday })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
             </div>
           </section>
@@ -443,48 +505,52 @@ export const ClubView: React.FC<ClubViewProps> = ({
           {/* Group 2: Legacy & Club History */}
           <section className="space-y-1.5">
             <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Legacy &amp; Culture
+              {t('club.groupLegacy')}
             </h3>
             <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
               <button
                 type="button"
                 onClick={() => openSection('hall-of-fame')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
                     <Award className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Hall of Fame &amp; Retired Shirts</div>
+                    <div className="font-semibold text-sm">{t('club.hofTitle')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {hofLegends.length} {hofLegends.length === 1 ? 'Legend' : 'Legends'} ·{' '}
-                      {retiredNumbers.length}{' '}
-                      {retiredNumbers.length === 1 ? 'Retired #' : 'Retired #s'}
+                      {t('club.hofSummary', {
+                        legends: hofLegends.length,
+                        retired: retiredNumbers.length,
+                      })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
 
               <button
                 type="button"
                 onClick={() => openSection('history')}
-                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-left active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+                className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-xl bg-emerald-600/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
                     <Users className="w-4.5 h-4.5" aria-hidden="true" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">Team Harmony &amp; History</div>
+                    <div className="font-semibold text-sm">{t('club.harmonyHistoryTitle')}</div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {harmony.harmonyScore}% Harmony (+{harmony.avgBonus.toFixed(1)} OVR) ·{' '}
-                      {career.history.length} Seasons
+                      {t('club.harmonyHistorySummary', {
+                        score: harmony.harmonyScore,
+                        bonus: harmony.avgBonus.toFixed(1),
+                        seasons: career.history.length,
+                      })}
                     </div>
                   </div>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
+                <ChevronRight className={chevronClass} aria-hidden="true" />
               </button>
             </div>
           </section>
@@ -492,13 +558,28 @@ export const ClubView: React.FC<ClubViewProps> = ({
           {/* Group 3: App Preferences */}
           <section className="space-y-1.5">
             <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Preferences
+              {t('club.groupPreferences')}
             </h3>
             <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden">
               <button
                 type="button"
+                onClick={() => setLang(lang === 'fa' ? 'en' : 'fa')}
+                aria-label={t('lang.switchAria')}
+                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
+              >
+                <div className="flex items-center gap-3">
+                  <Globe className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span>{t('lang.label')}</span>
+                </div>
+                <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {lang === 'fa' ? 'فارسی' : 'English'}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={onToggleTheme}
-                aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                aria-label={theme === 'dark' ? t('theme.switchLight') : t('theme.switchDark')}
                 className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium active:bg-slate-100 dark:active:bg-slate-800 cursor-pointer"
               >
                 <div className="flex items-center gap-3">
@@ -507,10 +588,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
                   ) : (
                     <Moon className="w-4 h-4 text-slate-600" aria-hidden="true" />
                   )}
-                  <span>Appearance</span>
+                  <span>{t('theme.appearance')}</span>
                 </div>
                 <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  {theme === 'dark' ? 'Dark Mode' : 'Light Mode'}
+                  {theme === 'dark' ? t('theme.dark') : t('theme.light')}
                 </span>
               </button>
 
@@ -528,13 +609,15 @@ export const ClubView: React.FC<ClubViewProps> = ({
                       aria-hidden="true"
                     />
                   )}
-                  <span>Matchday Audio</span>
+                  <span>{t('club.secAudio')}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 font-mono-num">
-                    {audioSettings.muted ? 'Muted' : `Crowd ${audioSettings.crowd}%`}
+                    {audioSettings.muted
+                      ? t('club.audioMuted')
+                      : t('club.audioCrowd', { pct: audioSettings.crowd })}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                  <ChevronRight className={chevronClass} aria-hidden="true" />
                 </div>
               </button>
 
@@ -546,14 +629,14 @@ export const ClubView: React.FC<ClubViewProps> = ({
                 >
                   <div className="flex items-center gap-3">
                     <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                    <span>Start New Career</span>
+                    <span>{t('club.startNewCareer')}</span>
                   </div>
-                  <span className="text-xs opacity-80">Reset Save</span>
+                  <span className="text-xs opacity-80">{t('club.resetSave')}</span>
                 </button>
               ) : (
                 <div className="p-4 space-y-3 bg-rose-50/60 dark:bg-rose-950/25">
                   <p className="text-xs text-rose-900 dark:text-rose-200 font-medium">
-                    Replace your autosaved {userClub.name} career and return to club selection?
+                    {t('club.resetConfirmText', { club: userClub.name })}
                   </p>
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
@@ -561,14 +644,14 @@ export const ClubView: React.FC<ClubViewProps> = ({
                       onClick={() => setConfirmReset(false)}
                       className="min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold cursor-pointer"
                     >
-                      Keep Playing
+                      {t('club.keepPlaying')}
                     </button>
                     <button
                       type="button"
                       onClick={onResetCareer}
                       className="min-h-[44px] rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
                     >
-                      Confirm Reset
+                      {t('club.confirmReset')}
                     </button>
                   </div>
                 </div>
@@ -589,24 +672,28 @@ export const ClubView: React.FC<ClubViewProps> = ({
               <div className="min-w-0">
                 <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <Building className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>Stadium Infrastructure</span>
+                  <span>{t('club.stadiumInfra')}</span>
                 </div>
                 <h3 className="font-display text-lg font-bold truncate mt-0.5">{userClub.stadium}</h3>
               </div>
               <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                Lv.{mgmt.stadiumLevel}/5
+                {t('club.lvOf5', { lv: mgmt.stadiumLevel })}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3 py-2.5 border-y border-slate-100 dark:border-slate-800">
               <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">Seat Capacity</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('club.seatCapacity')}
+                </div>
                 <div className="font-display text-xl font-bold font-mono-num">
                   {capacity.toLocaleString()}
                 </div>
               </div>
               <div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">Facility Tier</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {t('club.facilityTier')}
+                </div>
                 <div className="text-sm font-semibold mt-1">{stadiumTierLabel}</div>
               </div>
             </div>
@@ -614,7 +701,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
             {mgmt.stadiumLevel < 5 ? (
               <div className="space-y-2">
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Expand to <strong className="text-slate-800 dark:text-slate-200">{nextCapacity.toLocaleString()} seats</strong> (+22% capacity &amp; +25% event payouts).
+                  {t('club.expandDesc', { cap: nextCapacity.toLocaleString() })}
                 </p>
                 <button
                   type="button"
@@ -623,13 +710,16 @@ export const ClubView: React.FC<ClubViewProps> = ({
                   className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-transform cursor-pointer disabled:cursor-not-allowed"
                 >
                   <span>
-                    Upgrade to Lv.{mgmt.stadiumLevel + 1} · {formatMoney(stadiumUpgradeCost)}
+                    {t('club.upgradeToLv', {
+                      lv: mgmt.stadiumLevel + 1,
+                      cost: formatMoney(stadiumUpgradeCost),
+                    })}
                   </span>
                 </button>
               </div>
             ) : (
               <div className="py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                World-Class Level 5 Stadium completed.
+                {t('club.maxStadium')}
               </div>
             )}
           </section>
@@ -639,41 +729,45 @@ export const ClubView: React.FC<ClubViewProps> = ({
               <div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <Ticket className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                  <span>Ticket Pricing &amp; Demand</span>
+                  <span>{t('club.ticketPricing')}</span>
                 </div>
                 <h3 className="font-semibold text-sm mt-0.5">
                   {nextHomeFixture && nextHomeOpp
-                    ? `Next Home: MD${nextHomeFixture.matchday} vs ${nextHomeOpp.shortName}`
-                    : 'Season Home Gate Forecast'}
+                    ? t('club.nextHome', {
+                        md: nextHomeFixture.matchday,
+                        opp: nextHomeOpp.shortName,
+                      })
+                    : t('club.seasonGateForecast')}
                 </h3>
               </div>
               <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                {ticketForecast.demandLabel} ({ticketForecast.demandScore}%)
+                {translateDemandLabel(ticketForecast.demandLabel, lang)} ({ticketForecast.demandScore}%)
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               {TICKET_OPTIONS.map((opt) => {
                 const active = mgmt.ticketTier === opt.id;
+                const localizedTier = translateTicketTier(opt.id, lang);
                 return (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => handleTicketSelect(opt.id)}
-                    className={`min-h-[64px] p-3 rounded-xl border text-left transition-colors active:scale-[0.98] cursor-pointer ${
+                    className={`min-h-[64px] p-3 rounded-xl border text-start transition-colors active:scale-[0.98] cursor-pointer ${
                       active
                         ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35'
                         : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-xs">{opt.label}</span>
-                      <span className="font-mono-num text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                      <span className="font-semibold text-xs">{localizedTier.label}</span>
+                      <span className="font-mono-num text-sm font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
                         €{opt.price}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-tight">
-                      {opt.hint}
+                      {localizedTier.hint}
                     </div>
                   </button>
                 );
@@ -682,20 +776,24 @@ export const ClubView: React.FC<ClubViewProps> = ({
 
             <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-1 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Match Factor</span>
+                <span className="text-slate-500 dark:text-slate-400">{t('club.matchFactor')}</span>
                 <span className="font-medium truncate max-w-[200px]">{ticketForecast.reason}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Projected Attendance</span>
-                <span className="font-mono-num font-semibold">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {t('club.projectedAttendance')}
+                </span>
+                <span className="font-mono-num font-semibold ltr-nums">
                   {ticketForecast.projectedAttendance.toLocaleString()} /{' '}
                   {ticketForecast.capacity.toLocaleString()} ({Math.round(ticketForecast.fillRate * 100)}
                   %)
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Projected Home Gate</span>
-                <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
+                <span className="text-slate-500 dark:text-slate-400">
+                  {t('club.projectedHomeGate')}
+                </span>
+                <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
                   +{formatMoney(ticketForecast.projectedGateIncome)}
                 </span>
               </div>
@@ -722,19 +820,24 @@ export const ClubView: React.FC<ClubViewProps> = ({
             <div>
               <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>Matchweek Availability</span>
+                <span>{t('club.matchweekAvail')}</span>
               </div>
               <div className="font-semibold text-sm mt-0.5">
                 {career.seasonComplete
-                  ? 'Off-season — start next season to host'
+                  ? t('club.eventsOffseason')
                   : eventAvailable
-                    ? `1 event slot open for MD ${career.matchday}`
-                    : `Booked for MD ${career.matchday} · Next slot MD ${career.matchday + 1}`}
+                    ? t('club.eventsOpen', { md: career.matchday })
+                    : t('club.eventsBookedNext', {
+                        md: career.matchday,
+                        nextMd: career.matchday + 1,
+                      })}
               </div>
             </div>
-            <div className="text-right font-mono-num shrink-0">
+            <div className="text-end font-mono-num shrink-0">
               <div className="text-lg font-bold">{mgmt.eventsHosted}</div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">Hosted</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t('club.hosted')}
+              </div>
             </div>
           </section>
 
@@ -743,28 +846,32 @@ export const ClubView: React.FC<ClubViewProps> = ({
               const { cost, net } = getEventProjectedNet(ev, userClub, mgmt);
               const canAfford = userClub.budget >= cost;
               const disabled = !eventAvailable || !canAfford;
+              const localizedEv = translateStadiumEvent(ev.id, ev.title, ev.subtitle, lang);
 
               return (
                 <div key={ev.id} className="p-3.5 flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-                      {ev.title}
+                      {localizedEv.title}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {ev.subtitle} · {cost === 0 ? 'No cost' : `Cost ${formatMoney(cost)}`}
+                      {localizedEv.subtitle} ·{' '}
+                      {cost === 0
+                        ? t('club.noCost')
+                        : t('club.cost', { amount: formatMoney(cost) })}
                     </div>
                     <div className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                      Net Profit +{formatMoney(net)}
+                      {t('club.netProfit', { amount: formatMoney(net) })}
                     </div>
                   </div>
                   <button
                     type="button"
                     disabled={disabled}
-                    aria-label={`Host ${ev.title}`}
-                    onClick={() => handleEventClick(ev.id, ev.title)}
+                    aria-label={t('club.hostAria', { title: localizedEv.title })}
+                    onClick={() => handleEventClick(ev.id, localizedEv.title)}
                     className="min-h-[44px] min-w-[84px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold inline-flex items-center justify-center shrink-0 transition-transform cursor-pointer disabled:cursor-not-allowed"
                   >
-                    Host
+                    {t('club.host')}
                   </button>
                 </div>
               );
@@ -790,10 +897,12 @@ export const ClubView: React.FC<ClubViewProps> = ({
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
                 <Users className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>Team Harmony · {harmony.tierLabel}</span>
+                <span>
+                  {t('dash.teamHarmony', { tier: translateHarmonyTier(harmony.tierLabel, lang) })}
+                </span>
               </span>
               <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
-                {harmony.harmonyScore}% (+{harmony.avgBonus.toFixed(1)} OVR)
+                {harmony.harmonyScore}% (+{harmony.avgBonus.toFixed(1)} {t('setup.ovr')})
               </span>
             </div>
             <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -805,19 +914,19 @@ export const ClubView: React.FC<ClubViewProps> = ({
             <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num text-[11px]">
               <div className="py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
                 <div className="font-bold">{harmony.counts.newCount}</div>
-                <div className="text-slate-500 dark:text-slate-400">New</div>
+                <div className="text-slate-500 dark:text-slate-400">{t('club.harmonyNew')}</div>
               </div>
               <div className="py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
                 <div className="font-bold">{harmony.counts.oneMonthCount}</div>
-                <div className="text-slate-500 dark:text-slate-400">1m+</div>
+                <div className="text-slate-500 dark:text-slate-400">{t('tactics.tier1m')}</div>
               </div>
               <div className="py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
                 <div className="font-bold">{harmony.counts.sixMonthCount}</div>
-                <div className="text-slate-500 dark:text-slate-400">6m+</div>
+                <div className="text-slate-500 dark:text-slate-400">{t('tactics.tier6m')}</div>
               </div>
               <div className="py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60">
                 <div className="font-bold">{harmony.counts.oneYearCount}</div>
-                <div className="text-slate-500 dark:text-slate-400">1y+</div>
+                <div className="text-slate-500 dark:text-slate-400">{t('tactics.tier1y')}</div>
               </div>
             </div>
           </section>
@@ -826,16 +935,16 @@ export const ClubView: React.FC<ClubViewProps> = ({
             <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-sm">
                 <Trophy className="w-4 h-4 text-amber-500" aria-hidden="true" />
-                <span>Career Season History</span>
+                <span>{t('club.seasonHistory')}</span>
               </div>
               <span className="font-mono-num text-xs font-semibold text-amber-600 dark:text-amber-400">
-                {career.trophiesWon ?? 0} Trophies
+                {t('club.trophiesCount', { count: career.trophiesWon ?? 0 })}
               </span>
             </div>
 
             {career.history.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                Completed seasons, league finishes, and trophy wins will be recorded here.
+                {t('club.noHistory')}
               </div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -843,13 +952,23 @@ export const ClubView: React.FC<ClubViewProps> = ({
                   <div key={h.season} className="px-4 py-3 space-y-1 text-xs">
                     <div className="flex items-center justify-between font-semibold text-sm">
                       <span>
-                        Season {h.season} · {h.finalRank}
-                        {getOrdinal(h.finalRank)}
+                        {t('club.seasonRank', {
+                          season: h.season,
+                          rank: formatRankOrdinal(h.finalRank, lang),
+                        })}
                       </span>
-                      <span className="font-mono-num">{h.points} pts</span>
+                      <span className="font-mono-num">
+                        {t('dash.ptsShort', { pts: h.points })}
+                      </span>
                     </div>
                     <div className="text-slate-500 dark:text-slate-400">
-                      {h.leagueName} · {h.won}W-{h.drawn}D-{h.lost}L · Verdict: {h.verdict}
+                      {t('club.historyDetail', {
+                        league: translateLeagueName(career.leagueId, h.leagueName, lang),
+                        w: h.won,
+                        d: h.drawn,
+                        l: h.lost,
+                        verdict: translateVerdict(h.verdict, lang),
+                      })}
                     </div>
                   </div>
                 ))}
@@ -858,6 +977,7 @@ export const ClubView: React.FC<ClubViewProps> = ({
           </section>
         </div>
       )}
+
       {/* SECTION: MATCHDAY AUDIO SETTINGS */}
       {section === 'audio' && (
         <AudioSettingsPanel

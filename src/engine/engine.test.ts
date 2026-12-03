@@ -44,12 +44,29 @@ import {
   sellSquadPlayer,
 } from './season';
 import {
+  buildBroadcastCommentaryLine,
+  buildSpokenCommentaryLine,
+  computeGoalSituationTag,
+} from './commentary';
+import {
+  EN_DICT,
+  FA_DICT,
+  formatFormLetter,
+  formatRankOrdinal,
+  translate,
+  translateAtmosphereLabel,
+  translateLeagueName,
+  translateObjective,
+} from './i18n';
+import {
   DEFAULT_AUDIO_SETTINGS,
   deriveAudioCuesForEvent,
   getChantStyleForLeague,
   getMatchAtmosphereProfile,
+  getSpeechDynamicsForEvent,
   isClubDerby,
   normalizeAudioSettings,
+  selectMaleBroadcastVoice,
 } from './stadiumAudioLogic';
 import { buildTeamProfileSummary, getClubHistoricalMeta } from './teamProfiles';
 
@@ -694,5 +711,103 @@ test('team profile engine covers all 60 clubs, positional leaders, squad stats, 
   assert.ok((afterMatchProfile.matchStats.avgPossession ?? 0) > 0);
   assert.equal(afterMatchProfile.standingsRow.played, 1);
 });
+
+test('i18n dictionaries maintain full en/fa key parity, interpolation, and domain helpers', () => {
+  const enKeys = Object.keys(EN_DICT) as (keyof typeof EN_DICT)[];
+  const faKeys = Object.keys(FA_DICT) as (keyof typeof FA_DICT)[];
+  assert.equal(enKeys.length, faKeys.length);
+
+  for (const key of enKeys) {
+    assert.ok(EN_DICT[key].trim().length > 0, `EN missing value for ${key}`);
+    assert.ok(FA_DICT[key].trim().length > 0, `FA missing value for ${key}`);
+  }
+
+  assert.equal(translate('en', 'topbar.playMd', { md: 5 }), 'Play MD 5');
+  assert.equal(translate('fa', 'topbar.playMd', { md: 5 }), 'بازی هفته 5');
+  assert.equal(translateLeagueName('premier-league', 'Premier League', 'fa'), 'لیگ برتر انگلستان');
+  assert.equal(formatRankOrdinal(1, 'en'), '1st');
+  assert.equal(formatRankOrdinal(1, 'fa'), 'اول');
+  assert.equal(formatFormLetter('W', 'fa'), 'ب');
+  assert.equal(formatFormLetter('L', 'en'), 'L');
+  assert.equal(translateObjective('Win the Title', 'fa'), 'قهرمانی در لیگ');
+  assert.equal(translateAtmosphereLabel('Electric Title Derby', 'fa'), 'دربی سرنوشت‌ساز قهرمانی');
+});
+
+test('bilingual broadcast commentary and Persian/English speech cues adapt to match context', () => {
+  assert.equal(computeGoalSituationTag(12, true, 1, 0, false), 'opener');
+  assert.equal(computeGoalSituationTag(44, false, 1, 1, false), 'equalizer');
+  assert.equal(computeGoalSituationTag(87, true, 2, 1, false), 'late-winner');
+  assert.equal(computeGoalSituationTag(60, true, 2, 0, true), 'penalty-goal');
+
+  const clubs = buildAllClubs();
+  const ars = clubs['ars'];
+  const tot = clubs['tot'];
+  const goalEvent = {
+    minute: 88,
+    type: 'goal' as const,
+    teamId: 'ars',
+    playerName: 'Bukayo Saka',
+    assistName: 'Martin Ødegaard',
+    scoreHome: 2,
+    scoreAway: 1,
+    situationTag: 'late-winner' as const,
+    variant: 1,
+    text: 'Goal!',
+  };
+
+  const enLine = buildBroadcastCommentaryLine(goalEvent, ars, tot, 'en');
+  const faLine = buildBroadcastCommentaryLine(goalEvent, ars, tot, 'fa');
+  assert.ok(enLine.includes('Bukayo Saka'));
+  assert.ok(faLine.includes('Bukayo Saka'));
+  assert.notEqual(enLine, faLine);
+  assert.ok(/[\u0600-\u06FF]/.test(faLine), 'Persian commentary must include Persian script');
+
+  const enSpoken = buildSpokenCommentaryLine(goalEvent, ars, tot, 'en');
+  const faSpoken = buildSpokenCommentaryLine(goalEvent, ars, tot, 'fa');
+  assert.ok(enSpoken && enSpoken.length > 5);
+  assert.ok(faSpoken && /[\u0600-\u06FF]/.test(faSpoken));
+
+  // Male voice selector prioritizes male en-GB / fa-IR voices over female voices
+  const sampleVoices = [
+    { name: 'Google US English Female', lang: 'en-US' },
+    { name: 'Microsoft Daniel Online (Natural)', lang: 'en-GB' },
+    { name: 'Microsoft Dilara Online', lang: 'fa-IR' },
+    { name: 'Microsoft Farid Online (Natural)', lang: 'fa-IR' },
+  ];
+  assert.equal(selectMaleBroadcastVoice(sampleVoices, 'en')?.name, 'Microsoft Daniel Online (Natural)');
+  assert.equal(selectMaleBroadcastVoice(sampleVoices, 'fa')?.name, 'Microsoft Farid Online (Natural)');
+
+  // Late drama goal increases speech rate over routine goal
+  const normalGoalDyn = getSpeechDynamicsForEvent('goal', 'fa', true, false);
+  const lateGoalDyn = getSpeechDynamicsForEvent('goal', 'fa', true, true);
+  assert.ok(lateGoalDyn.rate > normalGoalDyn.rate);
+
+  // Persian audio plan returns Persian status mood, announcer text, and commentary text
+  const profile = getMatchAtmosphereProfile(ars, tot, 'ars', [], 16, 18);
+  const mockMatch = createLiveMatch(
+    {
+      id: 'fx-fa',
+      matchday: 16,
+      homeClubId: 'ars',
+      awayClubId: 'tot',
+      played: false,
+      homeGoals: 2,
+      awayGoals: 1,
+      homeShots: 12,
+      awayShots: 8,
+      homeOnTarget: 6,
+      awayOnTarget: 3,
+      homePossession: 55,
+      events: [],
+    },
+    ars,
+    tot
+  );
+  const faPlan = deriveAudioCuesForEvent(goalEvent, mockMatch, ars, tot, profile, 'fa');
+  assert.ok(/[\u0600-\u06FF]/.test(faPlan.statusMoodText));
+  assert.ok(faPlan.announcerText && /[\u0600-\u06FF]/.test(faPlan.announcerText));
+  assert.ok(faPlan.commentaryText && /[\u0600-\u06FF]/.test(faPlan.commentaryText));
+});
+
 
 

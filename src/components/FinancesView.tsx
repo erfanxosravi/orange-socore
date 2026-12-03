@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { createInitialClubManagement, getWeeklyCommercialBreakdown } from '../engine/clubOps';
+import { translateFinanceCategory } from '../engine/i18n';
 import { formatMoney } from '../engine/season';
 import type { CareerState, FinanceRecord } from '../engine/types';
+import { useLanguage } from './LanguageContext';
 
 interface FinancesViewProps {
   career: CareerState;
@@ -10,6 +12,7 @@ interface FinancesViewProps {
 type FinanceFilter = 'all' | 'income' | 'expense';
 
 export const FinancesView: React.FC<FinancesViewProps> = ({ career }) => {
+  const { lang, t } = useLanguage();
   const [filter, setFilter] = useState<FinanceFilter>('all');
 
   const userClub = career.clubs[career.userClubId];
@@ -32,29 +35,35 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ career }) => {
 
   return (
     <div className="space-y-4">
-      <section className="grid grid-cols-2 gap-3" aria-label="Financial summary">
+      <section className="grid grid-cols-2 gap-3" aria-label={t('fin.summaryAria')}>
         <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Available Budget</div>
-          <div className="font-display text-xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400 mt-1">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {t('fin.availableBudget')}
+          </div>
+          <div className="font-display text-xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400 mt-1 ltr-nums">
             {formatMoney(userClub.budget)}
           </div>
         </div>
         <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Commercial / Wk</div>
-          <div className="font-display text-xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400 mt-1">
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {t('fin.commercialWk')}
+          </div>
+          <div className="font-display text-xl font-bold font-mono-num text-emerald-600 dark:text-emerald-400 mt-1 ltr-nums">
             +{formatMoney(commercial.totalGuaranteed)}
           </div>
         </div>
         <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Weekly Wages</div>
-          <div className="font-display text-xl font-bold font-mono-num mt-1">
+          <div className="text-xs text-slate-500 dark:text-slate-400">{t('fin.weeklyWages')}</div>
+          <div className="font-display text-xl font-bold font-mono-num mt-1 ltr-nums">
             -{formatMoney(weeklyWages)}
           </div>
         </div>
         <div className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Season Net Cash</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">
+            {t('fin.seasonNetCash')}
+          </div>
           <div
-            className={`font-display text-xl font-bold font-mono-num mt-1 ${
+            className={`font-display text-xl font-bold font-mono-num mt-1 ltr-nums ${
               seasonIncome - seasonExpenses >= 0
                 ? 'text-emerald-600 dark:text-emerald-400'
                 : 'text-rose-600 dark:text-rose-400'
@@ -69,13 +78,13 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ career }) => {
       <div
         className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800"
         role="tablist"
-        aria-label="Filter financial ledger"
+        aria-label={t('fin.filterAria')}
       >
         {(
           [
-            { id: 'all', label: 'All' },
-            { id: 'income', label: 'Income' },
-            { id: 'expense', label: 'Expenses' },
+            { id: 'all', label: t('fin.all') },
+            { id: 'income', label: t('fin.income') },
+            { id: 'expense', label: t('fin.expenses') },
           ] as { id: FinanceFilter; label: string }[]
         ).map((tab) => (
           <button
@@ -97,15 +106,15 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ career }) => {
 
       <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h3 className="font-semibold text-sm">Transaction Ledger</h3>
+          <h3 className="font-semibold text-sm">{t('fin.ledgerTitle')}</h3>
           <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-            {visibleRecords.length} Entries
+            {t('fin.entriesCount', { count: visibleRecords.length })}
           </span>
         </div>
 
         {visibleRecords.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-            Matchday receipts, sponsor payouts, wages, and transfers appear here.
+            {t('fin.empty')}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -116,11 +125,12 @@ export const FinancesView: React.FC<FinancesViewProps> = ({ career }) => {
                     {rec.description}
                   </div>
                   <div className="text-xs font-mono-num text-slate-500 dark:text-slate-400 mt-0.5">
-                    S{rec.season} · MD{rec.matchday} · {rec.category}
+                    S{rec.season} · {t('dash.mdShort', { md: rec.matchday })} ·{' '}
+                    {translateFinanceCategory(rec.category, lang)}
                   </div>
                 </div>
                 <div
-                  className={`shrink-0 font-mono-num text-sm font-bold whitespace-nowrap ${
+                  className={`shrink-0 font-mono-num text-sm font-bold whitespace-nowrap ltr-nums ${
                     rec.amount >= 0
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : 'text-rose-600 dark:text-rose-400'

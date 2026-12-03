@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Award, Lock, Shirt, Sparkles, Star, Trophy } from 'lucide-react';
 import { getHallOfFameEligibility } from '../engine/hallOfFame';
 import type { CareerState, Club, HallOfFameEntry } from '../engine/types';
+import { useLanguage } from './LanguageContext';
 
 interface ClubHallOfFameViewProps {
   career: CareerState;
@@ -16,6 +17,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
   onInductPlayer,
   onRetireNumber,
 }) => {
+  const { t } = useLanguage();
   const [tab, setTab] = useState<'legends' | 'induct'>('legends');
 
   const legends: HallOfFameEntry[] = career.hallOfFame?.[userClub.id] ?? [];
@@ -37,29 +39,29 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Shirt className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Retired Shirt Numbers</span>
+            <span>{t('hof.retiredTitle')}</span>
           </div>
           <span className="font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {retiredNumbers.length} Locked
+            {t('hof.lockedCount', { count: retiredNumbers.length })}
           </span>
         </div>
 
         {retiredNumbers.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            No numbers retired at {userClub.name} yet. Retire a club legend&apos;s shirt below to lock it permanently from squad selection.
+            {t('hof.noRetired', { club: userClub.name })}
           </p>
         ) : (
           <div className="grid grid-cols-3 gap-2">
             {retiredNumbers.map((num) => {
               const holder = legendByRetiredNum.get(num);
-              const surname = holder ? holder.playerName.split(' ').slice(-1)[0] : 'Legend';
+              const surname = holder ? holder.playerName.split(' ').slice(-1)[0] : t('hof.legend');
               return (
                 <div
                   key={num}
                   className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex flex-col items-center text-center gap-1"
                 >
                   <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-base shadow-xs border"
+                    className="w-10 h-10 rounded-xl flex items-center justify-center font-display font-bold text-base shadow-xs border ltr-nums"
                     style={{
                       backgroundColor: userClub.primaryColor,
                       color: userClub.secondaryColor,
@@ -71,7 +73,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                   <div className="text-xs font-semibold truncate w-full">{surname}</div>
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
                     <Lock className="w-2.5 h-2.5" aria-hidden="true" />
-                    <span>Retired</span>
+                    <span>{t('hof.retired')}</span>
                   </div>
                 </div>
               );
@@ -84,7 +86,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
       <div
         className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800"
         role="tablist"
-        aria-label="Hall of Fame sections"
+        aria-label={t('club.secHof')}
       >
         <button
           type="button"
@@ -97,7 +99,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
               : 'text-slate-600 dark:text-slate-400'
           }`}
         >
-          Club Legends ({legends.length})
+          {t('hof.tabLegends', { count: legends.length })}
         </button>
         <button
           type="button"
@@ -110,7 +112,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
               : 'text-slate-600 dark:text-slate-400'
           }`}
         >
-          Recognize Squad
+          {t('hof.tabInduct')}
         </button>
       </div>
 
@@ -126,7 +128,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className="w-11 h-11 rounded-xl flex flex-col items-center justify-center font-mono-num shrink-0 border"
+                      className="w-11 h-11 rounded-xl flex flex-col items-center justify-center font-mono-num shrink-0 border ltr-nums"
                       style={{
                         backgroundColor: userClub.primaryColor,
                         color: userClub.secondaryColor,
@@ -145,7 +147,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                     </div>
                   </div>
                   <span className="font-mono-num text-xs font-bold text-amber-600 dark:text-amber-400 shrink-0">
-                    {entry.ratingPeak} Peak
+                    {t('hof.peak', { ovr: entry.ratingPeak })}
                   </span>
                 </div>
 
@@ -153,21 +155,29 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                 <div className="grid grid-cols-4 gap-1.5 text-center font-mono-num text-xs py-2 border-y border-slate-100 dark:border-slate-800">
                   <div>
                     <div className="font-bold">{entry.appearances}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Apps</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {t('hof.apps')}
+                    </div>
                   </div>
                   <div>
                     <div className="font-bold">{entry.goals}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Goals</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {t('hof.goals')}
+                    </div>
                   </div>
                   <div>
                     <div className="font-bold">{entry.assists}</div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Assists</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {t('hof.assists')}
+                    </div>
                   </div>
                   <div>
                     <div className="font-bold text-amber-600 dark:text-amber-400">
                       {entry.trophies}
                     </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400">Trophies</div>
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {t('hof.trophies')}
+                    </div>
                   </div>
                 </div>
 
@@ -184,17 +194,17 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                 {isRetired ? (
                   <div className="pt-1 flex items-center gap-1.5 text-xs font-semibold text-amber-600 dark:text-amber-400">
                     <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Shirt #{entry.shirtNumber} Permanently Retired</span>
+                    <span>{t('hof.permanentlyRetired', { num: entry.shirtNumber })}</span>
                   </div>
                 ) : (
                   <button
                     type="button"
                     onClick={() => onRetireNumber(entry.id)}
-                    aria-label={`Retire shirt #${entry.shirtNumber} for ${entry.playerName}`}
+                    aria-label={t('hof.retireShirt', { num: entry.shirtNumber })}
                     className="w-full min-h-[44px] rounded-xl border border-amber-400/70 bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
                   >
                     <Shirt className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Retire #{entry.shirtNumber} Shirt</span>
+                    <span>{t('hof.retireShirt', { num: entry.shirtNumber })}</span>
                   </button>
                 )}
               </article>
@@ -206,11 +216,9 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-1">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Award className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span>Induct Active Squad Legends</span>
+              <span>{t('hof.inductTitle')}</span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Players qualify at 10+ apps, 8+ goal contributions, 12+ months loyalty, or a title campaign.
-            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{t('hof.inductDesc')}</p>
           </div>
 
           <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -222,7 +230,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono-num text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0">
+                        <span className="font-mono-num text-xs font-bold text-slate-500 dark:text-slate-400 shrink-0 ltr-nums">
                           #{player.shirtNumber}
                         </span>
                         <span className="font-semibold text-sm truncate">{player.name}</span>
@@ -231,8 +239,9 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                         </span>
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                        {player.role} · {player.appearances} apps · {player.goals}G/{player.assists}A ·{' '}
-                        {Math.floor(player.monthsAtClub)}m
+                        {player.role} · {t('prof.played', { count: player.appearances })} ·{' '}
+                        {t('dash.goalsShort', { g: player.goals })} ·{' '}
+                        {t('dash.assistsShort', { a: player.assists })}
                       </div>
                       <div
                         className={`text-[11px] mt-0.5 font-medium ${
@@ -248,11 +257,11 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                     {status.alreadyInducted ? (
                       <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 shrink-0">
                         <Star className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                        <span>Legend</span>
+                        <span>{t('hof.legend')}</span>
                       </span>
                     ) : !status.eligible ? (
                       <span className="text-[11px] font-medium text-slate-400 shrink-0">
-                        Locked
+                        {t('hof.locked')}
                       </span>
                     ) : null}
                   </div>
@@ -265,7 +274,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                         className="min-h-[44px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] transition-transform cursor-pointer"
                       >
                         <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Induct</span>
+                        <span>{t('hof.induct')}</span>
                       </button>
                       <button
                         type="button"
@@ -274,7 +283,7 @@ export const ClubHallOfFameView: React.FC<ClubHallOfFameViewProps> = ({
                         className="min-h-[44px] px-3 rounded-xl border border-amber-400/80 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98] disabled:opacity-40 transition-transform cursor-pointer"
                       >
                         <Shirt className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Induct &amp; Retire #{player.shirtNumber}</span>
+                        <span>{t('hof.inductAndRetire', { num: player.shirtNumber })}</span>
                       </button>
                     </div>
                   )}

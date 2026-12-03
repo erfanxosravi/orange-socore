@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { getClubHarmony, getPlayerChemistryInfo } from '../engine/harmony';
+import { translateChemShort, translatePosFilter } from '../engine/i18n';
 import { formatMoney } from '../engine/season';
 import type { CareerState, Position } from '../engine/types';
+import { useLanguage } from './LanguageContext';
 
 interface TransfersViewProps {
   career: CareerState;
@@ -17,6 +19,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   onBuyPlayer,
   onSellPlayer,
 }) => {
+  const { lang, t } = useLanguage();
   const [tab, setTab] = useState<'buy' | 'sell'>('buy');
   const [posFilter, setPosFilter] = useState<'ALL' | Position>('ALL');
   const [query, setQuery] = useState('');
@@ -27,12 +30,12 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
 
   const filteredMarket = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return career.transferMarket.filter((t) => {
-      if (posFilter !== 'ALL' && t.player.position !== posFilter) return false;
+    return career.transferMarket.filter((tItem) => {
+      if (posFilter !== 'ALL' && tItem.player.position !== posFilter) return false;
       if (
         q &&
-        !t.player.name.toLowerCase().includes(q) &&
-        !t.sellerClubName.toLowerCase().includes(q)
+        !tItem.player.name.toLowerCase().includes(q) &&
+        !tItem.sellerClubName.toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -54,7 +57,10 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
     if (err) {
       setFeedback({ type: 'err', text: err });
     } else {
-      setFeedback({ type: 'ok', text: `Signed ${name} to ${userClub.name}.` });
+      setFeedback({
+        type: 'ok',
+        text: t('transfers.signedFeedback', { name, club: userClub.name }),
+      });
     }
   };
 
@@ -63,7 +69,10 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
     if (err) {
       setFeedback({ type: 'err', text: err });
     } else {
-      setFeedback({ type: 'ok', text: `Sold ${name}. Funds added to budget.` });
+      setFeedback({
+        type: 'ok',
+        text: t('transfers.soldFeedback', { name }),
+      });
     }
   };
 
@@ -72,13 +81,14 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       <div className="space-y-2.5">
         <div className="flex items-end justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="font-display text-2xl font-bold">Transfer Market</h2>
+            <h2 className="font-display text-2xl font-bold">{t('transfers.title')}</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Budget{' '}
-              <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
+              {t('transfers.budgetLabel')}{' '}
+              <strong className="font-mono-num text-emerald-600 dark:text-emerald-400 ltr-nums">
                 {formatMoney(userClub.budget)}
               </strong>{' '}
-              · {userClub.squad.length}/28 · Harmony{' '}
+              · <span className="ltr-nums">{userClub.squad.length}/28</span> ·{' '}
+              {t('transfers.harmonyLabel')}{' '}
               <strong className="font-mono-num text-emerald-600 dark:text-emerald-400">
                 {harmony.harmonyScore}%
               </strong>
@@ -86,8 +96,10 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           </div>
           <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
             {tab === 'buy'
-              ? `${(career.retiredNumbers?.[userClub.id] ?? []).length} #s retired`
-              : 'Weekly refresh'}
+              ? t('transfers.retiredCount', {
+                  count: (career.retiredNumbers?.[userClub.id] ?? []).length,
+                })
+              : t('transfers.weeklyRefresh')}
           </span>
         </div>
 
@@ -101,7 +113,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Buy ({career.transferMarket.length})
+            {t('transfers.buyTab', { count: career.transferMarket.length })}
           </button>
           <button
             type="button"
@@ -112,7 +124,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 : 'text-slate-600 dark:text-slate-400'
             }`}
           >
-            Sell ({userClub.squad.length})
+            {t('transfers.sellTab', { count: userClub.squad.length })}
           </button>
         </div>
       </div>
@@ -129,7 +141,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           <span>{feedback.text}</span>
           <button
             type="button"
-            aria-label="Dismiss message"
+            aria-label={t('transfers.dismiss')}
             onClick={() => setFeedback(null)}
             className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg cursor-pointer"
           >
@@ -142,23 +154,23 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       <div className="space-y-2.5">
         <div className="relative">
           <Search
-            className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"
+            className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2"
             aria-hidden="true"
           />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search player or club..."
-            aria-label="Search transfer market"
-            className="w-full h-12 pl-10 pr-10 text-base rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            placeholder={t('transfers.searchPlaceholder')}
+            aria-label={t('transfers.searchAria')}
+            className="w-full h-12 ps-10 pe-10 text-base rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
           {query && (
             <button
               type="button"
-              aria-label="Clear search"
+              aria-label={t('transfers.clearSearch')}
               onClick={() => setQuery('')}
-              className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 cursor-pointer"
+              className="absolute end-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -177,7 +189,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {pos}
+              {translatePosFilter(pos, lang)}
             </button>
           ))}
         </div>
@@ -187,7 +199,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
         <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800/80 overflow-hidden">
           {filteredMarket.length === 0 ? (
             <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-              No transfer targets match your filter. Play a matchday to refresh scouts.
+              {t('transfers.noTargets')}
             </div>
           ) : (
             filteredMarket.map((target) => {
@@ -204,14 +216,14 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                       </span>
                       <span className="font-semibold text-sm truncate">{target.player.name}</span>
                       <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                        {target.player.rating} OVR
+                        {target.player.rating} {t('setup.ovr')}
                       </span>
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {target.sellerClubName} · {target.player.age}y ·{' '}
-                      {formatMoney(target.player.wage)}/wk
+                      {target.sellerClubName} · {t('setup.ageUnit', { age: target.player.age })} ·{' '}
+                      {t('transfers.perWeek', { amount: formatMoney(target.player.wage) })}
                     </div>
-                    <div className="font-mono-num text-sm font-bold text-slate-900 dark:text-slate-100">
+                    <div className="font-mono-num text-sm font-bold text-slate-900 dark:text-slate-100 ltr-nums">
                       {formatMoney(target.askingPrice)}
                     </div>
                   </div>
@@ -219,12 +231,12 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                   <button
                     type="button"
                     disabled={!canAfford}
-                    aria-label={`Sign ${target.player.name}`}
+                    aria-label={t('transfers.signAria', { name: target.player.name })}
                     onClick={() => handleBuy(target.id, target.player.name)}
                     className="min-h-[44px] min-w-[84px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.97] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform cursor-pointer disabled:cursor-not-allowed"
                   >
                     <UserPlus className="w-4 h-4" aria-hidden="true" />
-                    <span>Sign</span>
+                    <span>{t('transfers.sign')}</span>
                   </button>
                 </div>
               );
@@ -241,18 +253,21 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
               <div key={player.id} className="p-3.5 flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0">
+                    <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 shrink-0 ltr-nums">
                       #{player.shirtNumber}
                     </span>
                     <span className="font-semibold text-sm truncate">{player.name}</span>
                     <span className="font-mono-num text-xs font-bold shrink-0">
-                      {player.rating} OVR
+                      {player.rating} {t('setup.ovr')}
                     </span>
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    {player.role} · {player.age}y · {player.goals}G · {player.assists}A · {chem.shortLabel}
+                    {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
+                    {t('dash.goalsShort', { g: player.goals })} ·{' '}
+                    {t('dash.assistsShort', { a: player.assists })} ·{' '}
+                    {translateChemShort(player.monthsAtClub, chem.bonus, lang)}
                   </div>
-                  <div className="font-mono-num text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  <div className="font-mono-num text-sm font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
                     {formatMoney(saleFee)}
                   </div>
                 </div>
@@ -260,12 +275,12 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 <button
                   type="button"
                   disabled={minReached}
-                  aria-label={`Sell ${player.name}`}
+                  aria-label={t('transfers.sellAria', { name: player.name })}
                   onClick={() => handleSell(player.id, player.name)}
                   className="min-h-[44px] min-w-[84px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 active:scale-[0.97] disabled:opacity-35 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform cursor-pointer disabled:cursor-not-allowed"
                 >
                   <UserMinus className="w-4 h-4" aria-hidden="true" />
-                  <span>Sell</span>
+                  <span>{t('transfers.sell')}</span>
                 </button>
               </div>
             );

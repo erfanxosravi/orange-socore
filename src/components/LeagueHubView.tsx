@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { getLeagueDef } from '../engine/data';
+import { translateLeagueName, translateObjective } from '../engine/i18n';
 import type { CareerState } from '../engine/types';
 import type { LeagueSubTab } from './DashboardView';
 import { FixturesView } from './FixturesView';
+import { useLanguage } from './LanguageContext';
 import { StandingsView } from './StandingsView';
 import { TeamProfileView } from './TeamProfileView';
 
@@ -19,8 +21,10 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
   resetSignal = 0,
   onChangeSubTab,
 }) => {
+  const { lang, t } = useLanguage();
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
   const leagueDef = getLeagueDef(career.leagueId);
+  const leagueName = translateLeagueName(leagueDef.id, leagueDef.name, lang);
   const userClub = career.clubs[career.userClubId];
 
   useEffect(() => {
@@ -52,18 +56,21 @@ export const LeagueHubView: React.FC<LeagueHubViewProps> = ({
     <div className="space-y-4">
       <div className="space-y-2.5">
         <div>
-          <h2 className="font-display text-2xl font-bold">{leagueDef.name}</h2>
+          <h2 className="font-display text-2xl font-bold">{leagueName}</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Season {career.season} · Objective: {userClub.objective.label}
+            {t('league.seasonObjective', {
+              season: career.season,
+              objective: translateObjective(userClub.objective.label, lang),
+            })}
           </p>
         </div>
 
         <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800">
           {(
             [
-              { id: 'table', label: 'Table' },
-              { id: 'fixtures', label: 'Fixtures' },
-              { id: 'scorers', label: 'Scorers' },
+              { id: 'table', label: t('league.tabTable') },
+              { id: 'fixtures', label: t('league.tabFixtures') },
+              { id: 'scorers', label: t('league.tabScorers') },
             ] as const
           ).map((item) => (
             <button

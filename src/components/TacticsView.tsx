@@ -10,21 +10,25 @@ import {
   swapSquadPlayers,
 } from '../engine/formations';
 import { getClubHarmony, getPlayerChemistryInfo } from '../engine/harmony';
+import {
+  translateChemShort,
+  translateHarmonyTier,
+  translateMentality,
+  translateMentalityHint,
+} from '../engine/i18n';
 import { formatMoney } from '../engine/season';
 import type { Club, FormationId, Mentality, Player } from '../engine/types';
+import { useLanguage } from './LanguageContext';
 
 interface TacticsViewProps {
   club: Club;
   onUpdateClub: (nextClub: Club) => void;
 }
 
-const MENTALITIES: { id: Mentality; label: string; hint: string }[] = [
-  { id: 'defensive', label: 'Defensive', hint: 'Tighter backline, lower counter risk' },
-  { id: 'balanced', label: 'Balanced', hint: 'Controlled shape across all thirds' },
-  { id: 'attacking', label: 'Attacking', hint: 'Higher press & shot volume' },
-];
+const MENTALITIES: Mentality[] = ['defensive', 'balanced', 'attacking'];
 
 export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) => {
+  const { lang, t } = useLanguage();
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 
   const slots = FORMATIONS[club.formation];
@@ -78,14 +82,18 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
     const isSelected = selectedIndex === index;
     const outOfPos = slot ? posEff < player.rating : false;
     const chem = getPlayerChemistryInfo(player);
+    const chemShort = translateChemShort(chem.months, chem.bonus, lang);
 
     return (
       <button
         key={player.id}
         type="button"
         onClick={() => handlePlayerTap(index)}
-        aria-label={`Select ${player.name} (${isStarter ? slot?.label : 'Bench'}) to swap`}
-        className={`w-full min-h-[64px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
+        aria-label={t('tactics.selectSwapAria', {
+          name: player.name,
+          slot: isStarter ? slot?.label ?? '' : t('tactics.bench'),
+        })}
+        className={`w-full min-h-[64px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
           isSelected
             ? 'bg-amber-50 dark:bg-amber-950/45'
             : 'active:bg-slate-100 dark:active:bg-slate-800/70'
@@ -101,17 +109,18 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
             }`}
           >
-            {isStarter ? slot?.label : `SUB ${index - 10}`}
+            {isStarter ? slot?.label : t('tactics.subSlot', { num: index - 10 })}
           </span>
           <div className="min-w-0">
             <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-              <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400 mr-1.5">
+              <span className="font-mono-num ltr-nums text-xs text-slate-500 dark:text-slate-400 me-1.5">
                 #{player.shirtNumber}
               </span>
               {player.name}
             </div>
             <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              {player.role} · {player.age}y · {formatMoney(player.value)} ·{' '}
+              {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
+              <span className="ltr-nums">{formatMoney(player.value)}</span> ·{' '}
               <span
                 className={
                   chem.bonus > 0
@@ -119,28 +128,28 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
                     : 'text-amber-600 dark:text-amber-400 font-medium'
                 }
               >
-                {chem.shortLabel}
+                {chemShort}
               </span>
-              {outOfPos ? ` · Fit ${posEff}` : ''}
+              {outOfPos ? ` · ${t('tactics.fit', { eff: posEff })}` : ''}
             </div>
           </div>
         </div>
 
-        <div className="text-right shrink-0 font-mono-num">
+        <div className="text-end shrink-0 font-mono-num">
           <div
-            className={`text-base font-bold leading-none ${
+            className={`text-base font-bold leading-none ltr-nums ${
               outOfPos ? 'text-amber-600 dark:text-amber-400' : ''
             }`}
           >
             {player.rating}
             {chem.bonus > 0 && (
-              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 ml-0.5">
+              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 ms-0.5">
                 +{chem.bonus}
               </span>
             )}
           </div>
           <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-            {player.goals}G · {player.assists}A
+            {t('dash.goalsShort', { g: player.goals })} · {t('dash.assistsShort', { a: player.assists })}
           </div>
         </div>
       </button>
@@ -152,8 +161,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
       {/* Tactical Controls Card */}
       <section className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5 space-y-3.5">
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">Formation</div>
-          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+          <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">
+            {t('tactics.formation')}
+          </div>
+          <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800" dir="ltr">
             {FORMATION_LIST.map((f) => (
               <button
                 key={f}
@@ -172,21 +183,23 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
         </div>
 
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">Mentality</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mb-1.5">
+            {t('tactics.mentality')}
+          </div>
           <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
             {MENTALITIES.map((m) => (
               <button
-                key={m.id}
+                key={m}
                 type="button"
-                onClick={() => handleMentalityChange(m.id)}
-                title={m.hint}
+                onClick={() => handleMentalityChange(m)}
+                title={translateMentalityHint(m, lang)}
                 className={`min-h-[44px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                  club.mentality === m.id
+                  club.mentality === m
                     ? 'bg-emerald-600 text-white shadow-xs'
                     : 'text-slate-700 dark:text-slate-300'
                 }`}
               >
-                {m.label}
+                {translateMentality(m, lang)}
               </button>
             ))}
           </div>
@@ -195,21 +208,21 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
         <div className="flex items-center justify-between gap-3 pt-1">
           <div className="flex items-center gap-3 text-xs font-mono-num">
             <div>
-              <span className="text-slate-500 dark:text-slate-400">OVR</span>{' '}
+              <span className="text-slate-500 dark:text-slate-400">{t('tactics.ovr')}</span>{' '}
               <span className="text-sm font-bold">{ratings.overall}</span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400">ATT</span>{' '}
+              <span className="text-slate-500 dark:text-slate-400">{t('tactics.att')}</span>{' '}
               <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
                 {ratings.attack}
               </span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400">MID</span>{' '}
+              <span className="text-slate-500 dark:text-slate-400">{t('tactics.mid')}</span>{' '}
               <span className="text-sm font-bold">{ratings.midfield}</span>
             </div>
             <div>
-              <span className="text-slate-500 dark:text-slate-400">DEF</span>{' '}
+              <span className="text-slate-500 dark:text-slate-400">{t('tactics.def')}</span>{' '}
               <span className="text-sm font-bold">{ratings.defense}</span>
             </div>
           </div>
@@ -220,7 +233,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
             className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Best XI</span>
+            <span>{t('tactics.bestXI')}</span>
           </button>
         </div>
 
@@ -229,10 +242,14 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
               <Users className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span>Team Harmony</span>
+              <span>{t('tactics.teamHarmony')}</span>
             </div>
             <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400">
-              {harmony.harmonyScore}% · {harmony.tierLabel} (+{harmony.avgBonus.toFixed(1)} OVR)
+              {t('tactics.harmonyScore', {
+                score: harmony.harmonyScore,
+                tier: translateHarmonyTier(harmony.tierLabel, lang),
+                bonus: harmony.avgBonus.toFixed(1),
+              })}
             </span>
           </div>
           <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
@@ -243,10 +260,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
           </div>
           <div className="grid grid-cols-4 gap-1 text-[11px] font-mono-num text-center pt-0.5">
             {[
-              { label: '1m+', bonus: '+1', met: harmony.avgMonths >= 1 },
-              { label: '6m+', bonus: '+2', met: harmony.avgMonths >= 6 },
-              { label: '1y+', bonus: '+3', met: harmony.avgMonths >= 12 },
-              { label: '2y+', bonus: '+4', met: harmony.avgMonths >= 24 },
+              { label: t('tactics.tier1m'), bonus: '+1', met: harmony.avgMonths >= 1 },
+              { label: t('tactics.tier6m'), bonus: '+2', met: harmony.avgMonths >= 6 },
+              { label: t('tactics.tier1y'), bonus: '+3', met: harmony.avgMonths >= 12 },
+              { label: t('tactics.tier2y'), bonus: '+4', met: harmony.avgMonths >= 24 },
             ].map((tier) => (
               <div
                 key={tier.label}
@@ -256,14 +273,14 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
                     : 'bg-slate-100 dark:bg-slate-800/70 text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {tier.label} {tier.bonus}
+                {tier.label} <span className="ltr-nums">{tier.bonus}</span>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Inline Swap Prompt (non-floating so it never covers GK on pitch) */}
+      {/* Inline Swap Prompt */}
       {selectedPlayer && (
         <div
           role="status"
@@ -272,17 +289,17 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
           <div className="flex items-center gap-2 min-w-0 text-xs">
             <ArrowLeftRight className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate font-medium">
-              Swap: <strong>{selectedPlayer.name}</strong> ({selectedPlayer.rating})
+              {t('tactics.swapLabel')} <strong>{selectedPlayer.name}</strong> ({selectedPlayer.rating})
             </span>
           </div>
           <button
             type="button"
             onClick={() => setSelectedIndex(null)}
-            aria-label="Cancel swap"
+            aria-label={t('tactics.cancelSwap')}
             className="min-h-[44px] px-3 rounded-xl bg-slate-950/15 font-semibold text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Cancel</span>
+            <span>{t('tactics.cancel')}</span>
           </button>
         </div>
       )}
@@ -290,16 +307,21 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
       {/* Interactive Pitch */}
       <section
         className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 p-3.5"
-        aria-label="Starting XI Tactical Pitch"
+        aria-label={t('tactics.pitchAria')}
       >
         <div className="flex items-center justify-between mb-2.5 px-0.5">
-          <h2 className="font-semibold text-sm">Starting XI ({club.formation})</h2>
+          <h2 className="font-semibold text-sm">
+            {t('tactics.startingXITitle', { formation: club.formation })}
+          </h2>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            {selectedPlayer ? 'Tap target to swap' : 'Tap any player to swap'}
+            {selectedPlayer ? t('tactics.tapTarget') : t('tactics.tapAny')}
           </span>
         </div>
 
-        <div className="relative w-full aspect-[4/5] rounded-2xl overflow-hidden border border-emerald-800/40 bg-emerald-900 select-none">
+        <div
+          dir="ltr"
+          className="relative w-full aspect-[4/5] rounded-2xl overflow-hidden border border-emerald-800/40 bg-emerald-900 select-none"
+        >
           <svg viewBox="0 0 400 500" className="absolute inset-0 w-full h-full" aria-hidden="true">
             {Array.from({ length: 10 }).map((_, idx) => (
               <rect
@@ -396,7 +418,11 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
                 key={`${slot.label}-${idx}`}
                 type="button"
                 onClick={() => handlePlayerTap(idx)}
-                aria-label={`Pitch slot ${slot.label}: ${player.name}, rating ${eff}`}
+                aria-label={t('tactics.pitchSlotAria', {
+                  slot: slot.label,
+                  name: player.name,
+                  eff,
+                })}
                 style={{
                   left: `${slot.x}%`,
                   top: `${slot.y}%`,
@@ -438,10 +464,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
       {/* Grouped Starting XI & Bench Lists */}
       <section
         className="border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 overflow-hidden"
-        aria-label="Full squad list"
+        aria-label={t('tactics.startingXICount')}
       >
         <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/30 min-h-[48px]">
-          <h2 className="font-semibold text-sm">Starting XI (11)</h2>
+          <h2 className="font-semibold text-sm">{t('tactics.startingXICount')}</h2>
           {selectedPlayer ? (
             <button
               type="button"
@@ -449,10 +475,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
               className="min-h-[36px] px-2.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Cancel ({selectedPlayer.name.split(' ').pop()})</span>
+              <span>{t('tactics.cancelPlayer', { name: selectedPlayer.name.split(' ').pop() ?? '' })}</span>
             </button>
           ) : (
-            <span className="text-xs text-slate-500 dark:text-slate-400">Tap to swap</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">{t('tactics.tapToSwap')}</span>
           )}
         </div>
         <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -460,7 +486,9 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
         </div>
 
         <div className="px-4 py-2.5 border-y border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50/70 dark:bg-slate-800/30 min-h-[48px]">
-          <h2 className="font-semibold text-sm">Bench &amp; Reserves ({bench.length})</h2>
+          <h2 className="font-semibold text-sm">
+            {t('tactics.benchCount', { count: bench.length })}
+          </h2>
           {selectedPlayer ? (
             <button
               type="button"
@@ -468,11 +496,11 @@ export const TacticsView: React.FC<TacticsViewProps> = ({ club, onUpdateClub }) 
               className="min-h-[36px] px-2.5 rounded-lg bg-amber-400 text-slate-950 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Cancel ({selectedPlayer.name.split(' ').pop()})</span>
+              <span>{t('tactics.cancelPlayer', { name: selectedPlayer.name.split(' ').pop() ?? '' })}</span>
             </button>
           ) : (
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              {club.squad.length} Total
+              {t('tactics.totalCount', { count: club.squad.length })}
             </span>
           )}
         </div>

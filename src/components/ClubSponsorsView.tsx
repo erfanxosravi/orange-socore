@@ -1,6 +1,11 @@
 import React, { useState } from 'react';
 import { Briefcase, Check, Lock, ShoppingBag, Sparkles, Target } from 'lucide-react';
 import { getCommercialUpgradeCost, getWeeklyCommercialBreakdown } from '../engine/clubOps';
+import {
+  translateObjective,
+  translateSponsorIndustry,
+  translateSponsorTier,
+} from '../engine/i18n';
 import { formatMoney } from '../engine/season';
 import {
   buildSponsorContractOffer,
@@ -11,6 +16,7 @@ import {
   REAL_SPONSOR_BRANDS,
 } from '../engine/sponsors';
 import type { CareerState, Club, ClubManagementState, SponsorId } from '../engine/types';
+import { useLanguage } from './LanguageContext';
 
 interface ClubSponsorsViewProps {
   career: CareerState;
@@ -29,6 +35,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
   onNegotiateSponsor,
   onUpgradeCommercial,
 }) => {
+  const { lang, t } = useLanguage();
   const [subTab, setSubTab] = useState<'sponsors' | 'facilities'>('sponsors');
   const [selectedTerm, setSelectedTerm] = useState<1 | 2 | 3>(2);
 
@@ -54,32 +61,45 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                Active Shirt Partner · {activeBrand.industry}
+                {t('spon.activePartner', {
+                  industry: translateSponsorIndustry(activeBrand.industry, lang),
+                })}
               </div>
               <h3 className="font-display text-lg font-bold truncate">{activeContract.brandName}</h3>
             </div>
           </div>
           <span className="font-mono-num text-xs font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
             {activeContract.seasonsRemaining > 0
-              ? `${activeContract.seasonsRemaining}/${activeContract.contractSeasons} yr left`
-              : 'Expired'}
+              ? t('spon.yrLeft', {
+                  rem: activeContract.seasonsRemaining,
+                  total: activeContract.contractSeasons,
+                })
+              : t('spon.expired')}
           </span>
         </div>
 
         <div className="grid grid-cols-3 gap-2 py-2.5 border-y border-slate-100 dark:border-slate-800 font-mono-num text-xs">
           <div>
-            <div className="text-slate-500 dark:text-slate-400 text-[11px]">Weekly Base</div>
-            <div className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+            <div className="text-slate-500 dark:text-slate-400 text-[11px]">
+              {t('spon.weeklyBase')}
+            </div>
+            <div className="font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 ltr-nums">
               +{formatMoney(activeContract.weeklyBase)}
             </div>
           </div>
           <div>
-            <div className="text-slate-500 dark:text-slate-400 text-[11px]">Win Bonus</div>
-            <div className="font-bold mt-0.5">+{formatMoney(activeContract.winBonus)}</div>
+            <div className="text-slate-500 dark:text-slate-400 text-[11px]">
+              {t('spon.winBonus')}
+            </div>
+            <div className="font-bold mt-0.5 ltr-nums">+{formatMoney(activeContract.winBonus)}</div>
           </div>
           <div>
-            <div className="text-slate-500 dark:text-slate-400 text-[11px]">Total Com/Wk</div>
-            <div className="font-bold mt-0.5">+{formatMoney(commercial.totalGuaranteed)}</div>
+            <div className="text-slate-500 dark:text-slate-400 text-[11px]">
+              {t('spon.totalComWk')}
+            </div>
+            <div className="font-bold mt-0.5 ltr-nums">
+              +{formatMoney(commercial.totalGuaranteed)}
+            </div>
           </div>
         </div>
 
@@ -87,10 +107,11 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
           <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
             <Target className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
             <span>
-              Season Goal: <strong>{activeContract.objectiveLabel}</strong>
+              {t('spon.seasonGoal')}{' '}
+              <strong>{translateObjective(activeContract.objectiveLabel, lang)}</strong>
             </span>
           </span>
-          <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400">
+          <span className="font-mono-num font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
             +{formatMoney(activeContract.objectiveBonus)}
           </span>
         </div>
@@ -100,7 +121,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
       <div
         className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-200/80 dark:bg-slate-800"
         role="tablist"
-        aria-label="Commercial management sections"
+        aria-label={t('club.secSponsors')}
       >
         <button
           type="button"
@@ -113,7 +134,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
               : 'text-slate-600 dark:text-slate-400'
           }`}
         >
-          Sponsor Deals ({REAL_SPONSOR_BRANDS.length})
+          {t('spon.tabDeals', { count: REAL_SPONSOR_BRANDS.length })}
         </button>
         <button
           type="button"
@@ -126,7 +147,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
               : 'text-slate-600 dark:text-slate-400'
           }`}
         >
-          Merch &amp; VIP Boxes
+          {t('spon.tabFacilities')}
         </button>
       </div>
 
@@ -137,10 +158,10 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold flex items-center gap-1.5">
                 <Briefcase className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>Negotiate Contract Term</span>
+                <span>{t('spon.negotiateTerm')}</span>
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Longer deals pay higher bonuses
+                {t('spon.longerDealsHint')}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
@@ -155,13 +176,15 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                       : 'text-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {term} {term === 1 ? 'Season' : 'Seasons'}
+                  {term === 1
+                    ? t('spon.seasonUnit', { count: term })
+                    : t('spon.seasonsUnit', { count: term })}
                 </button>
               ))}
             </div>
             {exitFee > 0 && (
               <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                Switching early applies a {formatMoney(exitFee)} buyout deducted from signing bonus.
+                {t('spon.buyoutWarning', { fee: formatMoney(exitFee) })}
               </div>
             )}
           </section>
@@ -182,6 +205,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                 activeContract.seasonsRemaining > 0;
               const netSigning = offer.signingBonus - (isExactCurrent ? 0 : exitFee);
               const cantAffordBuyout = userClub.budget + netSigning < 0;
+              const localizedObj = translateObjective(offer.objectiveLabel, lang);
 
               return (
                 <div key={brand.id} className="p-3.5 space-y-2.5">
@@ -196,7 +220,8 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                       <div className="min-w-0">
                         <div className="font-semibold text-sm truncate">{brand.name}</div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {brand.tier} · {brand.industry}
+                          {translateSponsorTier(brand.tier, lang)} ·{' '}
+                          {translateSponsorIndustry(brand.industry, lang)}
                         </div>
                       </div>
                     </div>
@@ -204,7 +229,7 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                     <button
                       type="button"
                       disabled={!unlocked || isExactCurrent || cantAffordBuyout}
-                      aria-label={`Sign ${selectedTerm}-season deal with ${brand.name}`}
+                      aria-label={`${t('spon.signTerm', { term: selectedTerm })} ${brand.name}`}
                       onClick={() => onNegotiateSponsor(brand.id, selectedTerm)}
                       className={`min-h-[44px] min-w-[96px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform cursor-pointer disabled:cursor-not-allowed ${
                         isExactCurrent
@@ -217,15 +242,17 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                       {isExactCurrent ? (
                         <>
                           <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Active</span>
+                          <span>{t('spon.active')}</span>
                         </>
                       ) : !unlocked ? (
                         <>
                           <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{brand.minOvr}+ OVR</span>
+                          <span>
+                            {brand.minOvr}+ {t('setup.ovr')}
+                          </span>
                         </>
                       ) : (
-                        <span>Sign {selectedTerm}Y</span>
+                        <span>{t('spon.signTerm', { term: selectedTerm })}</span>
                       )}
                     </button>
                   </div>
@@ -233,29 +260,29 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                   <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono-num">
                     <div className="min-w-0">
                       <span className="text-slate-500 dark:text-slate-400 block truncate">
-                        Sign Bonus
+                        {t('spon.signBonus')}
                       </span>
-                      <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                      <span className="font-bold text-emerald-600 dark:text-emerald-400 ltr-nums">
                         {netSigning >= 0 ? '+' : ''}
                         {formatMoney(netSigning)}
                       </span>
                     </div>
                     <div className="min-w-0">
                       <span className="text-slate-500 dark:text-slate-400 block truncate">
-                        Weekly / Win
+                        {t('spon.weeklyWin')}
                       </span>
-                      <span className="font-semibold">
+                      <span className="font-semibold ltr-nums">
                         +{formatMoney(offer.weeklyBase)} / +{formatMoney(offer.winBonus)}
                       </span>
                     </div>
                     <div className="min-w-0">
                       <span
                         className="text-slate-500 dark:text-slate-400 block truncate"
-                        title={offer.objectiveLabel}
+                        title={localizedObj}
                       >
-                        {offer.objectiveLabel}
+                        {localizedObj}
                       </span>
-                      <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      <span className="font-semibold text-emerald-600 dark:text-emerald-400 ltr-nums">
                         +{formatMoney(offer.objectiveBonus)}
                       </span>
                     </div>
@@ -271,14 +298,15 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>Club Megastore &amp; Merch</span>
+                <span>{t('spon.megastoreTitle')}</span>
               </div>
               <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                Lv.{mgmt.merchLevel}/5 · +{formatMoney(commercial.merchIncome)}/wk
+                {t('club.lvOf5', { lv: mgmt.merchLevel })} ·{' '}
+                <span className="ltr-nums">+{formatMoney(commercial.merchIncome)}</span>
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Boosts global kit sales and weekly merchandise revenue (+45% per level).
+              {t('spon.megastoreDesc')}
             </p>
             {mgmt.merchLevel < 5 ? (
               <button
@@ -287,11 +315,14 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                 onClick={() => onUpgradeCommercial('merch')}
                 className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold inline-flex items-center justify-center transition-transform cursor-pointer disabled:cursor-not-allowed"
               >
-                Upgrade Merch to Lv.{mgmt.merchLevel + 1} · {formatMoney(merchCost)}
+                {t('spon.upgradeMerch', {
+                  lv: mgmt.merchLevel + 1,
+                  cost: formatMoney(merchCost),
+                })}
               </button>
             ) : (
               <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                Maximum Level 5 Megastore completed.
+                {t('spon.maxMerch')}
               </div>
             )}
           </div>
@@ -300,14 +331,15 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                <span>VIP Hospitality &amp; Boxes</span>
+                <span>{t('spon.hospitalityTitle')}</span>
               </div>
               <span className="font-mono-num text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                Lv.{mgmt.hospitalityLevel}/5 · +{formatMoney(commercial.hospitalityIncome)}/wk
+                {t('club.lvOf5', { lv: mgmt.hospitalityLevel })} ·{' '}
+                <span className="ltr-nums">+{formatMoney(commercial.hospitalityIncome)}</span>
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Increases corporate suite income weekly and lifts matchday gate receipts (+14% per level).
+              {t('spon.hospitalityDesc')}
             </p>
             {mgmt.hospitalityLevel < 5 ? (
               <button
@@ -316,11 +348,14 @@ export const ClubSponsorsView: React.FC<ClubSponsorsViewProps> = ({
                 onClick={() => onUpgradeCommercial('hospitality')}
                 className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white text-xs font-semibold inline-flex items-center justify-center transition-transform cursor-pointer disabled:cursor-not-allowed"
               >
-                Upgrade Hospitality to Lv.{mgmt.hospitalityLevel + 1} · {formatMoney(hospCost)}
+                {t('spon.upgradeHosp', {
+                  lv: mgmt.hospitalityLevel + 1,
+                  cost: formatMoney(hospCost),
+                })}
               </button>
             ) : (
               <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                Maximum Level 5 VIP Hospitality completed.
+                {t('spon.maxHosp')}
               </div>
             )}
           </div>
