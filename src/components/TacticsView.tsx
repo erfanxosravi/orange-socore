@@ -505,7 +505,7 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
               <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
                 {t('tactics.formation')}
               </div>
-              <div className="grid grid-cols-5 gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800" dir="ltr">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800" dir="ltr">
                 {FORMATION_LIST.map((f) => (
                   <button
                     key={f}

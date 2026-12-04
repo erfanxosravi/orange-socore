@@ -127,6 +127,17 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
       'Celebrated for data-led recruitment and progressive possession football, rising from near-relegation out of the Football League to UEFA Europa League football.',
     achievements: ['2023–24 Europa League Knockout Run', '1983 FA Cup Finalists'],
   },
+  nfo: {
+    founded: 1865,
+    city: 'Nottingham, England',
+    manager: 'Nuno Espírito Santo',
+    leagueTitles: 1,
+    domesticCups: 6,
+    continentalTitles: 3,
+    historySummary:
+      'One of football’s most legendary clubs: back-to-back European Cup champions under Brian Clough in 1979 and 1980 at the City Ground.',
+    achievements: ['2x European Cup Winners (1979, 1980)', '1978 English Champions', '4x League Cup'],
+  },
   whu: {
     founded: 1895,
     city: 'London, England',
@@ -216,6 +227,17 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
     historySummary:
       'Beloved across Andalusia for exuberant supporters at Benito Villamarín, a famous 1935 title, and three Copa del Rey trophies.',
     achievements: ['1935 La Liga Champions', '3x Copa del Rey Winners'],
+  },
+  cel: {
+    founded: 1923,
+    city: 'Vigo, Spain',
+    manager: 'Claudio Giráldez',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 1,
+    historySummary:
+      'Galicia’s sky-blue pride at Balaídos, renowned for technical attacking football, homegrown talent, and memorable European runs.',
+    achievements: ['2000 UEFA Intertoto Cup', '2016–17 Europa League Semifinalists', '3x Copa del Rey Finalists'],
   },
   gir: {
     founded: 1930,
@@ -350,6 +372,28 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
     historySummary:
       'Die Fohlen thrilled Europe during the 1970s, sweeping five Bundesliga crowns and two UEFA Cups with fearless attacking flair.',
     achievements: ['5x Bundesliga Champions', '2x UEFA Cup Champions (1975, 1979)'],
+  },
+  tsg: {
+    founded: 1899,
+    city: 'Sinsheim, Germany',
+    manager: 'Christian Ilzer',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Modern Kraichgau innovators known for bold attacking football, progressive youth development, and UEFA Champions League qualification.',
+    achievements: ['2017–18 3rd Place in Bundesliga', 'UEFA Champions League Group Stage'],
+  },
+  m05: {
+    founded: 1905,
+    city: 'Mainz, Germany',
+    manager: 'Bo Henriksen',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'High-intensity carnival club of the MEWA Arena, famous for nurturing elite managers like Jürgen Klopp and Thomas Tuchel and fearless pressing.',
+    achievements: ['5th Place Bundesliga Finish (2010–11)', 'UEFA Europa League Campaigns'],
   },
   svw: {
     founded: 1899,
@@ -553,6 +597,17 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
       'Tightly organized northern side remembered for defeating Braga and Benfica to capture the 2017 Taça da Liga.',
     achievements: ['2017 Taça da Liga Champions'],
   },
+  estp: {
+    founded: 1939,
+    city: 'Estoril, Portugal',
+    manager: 'Ian Cathro',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Coastal Lisbon-area Canarinhos boasting a vibrant academy, two Europa League group campaigns, and attacking Primeira Liga flair.',
+    achievements: ['2x UEFA Europa League Group Stage', '2024 Taça da Liga Finalists'],
+  },
   cas: {
     founded: 1920,
     city: 'Lisbon, Portugal',
@@ -664,6 +719,28 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
     historySummary:
       'İzmir’s historic giant with two Turkish Cups and an iconic run to the 1969 Inter-Cities Fairs Cup semifinals.',
     achievements: ['2x Turkish Cup Winners (1969, 1970)', '1969 Fairs Cup Semifinalists'],
+  },
+  kon: {
+    founded: 1922,
+    city: 'Konya, Turkey',
+    manager: 'Recep Uçar',
+    leagueTitles: 0,
+    domesticCups: 2,
+    continentalTitles: 0,
+    historySummary:
+      'Anatolian Eagles backed by a roaring green-and-white fortress, lifting the 2017 Turkish Cup and Super Cup with resilient organization.',
+    achievements: ['2017 Turkish Cup Winners', '2017 Turkish Super Cup', 'UEFA Europa League Campaigns'],
+  },
+  ala: {
+    founded: 1948,
+    city: 'Alanya, Turkey',
+    manager: 'Sami Uğurlu',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Mediterranean coast challengers celebrated for fearless passing football, a 2020 Turkish Cup final run, and European qualification.',
+    achievements: ['2020 Turkish Cup Finalists', '2020–21 UEFA Europa League Qualifiers'],
   },
   eyp: {
     founded: 1919,
@@ -1022,16 +1099,22 @@ function getFinancialStatusLabel(budget: number): 'Very Wealthy' | 'Strong' | 'H
 
 function getTacticalStyleLabel(formation: FormationId, mentality: Mentality): string {
   if (mentality === 'attacking') {
-    return formation === '4-3-3' ? 'Gegenpress & Wing Overloads' : 'High-Tempo Front-Foot Attack';
+    return formation === '4-3-3' || formation === '3-4-3'
+      ? 'Gegenpress & Wing Overloads'
+      : 'High-Tempo Front-Foot Attack';
   }
   if (mentality === 'defensive') {
     return formation === '5-4-1' || formation === '4-5-1'
       ? 'Low-Block Counter Structure'
       : 'Compact Mid-Block & Transition';
   }
-  return formation === '3-5-2'
-    ? 'Wingback Control & Midfield Overload'
-    : 'Balanced Possession & Pressing';
+  if (formation === '3-5-2' || formation === '3-4-2-1' || formation === '3-4-1-2') {
+    return 'Wingback Control & Half-Space Overload';
+  }
+  if (formation === '4-2-3-1') {
+    return 'Double-Pivot Control & No.10 Playmaking';
+  }
+  return 'Balanced Possession & Pressing';
 }
 
 function pickBestByPosition(squad: Player[], pos: Position): Player | null {

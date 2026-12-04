@@ -62,6 +62,58 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
     { index: 9, position: 'MID', label: 'RM', x: 86, y: 44 },
     { index: 10, position: 'FWD', label: 'ST', x: 50, y: 17 },
   ],
+  '4-2-3-1': [
+    { index: 0, position: 'GK', label: 'GK', x: 50, y: 87 },
+    { index: 1, position: 'DEF', label: 'LB', x: 16, y: 70 },
+    { index: 2, position: 'DEF', label: 'CB', x: 38, y: 73 },
+    { index: 3, position: 'DEF', label: 'CB', x: 62, y: 73 },
+    { index: 4, position: 'DEF', label: 'RB', x: 84, y: 70 },
+    { index: 5, position: 'MID', label: 'LDM', x: 35, y: 55 },
+    { index: 6, position: 'MID', label: 'RDM', x: 65, y: 55 },
+    { index: 7, position: 'MID', label: 'CAM', x: 50, y: 38 },
+    { index: 8, position: 'FWD', label: 'LW', x: 18, y: 28 },
+    { index: 9, position: 'FWD', label: 'ST', x: 50, y: 16 },
+    { index: 10, position: 'FWD', label: 'RW', x: 82, y: 28 },
+  ],
+  '3-4-2-1': [
+    { index: 0, position: 'GK', label: 'GK', x: 50, y: 87 },
+    { index: 1, position: 'DEF', label: 'LCB', x: 24, y: 71 },
+    { index: 2, position: 'DEF', label: 'CB', x: 50, y: 74 },
+    { index: 3, position: 'DEF', label: 'RCB', x: 76, y: 71 },
+    { index: 4, position: 'MID', label: 'LWB', x: 13, y: 50 },
+    { index: 5, position: 'MID', label: 'LCM', x: 37, y: 53 },
+    { index: 6, position: 'MID', label: 'RCM', x: 63, y: 53 },
+    { index: 7, position: 'MID', label: 'RWB', x: 87, y: 50 },
+    { index: 8, position: 'MID', label: 'LAM', x: 32, y: 33 },
+    { index: 9, position: 'FWD', label: 'RAM', x: 68, y: 33 },
+    { index: 10, position: 'FWD', label: 'ST', x: 50, y: 16 },
+  ],
+  '3-4-3': [
+    { index: 0, position: 'GK', label: 'GK', x: 50, y: 87 },
+    { index: 1, position: 'DEF', label: 'LCB', x: 24, y: 71 },
+    { index: 2, position: 'DEF', label: 'CB', x: 50, y: 74 },
+    { index: 3, position: 'DEF', label: 'RCB', x: 76, y: 71 },
+    { index: 4, position: 'MID', label: 'LWB', x: 13, y: 49 },
+    { index: 5, position: 'MID', label: 'LCM', x: 38, y: 52 },
+    { index: 6, position: 'MID', label: 'RCM', x: 62, y: 52 },
+    { index: 7, position: 'MID', label: 'RWB', x: 87, y: 49 },
+    { index: 8, position: 'FWD', label: 'LW', x: 20, y: 23 },
+    { index: 9, position: 'FWD', label: 'ST', x: 50, y: 16 },
+    { index: 10, position: 'FWD', label: 'RW', x: 80, y: 23 },
+  ],
+  '3-4-1-2': [
+    { index: 0, position: 'GK', label: 'GK', x: 50, y: 87 },
+    { index: 1, position: 'DEF', label: 'LCB', x: 24, y: 71 },
+    { index: 2, position: 'DEF', label: 'CB', x: 50, y: 74 },
+    { index: 3, position: 'DEF', label: 'RCB', x: 76, y: 71 },
+    { index: 4, position: 'MID', label: 'LWB', x: 13, y: 51 },
+    { index: 5, position: 'MID', label: 'LCM', x: 37, y: 54 },
+    { index: 6, position: 'MID', label: 'RCM', x: 63, y: 54 },
+    { index: 7, position: 'MID', label: 'RWB', x: 87, y: 51 },
+    { index: 8, position: 'MID', label: 'CAM', x: 50, y: 35 },
+    { index: 9, position: 'FWD', label: 'LST', x: 35, y: 17 },
+    { index: 10, position: 'FWD', label: 'RST', x: 65, y: 17 },
+  ],
   '5-4-1': [
     { index: 0, position: 'GK', label: 'GK', x: 50, y: 87 },
     { index: 1, position: 'DEF', label: 'LWB', x: 13, y: 65 },
@@ -77,7 +129,17 @@ export const FORMATIONS: Record<FormationId, FormationSlot[]> = {
   ],
 };
 
-export const FORMATION_LIST: FormationId[] = ['4-3-3', '4-4-2', '3-5-2', '4-5-1', '5-4-1'];
+export const FORMATION_LIST: FormationId[] = [
+  '4-3-3',
+  '4-2-3-1',
+  '4-4-2',
+  '3-4-2-1',
+  '3-4-3',
+  '3-4-1-2',
+  '3-5-2',
+  '4-5-1',
+  '5-4-1',
+];
 
 export function getEffectivePlayerRating(player: Player, slotPos: Position): number {
   if (player.position === slotPos) return player.rating;

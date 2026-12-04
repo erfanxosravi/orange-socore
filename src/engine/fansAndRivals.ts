@@ -199,14 +199,13 @@ const HISTORICAL_RIVALRIES: HistoricalRivalrySeed[] = [
   { clubAId: 'ars', clubBId: 'che', name: 'London Big Clash', nameFa: 'دربی بزرگ لندن', intensity: 82, clubAWins: 83, clubBWins: 66, draws: 60 },
   { clubAId: 'che', clubBId: 'tot', name: 'West vs North London', nameFa: 'نبرد لندن', intensity: 84, clubAWins: 80, clubBWins: 55, draws: 43 },
   { clubAId: 'liv', clubBId: 'mci', name: 'Modern Title Rivalry', nameFa: 'رقابت مدرن قهرمانی', intensity: 88, clubAWins: 91, clubBWins: 52, draws: 54 },
-  { clubAId: 'che', clubBId: 'whu', name: 'London Derby', nameFa: 'دربی لندن', intensity: 74, clubAWins: 56, clubBWins: 44, draws: 23 },
+  { clubAId: 'liv', clubBId: 'nfo', name: 'Historic European Cup Rivals', nameFa: 'رقابت تاریخی قهرمانان اروپا', intensity: 80, clubAWins: 60, clubBWins: 32, draws: 30 },
 
   // La Liga
   { clubAId: 'rma', clubBId: 'fcb', name: 'El Clásico', nameFa: 'ال‌کلاسیکو', intensity: 100, clubAWins: 105, clubBWins: 100, draws: 52 },
   { clubAId: 'rma', clubBId: 'atm', name: 'El Derbi Madrileño', nameFa: 'دربی مادرید', intensity: 94, clubAWins: 116, clubBWins: 59, draws: 62 },
   { clubAId: 'bet', clubBId: 'sev', name: 'El Gran Derbi', nameFa: 'دربی سویل', intensity: 95, clubAWins: 40, clubBWins: 65, draws: 35 },
   { clubAId: 'ath', clubBId: 'rso', name: 'Basque Derby', nameFa: 'دربی باسک', intensity: 90, clubAWins: 75, clubBWins: 58, draws: 44 },
-  { clubAId: 'fcb', clubBId: 'gir', name: 'Catalan Derby', nameFa: 'دربی کاتالونیا', intensity: 76, clubAWins: 6, clubBWins: 2, draws: 2 },
   { clubAId: 'vil', clubBId: 'val', name: 'Derbi de la Comunitat', nameFa: 'دربی والنسیا', intensity: 78, clubAWins: 23, clubBWins: 24, draws: 14 },
 
   // Bundesliga
@@ -214,6 +213,8 @@ const HISTORICAL_RIVALRIES: HistoricalRivalrySeed[] = [
   { clubAId: 'fcbm', clubBId: 'b04', name: 'Bundesliga Title Clash', nameFa: 'نبرد صدر بوندس‌لیگا', intensity: 85, clubAWins: 59, clubBWins: 21, draws: 20 },
   { clubAId: 'bvb', clubBId: 'bmg', name: 'Borussen Derby', nameFa: 'دربی بروسیا', intensity: 82, clubAWins: 54, clubBWins: 33, draws: 29 },
   { clubAId: 'vfb', clubBId: 'scf', name: 'Baden-Württemberg Derby', nameFa: 'دربی بادن-وورتمبرگ', intensity: 80, clubAWins: 28, clubBWins: 17, draws: 11 },
+  { clubAId: 'sge', clubBId: 'm05', name: 'Rhein-Main Derby', nameFa: 'دربی راین-ماین', intensity: 84, clubAWins: 16, clubBWins: 13, draws: 11 },
+  { clubAId: 'vfb', clubBId: 'tsg', name: 'Baden-Schwaben Clash', nameFa: 'نبرد بادن و شوابن', intensity: 76, clubAWins: 14, clubBWins: 10, draws: 8 },
 
   // Ligue 1
   { clubAId: 'psg', clubBId: 'om', name: 'Le Classique', nameFa: 'لو کلاسیک', intensity: 97, clubAWins: 51, clubBWins: 34, draws: 23 },

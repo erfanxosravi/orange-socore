@@ -2,7 +2,16 @@ export type AppLanguage = 'en' | 'fa';
 
 export type Position = 'GK' | 'DEF' | 'MID' | 'FWD';
 
-export type FormationId = '4-3-3' | '4-4-2' | '3-5-2' | '4-5-1' | '5-4-1';
+export type FormationId =
+  | '4-3-3'
+  | '4-2-3-1'
+  | '4-4-2'
+  | '3-4-2-1'
+  | '3-4-3'
+  | '3-4-1-2'
+  | '3-5-2'
+  | '4-5-1'
+  | '5-4-1';
 
 export type Mentality = 'defensive' | 'balanced' | 'attacking';
 

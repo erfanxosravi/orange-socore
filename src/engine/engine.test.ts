@@ -286,7 +286,10 @@ test('database has 8 leagues, 10 clubs each, and 21-player squads', () => {
     const lc = getClubsForLeague(clubs, league.id);
     assert.equal(lc.length, 10, `Expected 10 clubs in ${league.name}`);
     for (const club of lc) {
-      assert.equal(club.squad.length, 21, `Expected 21 players in ${club.name}`);
+      assert.ok(
+        club.squad.length >= 21 && club.squad.length <= 22,
+        `Expected 21-22 players in ${club.name}, got ${club.squad.length}`
+      );
       for (const p of club.squad) {
         assert.ok(p.rating >= 64 && p.rating <= 95);
         assert.ok(p.age >= 16 && p.age <= 45);
@@ -563,10 +566,10 @@ test('hall of fame legends, player induction, and retired shirt number enforceme
 
   // Seeded legends exist across all clubs & pre-retired numbers are excluded from squads
   assert.ok((career.hallOfFame['ars'] ?? []).length >= 2);
-  const whuRetired = new Set(career.retiredNumbers['whu'] ?? []);
-  assert.ok(whuRetired.has(6), 'West Ham #6 Bobby Moore should be pre-retired');
-  for (const p of career.clubs['whu'].squad) {
-    assert.ok(!whuRetired.has(p.shirtNumber), 'Active player must never wear retired #6');
+  const mciRetired = new Set(career.retiredNumbers['mci'] ?? []);
+  assert.ok(mciRetired.has(23), 'Manchester City #23 Marc-Vivien Foé should be pre-retired');
+  for (const p of career.clubs['mci'].squad) {
+    assert.ok(!mciRetired.has(p.shirtNumber), 'Active player must never wear retired #23');
   }
 
   // Unique shirt numbers across squad
@@ -607,11 +610,11 @@ test('hall of fame legends, player induction, and retired shirt number enforceme
 
 test('real-world sponsor tiers, 1-3 season terms, and end-of-season objective payouts', () => {
   const rng = makeSeededRng(555);
-  let career = createNewCareer('premier-league', 'whu', rng);
+  let career = createNewCareer('premier-league', 'nfo', rng);
   const etihad = REAL_SPONSOR_BRANDS.find((b) => b.id === 'etihad')!;
 
   // Mid-table club cannot sign Global Elite Etihad initially
-  assert.equal(isSponsorUnlocked(etihad, career.clubs['whu'], 0), false);
+  assert.equal(isSponsorUnlocked(etihad, career.clubs['nfo'], 0), false);
   const lockedAttempt = selectClubSponsor(career, 'etihad', 2);
   assert.ok(lockedAttempt.error);
 
@@ -667,7 +670,7 @@ test('pure stadium audio settings, derby/final atmosphere, home vs away reaction
   const clubs = buildAllClubs();
   const ars = clubs['ars'];
   const tot = clubs['tot'];
-  const whu = clubs['whu'];
+  const nfo = clubs['nfo'];
   const standings = [
     {
       rank: 1,
@@ -705,11 +708,11 @@ test('pure stadium audio settings, derby/final atmosphere, home vs away reaction
     },
     {
       rank: 7,
-      clubId: 'whu',
-      clubName: whu.name,
-      shortName: whu.shortName,
-      primaryColor: whu.primaryColor,
-      secondaryColor: whu.secondaryColor,
+      clubId: 'nfo',
+      clubName: nfo.name,
+      shortName: nfo.shortName,
+      primaryColor: nfo.primaryColor,
+      secondaryColor: nfo.secondaryColor,
       played: 15,
       won: 5,
       drawn: 4,
@@ -724,8 +727,8 @@ test('pure stadium audio settings, derby/final atmosphere, home vs away reaction
 
   // Late-season title derby & championship final boost atmosphere
   const derbyProfile = getMatchAtmosphereProfile(ars, tot, 'ars', standings, 16, 18);
-  const finalProfile = getMatchAtmosphereProfile(ars, whu, 'ars', standings, 18, 18);
-  const calmProfile = getMatchAtmosphereProfile(whu, tot, 'whu', standings, 2, 18);
+  const finalProfile = getMatchAtmosphereProfile(ars, nfo, 'ars', standings, 18, 18);
+  const calmProfile = getMatchAtmosphereProfile(nfo, tot, 'nfo', standings, 2, 18);
   assert.equal(derbyProfile.isDerby, true);
   assert.equal(derbyProfile.isDecider, true);
   assert.equal(finalProfile.isFinal, true);
@@ -897,7 +900,7 @@ test('team profile engine covers all 80 clubs, positional leaders, squad stats, 
   // Every single club across all 8 leagues has complete historical metadata
   for (const club of clubList) {
     const meta = getClubHistoricalMeta(club);
-    assert.ok(meta.founded >= 1870 && meta.founded <= 2025, `${club.name} founded year`);
+    assert.ok(meta.founded >= 1860 && meta.founded <= 2025, `${club.name} founded year`);
     assert.ok(meta.city.length > 2, `${club.name} city`);
     assert.ok(meta.manager.length > 2, `${club.name} manager`);
     assert.ok(meta.historySummary.length > 20, `${club.name} history`);
@@ -919,7 +922,7 @@ test('team profile engine covers all 80 clubs, positional leaders, squad stats, 
   assert.equal(userProfile.bestPlayers.bestDefender?.position, 'DEF');
   assert.equal(userProfile.bestPlayers.bestGoalkeeper?.position, 'GK');
   assert.equal(userProfile.squadStats.starters.length, 11);
-  assert.equal(userProfile.squadStats.bench.length, 10);
+  assert.equal(userProfile.squadStats.bench.length, career.clubs['ars'].squad.length - 11);
   assert.ok(userProfile.squadStats.averageRating >= 75);
   assert.ok(userProfile.squadStats.averageAge >= 20 && userProfile.squadStats.averageAge <= 35);
   assert.ok(userProfile.clubInfo.hallOfFame.length >= 2);
@@ -3595,4 +3598,83 @@ test('43. Winning streaks eliminate teammate tension/events, keep bench happy, a
   const nextSeasonState = advanceToNewSeason({ ...committed, seasonComplete: true, matchday: 18 }, makeSeededRng(4304));
   assert.ok(nextSeasonState.clubs['ars'].baseOvr >= 62 && nextSeasonState.clubs['ars'].baseOvr <= 93);
 });
+
+test('44. 2026-2027 6-League European Database: formations, official XIs, key transfers, OVRs & new clubs', () => {
+  const clubs = buildAllClubs();
+
+  // All 9 formations exist and have 11 well-spaced slots
+  assert.equal(FORMATION_LIST.length, 9);
+  for (const f of ['4-2-3-1', '3-4-2-1', '3-4-3', '3-4-1-2'] as const) {
+    assert.ok(FORMATION_LIST.includes(f), `Expected formation ${f}`);
+    assert.equal(FORMATIONS[f].length, 11);
+  }
+
+  // All 7 newly added 2026-27 clubs exist with valid squads and metadata
+  for (const id of ['nfo', 'cel', 'tsg', 'm05', 'estp', 'kon', 'ala']) {
+    const club = clubs[id];
+    assert.ok(club, `Expected 2026-27 club ${id}`);
+    assert.equal(club.squad.length, 21);
+    const meta = getClubHistoricalMeta(club);
+    assert.ok(meta.founded >= 1865 && meta.founded <= 2025);
+  }
+
+  // Verify flagship 2026-27 squads, formations, official starters & OVRs
+  const checkStarter = (clubId: string, name: string, expectedOvr: number) => {
+    const club = clubs[clubId];
+    const xi = club.squad.slice(0, 11);
+    const found = xi.find((p) => p.name === name);
+    assert.ok(found, `Expected ${name} in ${club.name} starting XI`);
+    assert.equal(found.rating, expectedOvr, `Expected ${name} OVR ${expectedOvr}, got ${found.rating}`);
+  };
+
+  assert.equal(clubs['ars'].formation, '4-3-3');
+  checkStarter('ars', 'Viktor Gyökeres', 87);
+  checkStarter('ars', 'Martín Zubimendi', 85);
+  checkStarter('ars', 'William Saliba', 89);
+  checkStarter('ars', 'Bukayo Saka', 89);
+
+  assert.equal(clubs['liv'].formation, '4-2-3-1');
+  checkStarter('liv', 'Florian Wirtz', 90);
+  checkStarter('liv', 'Alexander Isak', 88);
+  checkStarter('liv', 'Jeremie Frimpong', 85);
+  checkStarter('liv', 'Ronald Araujo', 86);
+  checkStarter('liv', 'Bradley Barcola', 85);
+
+  assert.equal(clubs['mci'].formation, '4-3-3');
+  checkStarter('mci', 'Gianluigi Donnarumma', 89);
+  checkStarter('mci', 'Erling Haaland', 91);
+  checkStarter('mci', 'Enzo Fernández', 85);
+
+  assert.equal(clubs['che'].formation, '4-2-3-1');
+  checkStarter('che', 'Emiliano Martínez', 87);
+  checkStarter('che', 'Cole Palmer', 88);
+  checkStarter('che', 'Estêvão', 83);
+
+  assert.equal(clubs['mun'].formation, '3-4-2-1');
+  checkStarter('mun', 'Benjamin Sesko', 84);
+  checkStarter('mun', 'Senne Lammens', 81);
+
+  assert.equal(clubs['rma'].formation, '4-3-3');
+  checkStarter('rma', 'Kylian Mbappé', 92);
+  checkStarter('rma', 'Trent Alexander-Arnold', 87);
+  checkStarter('rma', 'Ibrahima Konaté', 85);
+
+  assert.equal(clubs['fcb'].formation, '4-2-3-1');
+  checkStarter('fcb', 'Lamine Yamal', 90);
+  checkStarter('fcb', 'Joan Garcia', 83);
+
+  assert.equal(clubs['fcbm'].formation, '4-2-3-1');
+  checkStarter('fcbm', 'Harry Kane', 91);
+  checkStarter('fcbm', 'Jamal Musiala', 90);
+  checkStarter('fcbm', 'Jonathan Tah', 86);
+  checkStarter('fcbm', 'Luis Díaz', 86);
+
+  assert.equal(clubs['psg'].formation, '4-3-3');
+  checkStarter('psg', 'Khvicha Kvaratskhelia', 88);
+  checkStarter('psg', 'Vitinha', 88);
+
+  assert.equal(clubs['gs'].formation, '4-2-3-1');
+  checkStarter('gs', 'Victor Osimhen', 87);
+});
+
 
