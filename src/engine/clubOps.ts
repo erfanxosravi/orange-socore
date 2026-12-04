@@ -5,6 +5,7 @@ import {
   negotiateSponsorContract,
 } from './sponsors';
 import { applyFanActionReaction, getFanAttendanceMultiplier } from './fansAndRivals';
+import { recalculateStockMarketPrices } from './stockMarketEngine';
 import type {
   CareerState,
   Club,
@@ -285,14 +286,37 @@ export function upgradeStadium(state: CareerState): { state: CareerState; error?
     amount: -cost,
   };
 
-  return {
-    state: {
-      ...state,
-      clubs: { ...state.clubs, [club.id]: { ...club, budget: club.budget - cost } },
-      clubManagement: nextMgmt,
-      finances: [rec, ...state.finances],
-    },
+  let nextState: CareerState = {
+    ...state,
+    clubs: { ...state.clubs, [club.id]: { ...club, budget: club.budget - cost } },
+    clubManagement: nextMgmt,
+    finances: [rec, ...state.finances],
   };
+
+  if (nextState.stockMarket?.ownerControls?.[club.id]) {
+    nextState = {
+      ...nextState,
+      stockMarket: {
+        ...nextState.stockMarket,
+        ownerControls: {
+          ...nextState.stockMarket.ownerControls,
+          [club.id]: {
+            ...nextState.stockMarket.ownerControls[club.id],
+            stadiumLevel: nextLevel,
+          },
+        },
+      },
+    };
+  }
+
+  nextState = recalculateStockMarketPrices(nextState, 'event', {
+    focusClubId: club.id,
+    eventBoost: 0.04,
+    reasonEn: `${club.stadium} Expanded to Lv.${nextLevel}`,
+    reasonFa: `توسعه ورزشگاه به سطح ${nextLevel}`,
+  });
+
+  return { state: nextState };
 }
 
 export function setTicketPriceTier(state: CareerState, ticketTier: TicketPriceTier): CareerState {
@@ -429,12 +453,21 @@ export function upgradeCommercialFacility(
     amount: -cost,
   };
 
-  return {
-    state: {
+  const nextState = recalculateStockMarketPrices(
+    {
       ...state,
       clubs: { ...state.clubs, [club.id]: { ...club, budget: club.budget - cost } },
       clubManagement: nextMgmt,
       finances: [rec, ...state.finances],
     },
-  };
+    'event',
+    {
+      focusClubId: club.id,
+      eventBoost: 0.028,
+      reasonEn: `${label} Upgraded to Lv.${nextLevel}`,
+      reasonFa: `ارتقای بخش تجاری به سطح ${nextLevel}`,
+    }
+  );
+
+  return { state: nextState };
 }

@@ -1,4 +1,5 @@
 import { getStadiumCapacity } from './clubOps';
+import { recalculateStockMarketPrices } from './stockMarketEngine';
 import { getClubHistoricalMeta } from './teamProfiles';
 import type {
   AppLanguage,
@@ -208,14 +209,37 @@ export function upgradeTrainingFacility(state: CareerState): { state: CareerStat
     amount: -cost,
   };
 
-  return {
-    state: {
-      ...state,
-      clubs: { ...state.clubs, [club.id]: nextClub },
-      clubReputations: { ...reps, [club.id]: nextRep },
-      finances: [rec, ...state.finances],
-    },
+  let nextState: CareerState = {
+    ...state,
+    clubs: { ...state.clubs, [club.id]: nextClub },
+    clubReputations: { ...reps, [club.id]: nextRep },
+    finances: [rec, ...state.finances],
   };
+
+  if (nextState.stockMarket?.ownerControls?.[club.id]) {
+    nextState = {
+      ...nextState,
+      stockMarket: {
+        ...nextState.stockMarket,
+        ownerControls: {
+          ...nextState.stockMarket.ownerControls,
+          [club.id]: {
+            ...nextState.stockMarket.ownerControls[club.id],
+            trainingLevel: nextLevel,
+          },
+        },
+      },
+    };
+  }
+
+  nextState = recalculateStockMarketPrices(nextState, 'event', {
+    focusClubId: club.id,
+    eventBoost: 0.032,
+    reasonEn: `Training Complex Upgraded to Lv.${nextLevel}`,
+    reasonFa: `کمپ تمرینی به سطح ${nextLevel} ارتقا یافت`,
+  });
+
+  return { state: nextState };
 }
 
 export function getReputationTierLabel(overallRep: number, lang: AppLanguage): string {

@@ -166,6 +166,7 @@ import {
 } from './engine/nationalTeamEngine';
 import {
   appointOwnedClubManager,
+  approveOwnedClubSponsor,
   buyClubShares,
   confirmTakeoverDeal,
   dismissClubDirector,
@@ -173,6 +174,7 @@ import {
   hireClubDirector,
   injectPersonalCapitalToOwnedClub,
   initiateTakeoverNegotiation,
+  investOwnedClubInfrastructure,
   repayOwnedClubDebt,
   sellClubShares,
   setOwnedClubDirectionAndBudget,
@@ -1089,6 +1091,23 @@ export default function App() {
     return { error: res.error };
   };
 
+  const handleInvestOwnedInfra = (
+    clubId: string,
+    kind: 'stadium' | 'training' | 'academy'
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = investOwnedClubInfrastructure(career, clubId, kind);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleApproveOwnedSponsor = (clubId: string, packageId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = approveOwnedClubSponsor(career, clubId, packageId);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
   // National Team handlers
   const handleAcceptNtOffer = (offerId: string): { error?: string } => {
     if (!career) return { error: 'No active career.' };
@@ -1097,9 +1116,13 @@ export default function App() {
     return { error: res.error };
   };
 
-  const handleNegotiateNtOffer = (offerId: string, salary: number): { error?: string } => {
+  const handleNegotiateNtOffer = (
+    offerId: string,
+    salary: number,
+    contractYears?: number
+  ): { error?: string } => {
     if (!career) return { error: 'No active career.' };
-    const res = negotiateNationalTeamOffer(career, offerId, salary);
+    const res = negotiateNationalTeamOffer(career, offerId, salary, contractYears);
     if (!res.error) setCareer(res.state);
     return { error: res.error };
   };
@@ -1638,6 +1661,8 @@ export default function App() {
                   onSetStrategy={handleSetOwnedStrategy}
                   onInjectCapital={handleInjectOwnedCapital}
                   onRepayDebt={handleRepayOwnedDebt}
+                  onInvestInfra={handleInvestOwnedInfra}
+                  onApproveSponsor={handleApproveOwnedSponsor}
                 />
               ) : activeTab === 'national-team' ? (
                 <NationalTeamView

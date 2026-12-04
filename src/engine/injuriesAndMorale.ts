@@ -319,24 +319,35 @@ export function buildDressingRoom(
   club: Club,
   prev?: DressingRoomState,
   season = 1,
-  matchday = 1
+  matchday = 1,
+  options?: { winStreak?: number }
 ): DressingRoomState {
-  return buildPersistentDressingRoom(club, prev, season, matchday);
+  return buildPersistentDressingRoom(club, prev, season, matchday, options);
 }
 
 export function updateSquadMoraleAfterMatch(
   club: Club,
   starterIds: Set<string>,
   outcome: 'W' | 'D' | 'L',
-  isDerby: boolean
+  isDerby: boolean,
+  winStreak = 0
 ): Club {
+  const isStreak = outcome === 'W' && winStreak >= 2;
+  const streakBonus = isStreak ? Math.min(3, winStreak - 1) : 0;
   const teamDelta =
-    outcome === 'W' ? (isDerby ? 7 : 4) : outcome === 'D' ? 0 : isDerby ? -7 : -4;
+    outcome === 'W' ? (isDerby ? 7 : 4) + streakBonus : outcome === 'D' ? 0 : isDerby ? -7 : -4;
 
   const nextSquad = club.squad.map((raw) => {
     const p = ensurePlayerCondition(raw);
     const played = starterIds.has(p.id);
-    const playTimeDelta = played ? 2 : p.rating >= club.baseOvr - 2 && !p.injury ? -3 : -1;
+    // On a winning streak, rotated/bench players stay content with team success instead of losing morale
+    const playTimeDelta = played
+      ? 2
+      : isStreak
+        ? 0
+        : p.rating >= club.baseOvr - 2 && !p.injury
+          ? -3
+          : -1;
     const nextMorale = Math.max(20, Math.min(100, (p.morale ?? 74) + teamDelta + playTimeDelta));
     return {
       ...p,

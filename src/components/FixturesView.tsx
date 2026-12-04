@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { StyledSelect } from './playerUi';
 
 interface FixturesViewProps {
   career: CareerState;
@@ -43,18 +44,19 @@ export const FixturesView: React.FC<FixturesViewProps> = React.memo(({ career, o
             >
               <PrevIcon className="w-5 h-5" aria-hidden="true" />
             </button>
-            <select
+            <StyledSelect
               aria-label={t('fixtures.selectMd')}
               value={selectedMd}
               onChange={(e) => setSelectedMd(Number(e.target.value))}
-              className="flex-1 text-center bg-transparent text-base font-mono-num font-semibold py-2 focus:outline-none cursor-pointer"
+              wrapperClassName="flex-1"
+              className="!bg-transparent !border-0 !text-center !text-base !font-mono-num !font-semibold !focus:ring-0"
             >
               {Array.from({ length: 18 }, (_, i) => i + 1).map((md) => (
                 <option key={md} value={md} className="dark:bg-neutral-900">
                   {t('fixtures.mdOf18', { md })}
                 </option>
               ))}
-            </select>
+            </StyledSelect>
             <button
               type="button"
               aria-label={t('fixtures.nextMd')}

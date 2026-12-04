@@ -214,8 +214,15 @@ export function autoSelectNationalSquadIds(
   nationCode: string,
   formation: FormationId = '4-3-3'
 ): string[] {
-  const pool = getEligiblePlayersForNation(state, nationCode).map((e) => e.player);
-  // Guarantee at least 3 GKs, 7 DEFs, 7 MIDs, 6 FWDs if available
+  const pool = getEligiblePlayersForNation(state, nationCode)
+    .map((e) => e.player)
+    .sort((a, b) => {
+      const aInj = a.injury ? 1 : 0;
+      const bInj = b.injury ? 1 : 0;
+      if (aInj !== bInj) return aInj - bInj;
+      return b.rating - a.rating;
+    });
+  // Guarantee at least 3 GKs, 8 DEFs, 7 MIDs, 5 FWDs if available
   const gks = pool.filter((p) => p.position === 'GK').slice(0, 3);
   const defs = pool.filter((p) => p.position === 'DEF').slice(0, 8);
   const mids = pool.filter((p) => p.position === 'MID').slice(0, 7);
@@ -358,16 +365,22 @@ export function generateNationalTeamJobOffers(
 export function negotiateNationalTeamOffer(
   state: CareerState,
   offerId: string,
-  requestedWeeklySalary: number
+  requestedWeeklySalary: number,
+  requestedContractYears?: number
 ): { state: CareerState; offer?: NationalTeamJobOffer; error?: string } {
   const nt = state.nationalTeam ?? createInitialNationalTeamState();
   const existing = nt.jobOffers.find((o) => o.id === offerId);
   if (!existing) return { state, error: 'Offer not found.' };
   const maxWilling = Math.round(existing.proposedWeeklySalary * 1.28);
   const agreed = Math.min(maxWilling, Math.max(existing.proposedWeeklySalary, Math.round(requestedWeeklySalary)));
+  const agreedYears =
+    typeof requestedContractYears === 'number'
+      ? Math.max(1, Math.min(4, Math.round(requestedContractYears)))
+      : existing.contractYears;
   const updated: NationalTeamJobOffer = {
     ...existing,
     proposedWeeklySalary: agreed,
+    contractYears: agreedYears,
     status: 'negotiated',
   };
   return {
@@ -493,7 +506,7 @@ function buildNationalGroupTable(
 export function buildNationalTournamentEdition(
   nationCode: string,
   season: number,
-  mode: 'continental' | 'world-cup' | 'qualifiers'
+  mode: 'continental' | 'world-cup' | 'qualifiers' | 'nations-league' | 'euro-qualifiers' | 'afc-qualifiers'
 ): NationalTeamTournamentEdition {
   const userNation = getNationalTeamDef(nationCode);
   let participants: string[] = [];
@@ -502,33 +515,48 @@ export function buildNationalTournamentEdition(
   let nameFa = 'جام جهانی فوتبال (FIFA World Cup)';
   let conf: NationalConfederationId | 'FIFA' = 'FIFA';
 
+  const pickSameConfParticipants = (targetConf: NationalConfederationId) => {
+    const sameConf = NATIONAL_TEAMS.filter((t) => t.confederation === targetConf).map((t) => t.code);
+    const others = NATIONAL_TEAMS.filter((t) => t.confederation !== targetConf).map((t) => t.code);
+    const set = new Set<string>([nationCode, ...sameConf]);
+    for (const c of others) {
+      if (set.size >= 8) break;
+      set.add(c);
+    }
+    return Array.from(set).slice(0, 8);
+  };
+
   if (mode === 'continental') {
     const meta = getContinentalCompetitionMeta(userNation.confederation);
     compId = meta.id;
     nameEn = meta.nameEn;
     nameFa = meta.nameFa;
     conf = userNation.confederation;
-    const sameConf = NATIONAL_TEAMS.filter((t) => t.confederation === userNation.confederation).map((t) => t.code);
-    const others = NATIONAL_TEAMS.filter((t) => t.confederation !== userNation.confederation).map((t) => t.code);
-    const set = new Set<string>([nationCode, ...sameConf]);
-    for (const c of others) {
-      if (set.size >= 8) break;
-      set.add(c);
-    }
-    participants = Array.from(set).slice(0, 8);
+    participants = pickSameConfParticipants(userNation.confederation);
+  } else if (mode === 'nations-league') {
+    compId = 'nations-league';
+    nameEn = 'UEFA Nations League';
+    nameFa = 'لیگ ملت‌های اروپا (Nations League)';
+    conf = 'UEFA';
+    participants = pickSameConfParticipants('UEFA');
+  } else if (mode === 'euro-qualifiers') {
+    compId = 'euro-qualifiers';
+    nameEn = 'UEFA EURO Qualifiers';
+    nameFa = 'مقدماتی جام ملت‌های اروپا (UEFA)';
+    conf = 'UEFA';
+    participants = pickSameConfParticipants('UEFA');
+  } else if (mode === 'afc-qualifiers') {
+    compId = 'afc-qualifiers';
+    nameEn = 'AFC Asian Qualifiers';
+    nameFa = 'مقدماتی جام ملت‌های آسیا و جام جهانی (AFC)';
+    conf = 'AFC';
+    participants = pickSameConfParticipants('AFC');
   } else if (mode === 'qualifiers') {
     compId = 'world-cup-qualifiers';
     nameEn = `${userNation.confederation} World Cup Qualifiers`;
     nameFa = `مقدماتی جام جهانی (${userNation.confederation})`;
     conf = userNation.confederation;
-    const sameConf = NATIONAL_TEAMS.filter((t) => t.confederation === userNation.confederation).map((t) => t.code);
-    const others = NATIONAL_TEAMS.filter((t) => t.confederation !== userNation.confederation).map((t) => t.code);
-    const set = new Set<string>([nationCode, ...sameConf]);
-    for (const c of others) {
-      if (set.size >= 8) break;
-      set.add(c);
-    }
-    participants = Array.from(set).slice(0, 8);
+    participants = pickSameConfParticipants(userNation.confederation);
   } else {
     // FIFA World Cup: 8 elite/diverse nations across 2 groups A & B (clean playable 3-round group + SF + Final!)
     const baseWC = ['ARG', 'FRA', 'ESP', 'ENG', 'BRA', 'GER', 'JPN', 'USA', 'IRN', 'MAR', 'POR', 'NED'];
@@ -557,7 +585,7 @@ export function buildNationalTournamentEdition(
         competitionId: compId,
         competitionNameEn: nameEn,
         competitionNameFa: nameFa,
-        stage: mode === 'qualifiers' ? 'group-stage' : 'group-stage',
+        stage: 'group-stage',
         roundNumber: r,
         scheduledMatchday: roundMatchdays[r - 1] ?? 11,
         groupId,
@@ -594,6 +622,31 @@ export function buildNationalTournamentEdition(
   };
 }
 
+export function buildSeasonalNationalTournaments(
+  nationCode: string,
+  season: number
+): NationalTeamTournamentEdition[] {
+  const def = getNationalTeamDef(nationCode);
+  if (season % 2 === 0) {
+    const wc = buildNationalTournamentEdition(nationCode, season, 'world-cup');
+    const secondary =
+      def.confederation === 'UEFA'
+        ? buildNationalTournamentEdition(nationCode, season, 'nations-league')
+        : buildNationalTournamentEdition(nationCode, season, 'qualifiers');
+    return [wc, secondary];
+  }
+
+  const continental = buildNationalTournamentEdition(nationCode, season, 'continental');
+  const qualMode =
+    def.confederation === 'UEFA'
+      ? 'euro-qualifiers'
+      : def.confederation === 'AFC'
+        ? 'afc-qualifiers'
+        : 'qualifiers';
+  const qualTournament = buildNationalTournamentEdition(nationCode, season, qualMode);
+  return [continental, qualTournament];
+}
+
 export function acceptNationalTeamOffer(
   state: CareerState,
   offerId: string
@@ -603,14 +656,7 @@ export function acceptNationalTeamOffer(
   if (!offer) return { state, error: 'Offer not found.' };
 
   const squadIds = autoSelectNationalSquadIds(state, offer.nationCode, nt.formation);
-  const mode = state.season % 2 === 0 ? 'world-cup' : 'continental';
-  const primaryTournament = buildNationalTournamentEdition(offer.nationCode, state.season, mode);
-  const qualTournament =
-    mode === 'continental'
-      ? buildNationalTournamentEdition(offer.nationCode, state.season, 'qualifiers')
-      : null;
-
-  const activeTournaments = qualTournament ? [primaryTournament, qualTournament] : [primaryTournament];
+  const activeTournaments = buildSeasonalNationalTournaments(offer.nationCode, state.season);
 
   const notif: GameNotification = {
     id: `notif-nt-accept-${offer.nationCode}-${Date.now()}`,
@@ -830,7 +876,6 @@ export function buildNationalTeamClubWrapper(
     morale: Math.min(99, (p.morale ?? 76) + moraleBoost),
     sharpness: Math.min(99, (p.sharpness ?? 78) + sharpBoost),
     fatigue: Math.max(8, (p.fatigue ?? 16) - 6),
-    injury: undefined,
     suspendedMatches: 0,
   }));
 

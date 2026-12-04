@@ -1,4 +1,5 @@
 import { getLeagueDef } from './data';
+import { recalculateStockMarketPrices } from './stockMarketEngine';
 import type {
   ActiveSponsorContract,
   CareerState,
@@ -352,23 +353,33 @@ export function negotiateSponsorContract(
     amount: netCashDelta,
   };
 
+  const baseState: CareerState = {
+    ...state,
+    clubs: {
+      ...state.clubs,
+      [club.id]: {
+        ...club,
+        budget: club.budget + netCashDelta,
+      },
+    },
+    clubManagement: {
+      ...state.clubManagement,
+      sponsorId: brand.id,
+      activeSponsor: offer,
+    },
+    finances: [rec, ...state.finances],
+  };
+
+  const boost = offer.signingBonus >= 4_000_000 ? 0.045 : 0.025;
+  const nextState = recalculateStockMarketPrices(baseState, 'event', {
+    focusClubId: club.id,
+    eventBoost: boost,
+    reasonEn: `New ${brand.name} Sponsorship Boosted Commercial Outlook`,
+    reasonFa: `امضای قرارداد اسپانسری با ${brand.name} چشم‌انداز تجاری را تقویت کرد`,
+  });
+
   return {
     netBonus: netCashDelta,
-    state: {
-      ...state,
-      clubs: {
-        ...state.clubs,
-        [club.id]: {
-          ...club,
-          budget: club.budget + netCashDelta,
-        },
-      },
-      clubManagement: {
-        ...state.clubManagement,
-        sponsorId: brand.id,
-        activeSponsor: offer,
-      },
-      finances: [rec, ...state.finances],
-    },
+    state: nextState,
   };
 }

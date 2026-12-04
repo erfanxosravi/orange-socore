@@ -111,9 +111,9 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
   };
 
   const playoffStageLabel = (stage: MlsPlayoffStage) => {
-    if (stage === 'conference-semis') return 'Conference Semi-Finals';
-    if (stage === 'conference-finals') return 'Conference Finals';
-    return 'MLS Cup Final';
+    if (stage === 'conference-semis') return t('cup.mlsConfSemis');
+    if (stage === 'conference-finals') return t('cup.mlsConfFinals');
+    return t('cup.mlsCupFinal');
   };
 
   return (
@@ -199,7 +199,7 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
 
                 {!mlsPlayoffs || mlsPlayoffs.matches.length === 0 ? (
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Top 4 clubs in each conference qualify automatically after Matchday 18.
+                    {t('cup.mlsQualNote')}
                   </p>
                 ) : (
                   <div className="space-y-3">

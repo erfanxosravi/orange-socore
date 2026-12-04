@@ -14,7 +14,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { buildAllClubs, getClubsForLeague, LEAGUES } from '../engine/data';
+import { buildAllClubs, getClubsForLeague, getDatabaseSummary } from '../engine/data';
 import { translateCountry, translateLeagueName, translateObjective } from '../engine/i18n';
 import {
   MANAGER_NATIONALITIES,
@@ -24,6 +24,7 @@ import { formatMoney } from '../engine/season';
 import type { Club, LeagueId } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { getOvrBadgeClass, StyledSelect } from './playerUi';
 
 interface CareerSetupProps {
   hasSavedCareer: boolean;
@@ -50,6 +51,7 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
 }) => {
   const { lang, isRtl, setLang, t } = useLanguage();
   const allClubs = useMemo(() => buildAllClubs(), []);
+  const dbSummary = useMemo(() => getDatabaseSummary(allClubs), [allClubs]);
   const [selectedLeague, setSelectedLeague] = useState<LeagueId | null>(null);
   const leagueClubs = useMemo(
     () => (selectedLeague ? getClubsForLeague(allClubs, selectedLeague) : []),
@@ -105,7 +107,7 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
     return [...inspectedClub.squad].sort((a, b) => b.rating - a.rating).slice(0, 3);
   }, [inspectedClub]);
 
-  const activeLeagueDef = selectedLeague ? LEAGUES.find((l) => l.id === selectedLeague) : null;
+  const activeLeagueDef = selectedLeague ? dbSummary.leagues.find((l) => l.id === selectedLeague) : null;
   const activeLeagueName = activeLeagueDef
     ? translateLeagueName(activeLeagueDef.id, activeLeagueDef.name, lang)
     : '';
@@ -179,7 +181,16 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
           <h1 className="font-display text-2xl font-bold tracking-tight text-balance">
             {t('setup.pickClub')}
           </h1>
-          <p className="text-xs text-neutral-500 dark:text-neutral-400">{t('setup.intro')}</p>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            <span className="font-semibold text-neutral-800 dark:text-neutral-200 ltr-nums">
+              {t('setup.dbSummary', {
+                leagues: dbSummary.leagueCount,
+                clubs: dbSummary.clubCount,
+              })}
+            </span>
+            <span aria-hidden="true"> · </span>
+            <span>{t('setup.intro')}</span>
+          </p>
         </div>
 
         {/* Manager Identity Creation Card */}
@@ -246,17 +257,16 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
               <span className="text-neutral-500 dark:text-neutral-400 font-medium">
                 {t('mgr.nationality')}
               </span>
-              <select
+              <StyledSelect
                 value={nationality}
                 onChange={(e) => setNationality(e.target.value)}
-                className="w-full h-10 px-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs font-medium text-neutral-900 dark:text-white focus:outline-none focus:border-orange-500"
               >
                 {MANAGER_NATIONALITIES.map((nat) => (
                   <option key={nat.code} value={nat.code}>
                     {lang === 'fa' ? nat.labelFa : nat.labelEn}
                   </option>
                 ))}
-              </select>
+              </StyledSelect>
             </label>
             <label className="space-y-1 text-xs">
               <span className="text-neutral-500 dark:text-neutral-400 font-medium">
@@ -279,7 +289,7 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
             {t('setup.selectLeague')}
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {LEAGUES.map((league) => {
+            {dbSummary.leagues.map((league) => {
               const active = league.id === selectedLeague;
               return (
                 <button
@@ -340,7 +350,7 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
                           {club.name}
                         </div>
                         <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                          <span className="font-mono-num ltr-nums text-orange-600 dark:text-orange-400 font-semibold">
+                          <span className="font-mono-num ltr-nums text-emerald-700 dark:text-emerald-400 font-semibold">
                             {formatMoney(club.budget)}
                           </span>
                           <span aria-hidden="true"> · </span>
@@ -350,9 +360,13 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      <div className="w-10 h-10 rounded-xl flex flex-col items-center justify-center font-mono-num ltr-nums bg-neutral-100 dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700">
+                      <div
+                        className={`w-10 h-10 rounded-xl border flex flex-col items-center justify-center font-mono-num ltr-nums ${getOvrBadgeClass(
+                          club.baseOvr
+                        )}`}
+                      >
                         <span className="text-sm font-bold leading-none">{club.baseOvr}</span>
-                        <span className="text-[9px] text-neutral-500 dark:text-neutral-400 leading-none mt-0.5">
+                        <span className="text-[9px] opacity-75 leading-none mt-0.5">
                           {t('setup.ovr')}
                         </span>
                       </div>
@@ -427,7 +441,7 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
                   <Wallet className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{t('setup.budget')}</span>
                 </div>
-                <div className="text-xl font-bold font-mono-num ltr-nums text-orange-600 dark:text-orange-400 mt-0.5">
+                <div className="text-xl font-bold font-mono-num ltr-nums text-emerald-700 dark:text-emerald-400 mt-0.5">
                   {formatMoney(inspectedClub.budget)}
                 </div>
               </div>
@@ -474,7 +488,11 @@ export const CareerSetup: React.FC<CareerSetupProps> = ({
                         {player.role} · {t('setup.ageUnit', { age: player.age })}
                       </span>
                     </div>
-                    <span className="font-mono-num ltr-nums font-bold text-orange-600 dark:text-orange-400 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-lg border font-mono-num ltr-nums text-xs font-bold shrink-0 ${getOvrBadgeClass(
+                        player.rating
+                      )}`}
+                    >
                       {player.rating}
                     </span>
                   </div>

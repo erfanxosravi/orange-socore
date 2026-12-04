@@ -1,6 +1,6 @@
 {
   "name": "Touchline 26",
-  "description": "A detailed FIFA Career Mode style football management simulation featuring 6 European leagues, 60 real clubs, interactive tactical pitch, live matchday commentary, transfer market, and multi-season career progression.",
+  "description": "A detailed football career management simulation featuring global leagues and clubs, interactive tactical pitch, live matchday commentary, transfer market, and multi-season career progression.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -566,7 +566,8 @@ export function buildPersistentDressingRoom(
   club: Club,
   prev?: DressingRoomState,
   season = 1,
-  matchday = 1
+  matchday = 1,
+  options?: { winStreak?: number }
 ): DressingRoomState {
   const squad = club.squad.map((p) => ({
     ...p,
@@ -672,9 +673,10 @@ export function buildPersistentDressingRoom(
     }
   }
 
-  // Seed realistic initial conflicts / tensions if none exist yet
+  // Seed realistic initial conflicts / tensions ONLY on initial creation (no prior room) and when not on a winning streak.
+  // Never re-inject new conflicts after the user or a winning streak resolves tensions.
   const existingConflicts = [...relMap.values()].filter((r) => getRelationshipLevel(r) <= 42);
-  if (existingConflicts.length < 2) {
+  if (!prev && (options?.winStreak ?? 0) < 2 && existingConflicts.length < 2) {
     // a) Bench vs starter same-position competition or low morale
     const benchRivals = squad
       .slice(11)
@@ -1892,6 +1894,7 @@ export interface MatchRelationshipProgressionInput {
   goalLinks?: Array<{ scorerId: string; assistId?: string }>;
   outcome: 'W' | 'D' | 'L';
   isDerby: boolean;
+  winStreak?: number;
   redCardIds?: Set<string>;
   newlyInjuredIds?: string[];
   rng?: () => number;
@@ -1901,6 +1904,7 @@ export interface MatchRelationshipProgressionInput {
  * Advances natural relationship development after a matchday:
  * - On-pitch assists and shared wins build friendships & tactical chemistry
  * - Active pair training duos progress automatically
+ * - Winning streaks dissolve dressing-room tension so winners stay united
  * - Unhappy bench rivals or losses can introduce realistic tensions & events
  */
 export function advanceRelationshipsAfterMatch(
@@ -1911,7 +1915,16 @@ export function advanceRelationshipsAfterMatch(
   const club = state.clubs[state.userClubId];
   if (!club) return state;
 
-  let room = buildPersistentDressingRoom(club, state.dressingRoom, state.season, state.matchday);
+  const effectiveWinStreak =
+    input.winStreak ??
+    (input.outcome === 'W'
+      ? Math.max(1, state.clubHistories?.[club.id]?.records.currentWinStreak ?? 1)
+      : 0);
+  const isWinningStreak = input.outcome === 'W' && effectiveWinStreak >= 2;
+
+  let room = buildPersistentDressingRoom(club, state.dressingRoom, state.season, state.matchday, {
+    winStreak: effectiveWinStreak,
+  });
   const squadMap = new Map(club.squad.map((p) => [p.id, p]));
   let logs = [...(room.recentLogs ?? [])];
   const notifications = [...(state.notifications ?? [])];
@@ -1955,7 +1968,8 @@ export function advanceRelationshipsAfterMatch(
     room = upsertPairRelationship(room, updated);
   }
 
-  // 2. Shared matches & win bonding across existing pairs
+  // 2. Shared matches, win bonding & winning-streak tension resolution across all squad pairs
+  let healedConflictsCount = 0;
   const nextRels = room.relationships.map((rel) => {
     const pA = squadMap.get(rel.playerAId);
     const pB = squadMap.get(rel.playerBId);
@@ -1967,6 +1981,9 @@ export function advanceRelationshipsAfterMatch(
     let sharedMatches = rel.sharedMatches ?? 0;
     let delta = 0;
     let nextCause = rel.causeTag;
+    let resolvedConflict = false;
+    let nextHistory = rel.history;
+    let nextRefused = rel.refusedUntilMatchday;
 
     if (bothPlayed) {
       sharedMatches += 1;
@@ -1979,7 +1996,10 @@ export function advanceRelationshipsAfterMatch(
         delta = -2;
         nextCause = 'match-disagreement';
       }
+    } else if (isWinningStreak) {
+      delta = 1;
     } else if (
+      input.outcome !== 'W' &&
       pA.position === pB.position &&
       (input.starterIds.has(pA.id) !== input.starterIds.has(pB.id)) &&
       ((pA.morale ?? 74) < 58 || (pB.morale ?? 74) < 58) &&
@@ -1989,8 +2009,29 @@ export function advanceRelationshipsAfterMatch(
       nextCause = 'playing-time';
     }
 
-    if (delta === 0 && !bothPlayed) return rel;
-    level = clamp(level + delta, 0, 100);
+    // Winning streak (2+ consecutive wins) eliminates all dressing-room tension & conflict across the squad
+    if (isWinningStreak && (level <= 42 || rel.kind === 'conflict')) {
+      const targetFloor = 54 + Math.min(14, (effectiveWinStreak - 1) * 3);
+      const nextLevel = clamp(Math.max(level + delta + 18, targetFloor), 54, 78);
+      delta = nextLevel - level;
+      level = nextLevel;
+      nextCause = 'victory-bonding';
+      nextRefused = undefined;
+      resolvedConflict = true;
+      healedConflictsCount += 1;
+      nextHistory = appendHistory(rel, {
+        season: state.season,
+        matchday: state.matchday,
+        delta,
+        type: 'match',
+        summary: `Winning streak (${effectiveWinStreak}W) cleared dressing-room tension.`,
+        summaryFa: `روند بردهای متوالی (${effectiveWinStreak} پیروزی) تنش این دو بازیکن را کاملاً برطرف کرد.`,
+      });
+    } else {
+      if (delta === 0 && !bothPlayed) return rel;
+      level = clamp(level + delta, 0, 100);
+    }
+
     return {
       ...rel,
       level,
@@ -2004,8 +2045,10 @@ export function advanceRelationshipsAfterMatch(
         pA.position === pB.position
       ),
       status: levelToRelationshipStatus(level),
-      kind: levelToKind(level, rel.isMentorship),
+      kind: resolvedConflict ? levelToKind(level, rel.isMentorship) : levelToKind(level, rel.isMentorship),
       causeTag: nextCause,
+      refusedUntilMatchday: nextRefused,
+      history: nextHistory,
     };
   });
   room = { ...room, relationships: nextRels };
@@ -2055,7 +2098,31 @@ export function advanceRelationshipsAfterMatch(
   room = { ...room, activePairTraining: updatedPairTraining };
 
   // 4. Trigger up to 1 dynamic relationship event (max 2 pending activeEvents)
-  const activeEvents = [...(room.activeEvents ?? [])];
+  // On a winning streak, clear any lingering conflict events so the squad stays united.
+  const prevActiveEvents = [...(room.activeEvents ?? [])];
+  const activeEvents = isWinningStreak
+    ? prevActiveEvents.filter(
+        (ev) => ev.kind !== 'refuse-cooperate' && ev.kind !== 'training-disagreement'
+      )
+    : prevActiveEvents;
+  const clearedEventsCount = prevActiveEvents.length - activeEvents.length;
+
+  if (isWinningStreak && (healedConflictsCount > 0 || clearedEventsCount > 0)) {
+    logs = [
+      {
+        id: `rlog-streak-s${state.season}-md${state.matchday}`,
+        season: state.season,
+        matchday: state.matchday,
+        title: `Winning Streak Unity (${effectiveWinStreak}W)`,
+        titleFa: `همدلی کامل در روند پیروزی‌ها (${effectiveWinStreak} برد متوالی)`,
+        detail: `Consecutive victories united the dressing room and cleared ${Math.max(healedConflictsCount, clearedEventsCount)} squad tension(s).`,
+        detailFa: `پیروزی‌های متوالی فضای رختکن را کاملاً آرام کرد و اختلافات بازیکنان برطرف شد.`,
+        sentiment: 'positive' as const,
+      },
+      ...logs,
+    ].slice(0, 18);
+  }
+
   if (activeEvents.length < 2 && room.relationships.length > 0 && rng() < 0.65) {
     const conflictRel = room.relationships.find(
       (r) => getRelationshipLevel(r) <= 42 && !activeEvents.some((ev) => makePairKey(ev.playerAId, ev.playerBId) === makePairKey(r.playerAId, r.playerBId))
@@ -2065,7 +2132,7 @@ export function advanceRelationshipsAfterMatch(
     );
 
     let newEvent: RelationshipEventItem | null = null;
-    if (conflictRel && (input.outcome === 'L' || rng() < 0.6)) {
+    if (input.outcome !== 'W' && conflictRel && (input.outcome === 'L' || rng() < 0.6)) {
       const level = getRelationshipLevel(conflictRel);
       const isRefusal = level <= 24;
       newEvent = {
@@ -2200,7 +2267,8 @@ export function advanceRelationshipsAfterMatch(
       recentLogs: logs,
     },
     state.season,
-    state.matchday
+    state.matchday,
+    { winStreak: effectiveWinStreak }
   );
 
   return {

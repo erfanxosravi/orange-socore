@@ -528,6 +528,7 @@ export interface TransferOffer {
   exchangePlayerId?: string;
   exchangePlayerName?: string;
   exchangePlayerRating?: number;
+  registerAsMlsDp?: boolean;
   counterFee?: number;
   counterBuyOptionFee?: number;
   counterWage?: number;
@@ -1612,6 +1613,11 @@ export interface ClubOwnershipControlState {
   strategicDirection: ClubStrategicDirection;
   approvedTransferBudgetPct: number; // 50..160
   totalPersonalCapitalInjected: number;
+  stadiumLevel?: number; // 1..5
+  trainingLevel?: number; // 1..5
+  academyLevel?: number; // 1..5
+  sponsorName?: string;
+  sponsorWeeklyBonus?: number;
   directors: Partial<Record<ClubDirectorRole, ClubDirectorStaff>>;
 }
 
@@ -1687,8 +1693,10 @@ export type NationalCompetitionId =
   | 'world-cup'
   | 'world-cup-qualifiers'
   | 'euro'
+  | 'euro-qualifiers'
   | 'nations-league'
   | 'asian-cup'
+  | 'afc-qualifiers'
   | 'copa-america'
   | 'afcon'
   | 'gold-cup'

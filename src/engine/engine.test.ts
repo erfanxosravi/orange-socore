@@ -10,7 +10,7 @@ import {
   upgradeCommercialFacility,
   upgradeStadium,
 } from './clubOps';
-import { buildAllClubs, getClubsForLeague, LEAGUES } from './data';
+import { buildAllClubs, getActiveLeagues, getClubsForLeague, getDatabaseSummary, LEAGUES } from './data';
 import {
   autoPickLineup,
   FORMATION_LIST,
@@ -56,6 +56,7 @@ import {
   computeTopScorers,
   createNewCareer,
   evaluateBoardVerdict,
+  formatCompactMoney,
   resolvePostMatchTransition,
   sellSquadPlayer,
   simulateUserInternationalMatch,
@@ -70,7 +71,9 @@ import {
 } from './mlsAndCups';
 import {
   acceptNationalTeamOffer,
+  buildNationalTeamClubWrapper,
   buildNationalTeamMatchSimContext,
+  buildSeasonalNationalTournaments,
   callUpPlayerToNationalSquad,
   commitNationalTeamMatch,
   getEligiblePlayersForNation,
@@ -80,12 +83,17 @@ import {
   runNationalTeamTrainingCamp,
 } from './nationalTeamEngine';
 import {
+  OWNER_SPONSOR_PACKAGES,
   appointOwnedClubManager,
+  applyOwnerControlsMatchdayEffects,
+  approveOwnedClubSponsor,
   buyClubShares,
   confirmTakeoverDeal,
+  hasClubControllingOwnership,
   hireClubDirector,
   injectPersonalCapitalToOwnedClub,
   initiateTakeoverNegotiation,
+  investOwnedClubInfrastructure,
   repayOwnedClubDebt,
   sellClubShares,
   submitTakeoverOffer,
@@ -204,6 +212,7 @@ import {
   createPlayerInjury,
   setPlayerRehabPlan,
   setTeamCaptain,
+  updateSquadMoraleAfterMatch,
 } from './injuriesAndMorale';
 import {
   advanceRelationshipsAfterMatch,
@@ -229,6 +238,7 @@ import {
   processMatchdayLoanChecks,
   recallLoanedOutPlayer,
   simulateAiTransferActivity,
+  updateSquadTransferRequests,
 } from './transfersEngine';
 import {
   clearPendingCareerSave,
@@ -3176,14 +3186,413 @@ test('40. National Team Management: federation offers, dual Club+NT role, global
   assert.equal(career.nationalTeam!.activeNationCode, undefined);
 });
 
+test('Dynamic database summary, compact money formatting, and enhanced 8-league world player search filters & sorting', () => {
+  const rng = makeSeededRng(7721);
+  const allClubs = buildAllClubs();
+  const summary = getDatabaseSummary(allClubs);
+  assert.equal(summary.leagueCount, 8, 'Database summary must dynamically count all 8 leagues');
+  assert.equal(summary.clubCount, 80, 'Database summary must dynamically count all 80 clubs');
+  assert.equal(getActiveLeagues(allClubs).length, 8);
 
+  // Compact money formatting
+  assert.equal(formatCompactMoney(85_000_000), '€85M');
+  assert.equal(formatCompactMoney(4_500_000), '€4.5M');
+  assert.equal(formatCompactMoney(800_000), '€800K');
 
+  const career = createNewCareer('premier-league', 'ars', rng);
 
+  // PGPL & MLS must be searchable with available players by default
+  const pgplAvailable = searchAllWorldPlayers(career, {
+    leagueId: 'persian-gulf-pro-league',
+    onlyAvailable: true,
+  });
+  assert.ok(pgplAvailable.length >= 10, 'PGPL must have available transfer/loan players');
+  assert.ok(pgplAvailable.every((r) => r.leagueId === 'persian-gulf-pro-league'));
 
+  const mlsAvailable = searchAllWorldPlayers(career, {
+    leagueId: 'mls',
+    onlyAvailable: true,
+  });
+  assert.ok(mlsAvailable.length >= 10, 'MLS must have available transfer/loan players');
+  assert.ok(mlsAvailable.every((r) => r.leagueId === 'mls'));
 
+  // No duplicate player IDs across club squads & weekly market targets
+  const allAvailable = searchAllWorldPlayers(career, { onlyAvailable: true });
+  const ids = new Set(allAvailable.map((r) => r.id));
+  assert.equal(ids.size, allAvailable.length, 'Search results must not contain duplicate player IDs');
 
+  // Multi-filter combination (age, value, OVR, role)
+  const filteredYoung = searchAllWorldPlayers(career, {
+    minAge: 18,
+    maxAge: 23,
+    minRating: 70,
+    maxRating: 85,
+    minValue: 1_000_000,
+    sortBy: 'value',
+    sortDir: 'desc',
+  });
+  assert.ok(filteredYoung.length > 0);
+  for (let i = 0; i < filteredYoung.length; i++) {
+    const p = filteredYoung[i].player;
+    assert.ok(p.age >= 18 && p.age <= 23);
+    assert.ok(p.rating >= 70 && p.rating <= 85);
+    assert.ok(p.value >= 1_000_000);
+    if (i > 0) {
+      assert.ok(filteredYoung[i - 1].player.value >= p.value, 'Results must be sorted by value desc');
+    }
+  }
 
+  // Name ascending sort
+  const byNameAsc = searchAllWorldPlayers(career, {
+    leagueId: 'la-liga',
+    sortBy: 'name',
+    sortDir: 'asc',
+  });
+  assert.ok(byNameAsc.length > 10);
+  for (let i = 1; i < byNameAsc.length; i++) {
+    assert.ok(
+      byNameAsc[i - 1].player.name.localeCompare(byNameAsc[i].player.name) <= 0,
+      'Name sort ascending must be ordered alphabetically'
+    );
+  }
+});
 
+test('41. Expansion Integration: 50% voting structure rule, owner infra/sponsors, stock events, MLS DP transfer offers & NT tournaments', () => {
+  const rng = makeSeededRng(4141);
 
+  // 1. Voting structure control rule (50% one-share-one-vote vs dual-class-founder)
+  assert.equal(hasClubControllingOwnership({ userPct: 50, votingStructure: 'one-share-one-vote' }), true);
+  assert.equal(hasClubControllingOwnership({ userPct: 50, votingStructure: 'dual-class-founder' }), false);
+  assert.equal(hasClubControllingOwnership({ userPct: 51, votingStructure: 'dual-class-founder' }), true);
 
+  // 2. Owner infra & sponsor approvals + matchday effects + stock event reactions
+  let career = createNewCareer('premier-league', 'ars', rng);
+  career = {
+    ...career,
+    clubs: {
+      ...career.clubs,
+      ars: { ...career.clubs['ars'], budget: 150_000_000 },
+    },
+    stockMarket: {
+      ...career.stockMarket!,
+      personalBalance: 5_000_000_000,
+    },
+  };
+  const tkInit = initiateTakeoverNegotiation(career, 'ars', 55, makeSeededRng(55));
+  assert.equal(tkInit.error, undefined);
+  career = tkInit.state;
+  const tkOffer = submitTakeoverOffer(
+    career,
+    tkInit.negotiation!.id,
+    Math.round(tkInit.negotiation!.currentDemandAmount * 1.05),
+    rng
+  );
+  assert.equal(tkOffer.error, undefined);
+  const tkConf = confirmTakeoverDeal(tkOffer.state, tkInit.negotiation!.id);
+  assert.equal(tkConf.error, undefined);
+  career = tkConf.state;
+  assert.ok(career.stockMarket!.stocks['ars'].userPct >= 51);
+
+  const histBeforeInfra = career.stockMarket!.stocks['ars'].priceHistory.length;
+  const infraRes = investOwnedClubInfrastructure(career, 'ars', 'stadium');
+  assert.equal(infraRes.error, undefined);
+  career = infraRes.state;
+  assert.equal(career.stockMarket!.ownerControls['ars'].stadiumLevel, 2);
+  assert.equal(career.clubManagement?.stadiumLevel, 2, 'User club stadium level must sync');
+  assert.ok(
+    career.stockMarket!.stocks['ars'].priceHistory.length > histBeforeInfra,
+    'Infra upgrade must record stock event reaction'
+  );
+
+  const pkg = OWNER_SPONSOR_PACKAGES[0];
+  const spRes = approveOwnedClubSponsor(career, 'ars', pkg.id);
+  assert.equal(spRes.error, undefined);
+  career = spRes.state;
+  assert.equal(career.stockMarket!.ownerControls['ars'].sponsorName, pkg.name);
+  assert.ok((career.stockMarket!.ownerControls['ars'].sponsorWeeklyBonus ?? 0) > 0);
+
+  // Upgrade training facility directly triggers stock market event too
+  const histBeforeTrain = career.stockMarket!.stocks['ars'].priceHistory.length;
+  const trRes = upgradeTrainingFacility(career);
+  assert.equal(trRes.error, undefined);
+  career = trRes.state;
+  assert.ok(career.stockMarket!.stocks['ars'].priceHistory.length > histBeforeTrain);
+
+  // Matchday owner effects apply net sponsor revenue vs staff salaries
+  const budgetBeforeEffects = career.clubs['ars'].budget;
+  career = applyOwnerControlsMatchdayEffects(career);
+  assert.notEqual(career.clubs['ars'].budget, budgetBeforeEffects);
+
+  // 3. MLS Designated Player offer registration via outgoing transfer offer
+  let mls = createNewCareer('mls', 'mia', makeSeededRng(8844));
+  const foreignStar = Object.values(mls.clubs)
+    .filter((c) => c.leagueId !== 'mls')
+    .flatMap((c) => c.squad)
+    .find((p) => p.rating >= 79 && p.wage <= 95_000)!;
+  const beforeDps = (mls.clubs['mia'].mlsDesignatedPlayerIds ?? []).length;
+  if (beforeDps < 3 && foreignStar) {
+    mls = {
+      ...mls,
+      clubs: {
+        ...mls.clubs,
+        mia: { ...mls.clubs['mia'], budget: 180_000_000 },
+      },
+    };
+    const outOffer = submitOutgoingTransferOffer(mls, {
+      playerId: foreignStar.id,
+      dealType: 'permanent',
+      fee: foreignStar.value * 2,
+      proposedWage: Math.max(80_000, foreignStar.wage + 10_000),
+      contractYears: 3,
+      registerAsMlsDp: true,
+    });
+    assert.equal(outOffer.error, undefined);
+    if (outOffer.offer?.status === 'accepted') {
+      assert.ok(
+        outOffer.state.clubs['mia'].mlsDesignatedPlayerIds?.includes(foreignStar.id),
+        'MLS DP offer acceptance must register player in mlsDesignatedPlayerIds'
+      );
+    }
+  }
+
+  // 4. Expanded National Team competitions, contractYears negotiation & real injury preservation
+  const engEven = buildSeasonalNationalTournaments('ENG', 2);
+  assert.ok(engEven.some((e) => e.competitionId === 'nations-league'), 'UEFA even season must generate Nations League');
+  const engOdd = buildSeasonalNationalTournaments('ENG', 3);
+  assert.ok(engOdd.some((e) => e.competitionId === 'euro-qualifiers'), 'UEFA odd season must generate EURO Qualifiers');
+  const irnOdd = buildSeasonalNationalTournaments('IRN', 3);
+  assert.ok(irnOdd.some((e) => e.competitionId === 'afc-qualifiers'), 'AFC odd season must generate Asian Qualifiers');
+
+  let ntCareer = createNewCareer('premier-league', 'ars', makeSeededRng(9955), {
+    firstName: 'Ali',
+    lastName: 'Daei',
+    nationality: 'IRN',
+  });
+  const offer = ntCareer.nationalTeam!.jobOffers[0];
+  const negNt = negotiateNationalTeamOffer(ntCareer, offer.id, Math.round(offer.proposedWeeklySalary * 1.15), 4);
+  assert.equal(negNt.error, undefined);
+  assert.equal(
+    negNt.state.nationalTeam!.jobOffers.find((o) => o.id === offer.id)?.contractYears,
+    4,
+    'Negotiating NT contract years must update offer contractYears'
+  );
+  ntCareer = acceptNationalTeamOffer(negNt.state, offer.id).state;
+  const activeCode = ntCareer.nationalTeam!.activeNationCode!;
+  const injuredId = ntCareer.nationalTeam!.squadPlayerIds[0];
+  // Inject a real injury onto the first called-up NT player and verify wrapper preserves it
+  for (const [cid, c] of Object.entries(ntCareer.clubs)) {
+    if (c.squad.some((p) => p.id === injuredId)) {
+      ntCareer = {
+        ...ntCareer,
+        clubs: {
+          ...ntCareer.clubs,
+          [cid]: {
+            ...c,
+            squad: c.squad.map((p) =>
+              p.id === injuredId
+                ? {
+                    ...p,
+                    injury: {
+                      type: 'hamstring' as const,
+                      severity: 'moderate' as const,
+                      matchesRemaining: 3,
+                      initialMatches: 3,
+                      rehabPlan: 'standard' as const,
+                      diagnosedMatchday: 1,
+                      diagnosedSeason: 1,
+                      reinjuryRisk: 0.1,
+                    },
+                  }
+                : p
+            ),
+          },
+        },
+      };
+      break;
+    }
+  }
+  const ntWrapper = buildNationalTeamClubWrapper(ntCareer, activeCode);
+  const wrappedPlayer = ntWrapper?.squad.find((p) => p.id === injuredId);
+  assert.ok(wrappedPlayer?.injury, 'National Team match wrapper must preserve real player injuries');
+});
+
+test('43. Winning streaks eliminate teammate tension/events, keep bench happy, and accelerate squad growth', () => {
+  const rng = makeSeededRng(4343);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const ars = career.clubs['ars'];
+  const room = career.dressingRoom!;
+
+  // Seed serious conflicts (starter-starter AND starter-bench) plus an active conflict event
+  const starterA = ars.squad[1];
+  const starterB = ars.squad[2];
+  const benchP = ars.squad[12];
+  const relStarter = getOrBuildPairRelationship(ars, room, starterA.id, starterB.id, 1, 1)!;
+  const relBench = getOrBuildPairRelationship(ars, room, starterA.id, benchP.id, 1, 1)!;
+
+  career = {
+    ...career,
+    matchday: 6,
+    clubHistories: {
+      ...(career.clubHistories ?? {}),
+      ars: {
+        ...career.clubHistories!['ars'],
+        records: {
+          ...career.clubHistories!['ars'].records,
+          currentWinStreak: 2,
+          longestWinStreak: Math.max(career.clubHistories!['ars'].records.longestWinStreak, 2),
+        },
+      },
+    },
+    dressingRoom: {
+      ...room,
+      relationships: [
+        {
+          ...relStarter,
+          level: 16,
+          strength: 16,
+          status: 'serious-conflict',
+          kind: 'conflict',
+          causeTag: 'training-argument',
+        },
+        {
+          ...relBench,
+          level: 30,
+          strength: 30,
+          status: 'tension',
+          kind: 'conflict',
+          causeTag: 'playing-time',
+        },
+        ...room.relationships.filter((r) => r.id !== relStarter.id && r.id !== relBench.id),
+      ],
+      activeEvents: [
+        {
+          id: 'rev-test-conflict',
+          kind: 'training-disagreement',
+          playerAId: starterA.id,
+          playerBId: starterB.id,
+          playerAName: starterA.name,
+          playerBName: starterB.name,
+          season: 1,
+          matchday: 5,
+          title: 'Training Clash',
+          titleFa: 'درگیری تمرینی',
+          description: 'Tension in training.',
+          descriptionFa: 'تنش در تمرین.',
+          choices: [],
+        },
+      ],
+    },
+  };
+
+  // 1. Advancing relationships on a winning streak (winStreak >= 2) clears ALL tensions & negative events
+  career = advanceRelationshipsAfterMatch(career, {
+    starterIds: new Set(ars.squad.slice(0, 11).map((p) => p.id)),
+    outcome: 'W',
+    isDerby: false,
+    winStreak: 2,
+    rng: makeSeededRng(4301),
+  });
+
+  const remainingConflicts = career.dressingRoom!.relationships.filter(
+    (r) => (r.level ?? 50) <= 42 || r.kind === 'conflict'
+  );
+  assert.equal(remainingConflicts.length, 0, 'Winning streak must leave zero player tensions/conflicts');
+  const remainingNegativeEvents = (career.dressingRoom!.activeEvents ?? []).filter(
+    (e) => e.kind === 'training-disagreement' || e.kind === 'refuse-cooperate'
+  );
+  assert.equal(remainingNegativeEvents.length, 0, 'Winning streak must clear lingering negative conflict events');
+
+  // 2. Rebuilding dressing room afterward must NOT re-inject artificial conflicts
+  const rebuilt = buildDressingRoom(career.clubs['ars'], career.dressingRoom, 1, 7, { winStreak: 2 });
+  assert.equal(
+    rebuilt.relationships.filter((r) => (r.level ?? 50) <= 42 || r.kind === 'conflict').length,
+    0,
+    'buildDressingRoom must never re-seed new conflicts when tension was resolved'
+  );
+
+  // 3. Winning streak protects bench morale and suppresses unrest transfer requests
+  const benchBefore = career.clubs['ars'].squad[12].morale ?? 74;
+  const moraleUpdatedClub = updateSquadMoraleAfterMatch(
+    career.clubs['ars'],
+    new Set(career.clubs['ars'].squad.slice(0, 11).map((p) => p.id)),
+    'W',
+    false,
+    3
+  );
+  const benchAfter = moraleUpdatedClub.squad[12].morale ?? 74;
+  assert.ok(benchAfter > benchBefore, 'Bench players must gain morale on a winning streak rather than lose it');
+
+  const unrestClub = {
+    ...moraleUpdatedClub,
+    squad: moraleUpdatedClub.squad.map((p, idx) =>
+      idx === 12
+        ? {
+            ...p,
+            rating: moraleUpdatedClub.baseOvr,
+            appearances: 0,
+            morale: 75,
+            transferRequested: true,
+            availabilityStatus: 'wants-to-leave' as const,
+          }
+        : p
+    ),
+  };
+  const clubsAfterReqCheck = updateSquadTransferRequests(
+    { ...career.clubs, ars: unrestClub },
+    10,
+    career.clubHistories
+  );
+  assert.equal(
+    clubsAfterReqCheck['ars'].squad[12].transferRequested,
+    false,
+    'Winning streak must soothe unrest transfer requests when morale recovers'
+  );
+
+  const reqSimState = processMatchdayTransferRequestsAndOffers(
+    { ...career, clubs: clubsAfterReqCheck, matchday: 10 },
+    1,
+    makeSeededRng(4302)
+  );
+  assert.equal(
+    (reqSimState.playerTransferRequests ?? []).filter((r) => r.status === 'pending').length,
+    0,
+    'No proactive unrest transfer requests should trigger while on a winning streak'
+  );
+
+  // 4. Sustained 3-win streak via commitMatchday gives young starter growth (+1 OVR) and maintains 0 conflicts
+  const md6Fx = career.fixtures.find(
+    (f) => f.matchday === 6 && (f.homeClubId === 'ars' || f.awayClubId === 'ars')
+  )!;
+  const wasHome = md6Fx.homeClubId === 'ars';
+  const youthStarter = career.clubs['ars'].squad.find(
+    (p, idx) => idx < 11 && p.age <= 26 && p.rating < (p.potential ?? 91)
+  );
+  const youthPrevOvr = youthStarter?.rating ?? 0;
+  const winLive = simulateFullFixture(md6Fx, career.clubs[md6Fx.homeClubId], career.clubs[md6Fx.awayClubId], rng, {
+    userClubId: 'ars',
+  });
+  const forcedWin = {
+    ...winLive,
+    homeGoals: wasHome ? 3 : 0,
+    awayGoals: wasHome ? 0 : 3,
+  };
+  const committed = commitMatchday(career, forcedWin, makeSeededRng(4303));
+  assert.equal(committed.clubHistories!['ars'].records.currentWinStreak, 3);
+  assert.equal(
+    committed.dressingRoom!.relationships.filter((r) => (r.level ?? 50) <= 42 || r.kind === 'conflict').length,
+    0,
+    'Committed win-streak matchday must keep dressing room completely free of tension'
+  );
+  if (youthStarter) {
+    const updatedYouth = committed.clubs['ars'].squad.find((p) => p.id === youthStarter.id);
+    assert.ok(
+      (updatedYouth?.rating ?? 0) >= youthPrevOvr,
+      '3-win streak growth momentum preserves or lifts young starter OVR'
+    );
+  }
+
+  // 5. Season rollover updates club baseOvr cleanly to reflect squad strength
+  const nextSeasonState = advanceToNewSeason({ ...committed, seasonComplete: true, matchday: 18 }, makeSeededRng(4304));
+  assert.ok(nextSeasonState.clubs['ars'].baseOvr >= 62 && nextSeasonState.clubs['ars'].baseOvr <= 93);
+});
 

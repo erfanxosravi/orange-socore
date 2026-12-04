@@ -22,6 +22,7 @@ import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 import { NationalityBadge } from './NationalityBadge';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
+import { getOvrBadgeClass } from './playerUi';
 
 type ProfileTab = 'overview' | 'squad' | 'stats' | 'club';
 
@@ -292,7 +293,11 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                           <span>{slot.player.role} · {t('setup.ageUnit', { age: slot.player.age })} ·</span>
                           <NationalityBadge nationality={slot.player.nationality} compact />
                         </span>
-                        <span className="font-bold text-orange-600 dark:text-orange-400 shrink-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded border font-bold shrink-0 ${getOvrBadgeClass(
+                            slot.player.rating
+                          )}`}
+                        >
                           {slot.player.rating}
                         </span>
                       </div>
@@ -365,7 +370,7 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                 {bestPlayers.topScorers.map((p) => (
                   <div key={`g-${p.id}`} className="flex items-center justify-between gap-1.5 text-xs">
                     <span className="truncate font-medium">{p.name}</span>
-                    <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 shrink-0">
+                    <span className="font-mono-num font-bold text-neutral-900 dark:text-white shrink-0">
                       {t('dash.goalsShort', { g: p.goals })}
                     </span>
                   </div>

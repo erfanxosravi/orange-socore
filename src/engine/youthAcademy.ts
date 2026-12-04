@@ -1,6 +1,7 @@
 import { getLeagueDef } from './data';
 import { assignAvailableShirtNumber } from './hallOfFame';
 import { calculateClubValuation } from './clubGrowth';
+import { recalculateStockMarketPrices } from './stockMarketEngine';
 import type {
   CareerState,
   Club,
@@ -238,15 +239,38 @@ export function upgradeYouthAcademy(
     };
   }
 
-  return {
-    state: {
-      ...state,
-      clubs: { ...state.clubs, [club.id]: nextClub },
-      youthAcademy: nextAcademy,
-      clubReputations: nextReps,
-      finances: [rec, ...state.finances],
-    },
+  let nextState: CareerState = {
+    ...state,
+    clubs: { ...state.clubs, [club.id]: nextClub },
+    youthAcademy: nextAcademy,
+    clubReputations: nextReps,
+    finances: [rec, ...state.finances],
   };
+
+  if (kind === 'facility' && nextState.stockMarket?.ownerControls?.[club.id]) {
+    nextState = {
+      ...nextState,
+      stockMarket: {
+        ...nextState.stockMarket,
+        ownerControls: {
+          ...nextState.stockMarket.ownerControls,
+          [club.id]: {
+            ...nextState.stockMarket.ownerControls[club.id],
+            academyLevel: nextLevel,
+          },
+        },
+      },
+    };
+  }
+
+  nextState = recalculateStockMarketPrices(nextState, 'event', {
+    focusClubId: club.id,
+    eventBoost: 0.025,
+    reasonEn: `${label} Upgraded to Lv.${nextLevel}`,
+    reasonFa: `آکادمی جوانان به سطح ${nextLevel} ارتقا یافت`,
+  });
+
+  return { state: nextState };
 }
 
 export function scoutYouthRegion(
@@ -321,7 +345,8 @@ export function scoutYouthRegion(
  */
 export function simulateYouthMatchday(
   academy: YouthAcademyState,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  extraGrowthBoost = 0
 ): YouthAcademyState {
   if (academy.prospects.length === 0) return academy;
 
@@ -337,7 +362,7 @@ export function simulateYouthMatchday(
     const personalityMult =
       p.personality === 'driven' ? 1.3 : p.personality === 'relaxed' ? 0.72 : 1.0;
     const growthChance =
-      (0.11 + academy.facilityLevel * 0.035 + academy.coachLevel * 0.04) * personalityMult;
+      (0.11 + academy.facilityLevel * 0.035 + academy.coachLevel * 0.04 + extraGrowthBoost) * personalityMult;
 
     let nextRating = p.rating;
     let trend = p.developmentTrend;

@@ -5,6 +5,7 @@ import { applyDepartureMoraleImpact, buildDressingRoom, ensurePlayerCondition } 
 import type {
   CareerState,
   Club,
+  ClubHistoryRecord,
   ContractOffer,
   FinanceRecord,
   GameNotification,
@@ -1278,13 +1279,35 @@ export function resolveLoansAtSeasonEnd(state: CareerState): CareerState {
 /**
  * Flags unhappy / underplayed squad players with realistic transfer requests & availability.
  */
-export function updateSquadTransferRequests(clubs: Record<string, Club>, matchday: number): Record<string, Club> {
+export function updateSquadTransferRequests(
+  clubs: Record<string, Club>,
+  matchday: number,
+  histories?: Record<string, ClubHistoryRecord>
+): Record<string, Club> {
   if (matchday < 4) return clubs;
   const next: Record<string, Club> = {};
   for (const [id, club] of Object.entries(clubs)) {
+    const winStreak = histories?.[id]?.records.currentWinStreak ?? 0;
+    const onWinStreak = winStreak >= 2;
     next[id] = {
       ...club,
       squad: club.squad.map((p, idx) => {
+        if (onWinStreak) {
+          // Winning squads stay united: no new unrest flags, and recovered players drop old unrest
+          if (
+            p.transferRequested &&
+            (p.morale ?? 74) >= 58 &&
+            (p.availabilityStatus === 'wants-to-leave' || p.availabilityStatus === 'unhappy')
+          ) {
+            return {
+              ...p,
+              transferRequested: false,
+              transferRequestReason: undefined,
+              availabilityStatus: 'not-for-sale',
+            };
+          }
+          return p;
+        }
         const isBenchStar = idx >= 11 && p.rating >= club.baseOvr - 2 && p.appearances <= Math.floor(matchday * 0.25);
         const veryUnhappy = (p.morale ?? 74) < 42;
         if ((isBenchStar && matchday >= 6) || veryUnhappy) {
@@ -1316,7 +1339,7 @@ export function updateSquadTransferRequests(clubs: Record<string, Club>, matchda
 }
 
 /**
- * Simulates active AI-to-AI transfers across ALL 6 leagues:
+ * Simulates active AI-to-AI transfers across all active leagues:
  * - Diagnoses weakest positional units, injured stars, and retiring/aging veterans
  * - Differentiates elite clubs (marquee stars) from developing clubs (high-potential U23 / value deals)
  * - Offloads surplus or unhappy AI squad players responsibly within club budgets
@@ -1336,13 +1359,13 @@ export function simulateAiTransferActivity(
   const allAiClubs = Object.values(nextClubs).filter((c) => c.id !== state.userClubId);
   if (allAiClubs.length === 0) return state;
 
-  // Pick up to 2 AI clubs across all leagues to conduct transfer business this round
+  // Pick up to 3 AI clubs across all leagues to conduct transfer business this round
   const activeBuyers: Club[] = [];
   const shuffled = [...allAiClubs].sort(() => rng() - 0.5);
   for (const club of shuffled) {
-    if (club.squad.length < 26 && club.budget >= 3_500_000) {
+    if (club.squad.length < 26 && club.budget >= 2_500_000) {
       activeBuyers.push(club);
-      if (activeBuyers.length >= 2) break;
+      if (activeBuyers.length >= 3) break;
     }
   }
 

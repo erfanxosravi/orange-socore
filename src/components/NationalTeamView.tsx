@@ -32,12 +32,13 @@ import type {
 } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { StyledSelect } from './playerUi';
 
 interface NationalTeamViewProps {
   career: CareerState;
   onBack: () => void;
   onAcceptOffer: (offerId: string) => { error?: string };
-  onNegotiateOffer: (offerId: string, salary: number) => { error?: string };
+  onNegotiateOffer: (offerId: string, salary: number, contractYears?: number) => { error?: string };
   onRejectOffer: (offerId: string) => void;
   onResign: () => void;
   onCallUpPlayer: (playerId: string) => { error?: string };
@@ -81,6 +82,9 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
   const [swapIndex, setSwapIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [friendlyOpponent, setFriendlyOpponent] = useState<string>('JPN');
+  const [negotiatingOfferId, setNegotiatingOfferId] = useState<string | null>(null);
+  const [offerSalaryDraft, setOfferSalaryDraft] = useState<number>(40_000);
+  const [offerYearsDraft, setOfferYearsDraft] = useState<number>(2);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const pendingOffers = useMemo(
@@ -291,17 +295,18 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                   <span>{t('nt.scheduleFriendly')}</span>
                 </div>
                 <div className="flex gap-2">
-                  <select
+                  <StyledSelect
+                    wrapperClassName="flex-1"
                     value={friendlyOpponent}
                     onChange={(e) => setFriendlyOpponent(e.target.value)}
-                    className="flex-1 h-10 px-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs"
+                    aria-label={t('nt.scheduleFriendly')}
                   >
                     {friendlyOpponents.map((opp) => (
                       <option key={opp.code} value={opp.code}>
                         {lang === 'fa' ? opp.nameFa : opp.nameEn} (#{opp.worldRanking} · OVR {opp.baseStrength})
                       </option>
                     ))}
-                  </select>
+                  </StyledSelect>
                   <button
                     type="button"
                     onClick={() => {
@@ -353,7 +358,7 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                         className="rounded-xl border border-neutral-200 dark:border-neutral-800 overflow-hidden"
                       >
                         <div className="px-3 py-1.5 bg-neutral-50 dark:bg-neutral-800/70 text-[11px] font-bold">
-                          Group {grp.groupId}
+                          {t('nt.groupLabel', { group: grp.groupId })}
                         </div>
                         <div className="divide-y divide-neutral-100 dark:divide-neutral-800 text-xs">
                           {grp.standings.map((row) => (
@@ -462,10 +467,21 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                             {isStarter ? 'XI' : 'SUB'}
                           </span>
                           <div className="min-w-0">
-                            <div className="text-xs font-bold truncate">{player.name}</div>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="text-xs font-bold truncate">{player.name}</span>
+                              {player.injury && (
+                                <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[9px] font-bold shrink-0">
+                                  {t('nt.injuredTag')} ({player.injury.matchesRemaining})
+                                </span>
+                              )}
+                            </div>
                             <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
                               {player.role} · {clubName} · {player.nationalTeamCaps ?? 0} caps /{' '}
                               {player.nationalTeamGoals ?? 0} G
+                            </div>
+                            <div className="text-[10px] text-neutral-400 font-mono-num truncate">
+                              {t('nt.fitBadge', { val: Math.round(player.fitness ?? 82) })} ·{' '}
+                              {t('nt.moraleBadge', { val: Math.round(player.morale ?? 76) })}
                             </div>
                           </div>
                         </button>
@@ -509,9 +525,17 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                       className="py-2.5 flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="text-xs font-bold truncate">{item.player.name}</div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-bold truncate">{item.player.name}</span>
+                          {item.player.injury && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[9px] font-bold shrink-0">
+                              {t('nt.injuredTag')} ({item.player.injury.matchesRemaining})
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-neutral-500 truncate">
-                          {item.player.role} · {item.clubName} · OVR {item.player.rating}
+                          {item.player.role} · {item.clubName} · OVR {item.player.rating} ·{' '}
+                          {t('nt.fitBadge', { val: Math.round(item.player.fitness ?? 82) })}
                         </div>
                       </div>
                       <button
@@ -583,7 +607,7 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
               </div>
 
               <div className="space-y-2">
-                <div className="text-xs font-bold">Style</div>
+                <div className="text-xs font-bold">{t('nt.styleLabel')}</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {TACTICAL_STYLES.map((st) => (
                     <button
@@ -716,8 +740,13 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      const res = onNegotiateOffer(offer.id, Math.round(offer.proposedWeeklySalary * 1.18));
-                      if (res.error) setFeedback({ type: 'err', text: res.error });
+                      if (negotiatingOfferId === offer.id) {
+                        setNegotiatingOfferId(null);
+                      } else {
+                        setNegotiatingOfferId(offer.id);
+                        setOfferSalaryDraft(Math.round(offer.proposedWeeklySalary * 1.15));
+                        setOfferYearsDraft(offer.contractYears);
+                      }
                     }}
                     className="min-h-[38px] rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold cursor-pointer"
                   >
@@ -731,6 +760,64 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                     {t('nt.rejectOffer')}
                   </button>
                 </div>
+
+                {negotiatingOfferId === offer.id && (
+                  <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs font-mono-num">
+                      <span className="text-neutral-500">{formatMoney(offer.proposedWeeklySalary)}/wk</span>
+                      <strong className="text-orange-600 dark:text-orange-400 ltr-nums">
+                        {formatMoney(offerSalaryDraft)}/wk
+                      </strong>
+                      <span className="text-neutral-500">
+                        {formatMoney(Math.round(offer.proposedWeeklySalary * 1.28))}/wk
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={offer.proposedWeeklySalary}
+                      max={Math.round(offer.proposedWeeklySalary * 1.28)}
+                      step={1_000}
+                      value={offerSalaryDraft}
+                      onChange={(e) => setOfferSalaryDraft(Number(e.target.value))}
+                      className="w-full accent-orange-500"
+                    />
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-neutral-500 dark:text-neutral-400">
+                        {t('nt.contractYearsLabel')}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {[1, 2, 3, 4].map((yr) => (
+                          <button
+                            key={yr}
+                            type="button"
+                            onClick={() => setOfferYearsDraft(yr)}
+                            className={`min-h-[34px] min-w-[34px] rounded-lg font-mono-num font-bold cursor-pointer ${
+                              offerYearsDraft === yr
+                                ? 'bg-orange-500 text-white'
+                                : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+                            }`}
+                          >
+                            {yr}y
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = onNegotiateOffer(offer.id, offerSalaryDraft, offerYearsDraft);
+                        if (res.error) setFeedback({ type: 'err', text: res.error });
+                        else {
+                          setFeedback({ type: 'ok', text: `${formatMoney(offerSalaryDraft)}/wk · ${offerYearsDraft}y` });
+                          setNegotiatingOfferId(null);
+                        }
+                      }}
+                      className="w-full min-h-[40px] rounded-xl bg-neutral-900 dark:bg-white text-white dark:text-neutral-950 text-xs font-semibold cursor-pointer"
+                    >
+                      {t('nt.submitTerms')}
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })

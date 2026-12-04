@@ -58,6 +58,7 @@ import { useLanguage } from './LanguageContext';
 import { NationalityBadge } from './NationalityBadge';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
 import { RelationshipsHub } from './RelationshipsHub';
+import { StyledSelect } from './playerUi';
 
 type SquadSubTab = 'lineup' | 'tactics' | 'medical' | 'dressing-room';
 
@@ -1129,20 +1130,21 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
                         {p.name}
                       </div>
                     </div>
-                    <select
+                    <StyledSelect
                       aria-label={`${p.name} instruction`}
                       value={curInst}
                       onChange={(e) =>
                         onUpdateSlotInstruction?.(venueMode, idx, e.target.value as PlayerInstruction)
                       }
-                      className="min-h-[38px] px-2.5 rounded-lg border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs font-semibold cursor-pointer shrink-0"
+                      wrapperClassName="shrink-0 min-w-[130px]"
+                      className="!h-[38px] !font-semibold"
                     >
                       {INSTRUCTIONS.map((inst) => (
                         <option key={inst} value={inst}>
                           {instructionLabel(inst)}
                         </option>
                       ))}
-                    </select>
+                    </StyledSelect>
                   </div>
                 );
               })}

@@ -3454,3 +3454,91 @@ export function getClubsForLeague(clubs: Record<string, Club>, leagueId: LeagueI
 export function getLeagueDef(leagueId: LeagueId): LeagueDef {
   return LEAGUES.find((l) => l.id === leagueId) ?? LEAGUES[0];
 }
+
+export interface DatabaseSummary {
+  leagues: LeagueDef[];
+  leagueCount: number;
+  clubs: Club[];
+  clubCount: number;
+}
+
+let cachedDefaultClubs: Record<string, Club> | null = null;
+
+function getDefaultClubsRecord(): Record<string, Club> {
+  if (!cachedDefaultClubs) {
+    cachedDefaultClubs = buildAllClubs();
+  }
+  return cachedDefaultClubs;
+}
+
+/**
+ * Returns active, valid, deduplicated leagues from the database.
+ * When a clubs map is provided, only leagues with at least one valid playable club are returned.
+ */
+export function getActiveLeagues(clubs?: Record<string, Club>): LeagueDef[] {
+  const sourceClubs = clubs ?? getDefaultClubsRecord();
+  const activeLeagueIds = new Set<LeagueId>();
+  for (const club of Object.values(sourceClubs)) {
+    if (club && club.id && club.name && club.leagueId && Array.isArray(club.squad) && club.squad.length > 0) {
+      activeLeagueIds.add(club.leagueId);
+    }
+  }
+  const seen = new Set<LeagueId>();
+  const result: LeagueDef[] = [];
+  for (const league of LEAGUES) {
+    if (!league.id || !league.name || seen.has(league.id)) continue;
+    if (!activeLeagueIds.has(league.id)) continue;
+    seen.add(league.id);
+    result.push(league);
+  }
+  return result;
+}
+
+/**
+ * Returns valid, playable, deduplicated clubs from the database.
+ */
+export function getActiveClubs(clubs?: Record<string, Club>): Club[] {
+  const sourceClubs = clubs ?? getDefaultClubsRecord();
+  const validLeagueIds = new Set(LEAGUES.map((l) => l.id));
+  const seenIds = new Set<string>();
+  const result: Club[] = [];
+  for (const club of Object.values(sourceClubs)) {
+    if (
+      !club ||
+      !club.id ||
+      !club.name ||
+      !validLeagueIds.has(club.leagueId) ||
+      !Array.isArray(club.squad) ||
+      club.squad.length === 0 ||
+      seenIds.has(club.id)
+    ) {
+      continue;
+    }
+    seenIds.add(club.id);
+    result.push(club);
+  }
+  return result;
+}
+
+/**
+ * Single source of truth for dynamic league and club counts across the application.
+ */
+export function getDatabaseSummary(clubs?: Record<string, Club>): DatabaseSummary {
+  const activeClubs = getActiveClubs(clubs);
+  const activeLeagueIds = new Set(activeClubs.map((c) => c.leagueId));
+  const seenLeagues = new Set<LeagueId>();
+  const activeLeagues: LeagueDef[] = [];
+  for (const league of LEAGUES) {
+    if (!league.id || !league.name || seenLeagues.has(league.id)) continue;
+    if (!activeLeagueIds.has(league.id)) continue;
+    seenLeagues.add(league.id);
+    activeLeagues.push(league);
+  }
+  return {
+    leagues: activeLeagues,
+    leagueCount: activeLeagues.length,
+    clubs: activeClubs,
+    clubCount: activeClubs.length,
+  };
+}
+

@@ -70,12 +70,55 @@ function roundPct(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+export const OWNER_SPONSOR_PACKAGES = [
+  {
+    id: 'apex-airways',
+    name: 'Apex International Airways',
+    nameFa: 'هواپیمایی بین‌المللی اپکس',
+    minOvr: 70,
+    signingBonusBase: 2_400_000,
+    weeklyBonusBase: 260_000,
+  },
+  {
+    id: 'solaris-tech',
+    name: 'Solaris Cloud & AI',
+    nameFa: 'فناوری ابری سولاریس',
+    minOvr: 74,
+    signingBonusBase: 3_600_000,
+    weeklyBonusBase: 380_000,
+  },
+  {
+    id: 'meridian-bank',
+    name: 'Meridian Global Banking',
+    nameFa: 'بانک جهانی مریدین',
+    minOvr: 78,
+    signingBonusBase: 5_200_000,
+    weeklyBonusBase: 520_000,
+  },
+  {
+    id: 'crown-energy',
+    name: 'Crown Sovereign Partners',
+    nameFa: 'گروه سرمایه‌گذاری کرون',
+    minOvr: 82,
+    signingBonusBase: 7_500_000,
+    weeklyBonusBase: 720_000,
+  },
+] as const;
+
 export function getOwnershipTier(userPct: number): OwnershipTier {
   if (userPct >= 51) return 'majority';
   if (userPct >= 50) return 'co-owner';
   if (userPct >= 25) return 'major';
   if (userPct > 0) return 'minority';
   return 'none';
+}
+
+export function hasClubControllingOwnership(
+  profile?: Pick<ClubStockProfile, 'userPct' | 'votingStructure'>
+): boolean {
+  if (!profile) return false;
+  if (profile.userPct >= 51) return true;
+  return profile.votingStructure === 'one-share-one-vote' && profile.userPct >= 50;
 }
 
 export function computeInitialClubValuationAndDebt(
@@ -184,11 +227,10 @@ export function createInitialStockMarket(
 }
 
 export function ensureStockMarketState(state: CareerState): StockMarketState {
-  if (state.stockMarket && Object.keys(state.stockMarket.stocks ?? {}).length >= Object.keys(state.clubs).length) {
-    return state.stockMarket;
-  }
-  const base = state.stockMarket ?? createInitialStockMarket(state.clubs, state.clubReputations, state.season);
+  const base =
+    state.stockMarket ?? createInitialStockMarket(state.clubs, state.clubReputations, state.season);
   const nextStocks = { ...base.stocks };
+  let stocksChanged = !state.stockMarket;
   for (const club of Object.values(state.clubs)) {
     if (!nextStocks[club.id]) {
       nextStocks[club.id] = createClubStockProfile(
@@ -196,11 +238,47 @@ export function ensureStockMarketState(state: CareerState): StockMarketState {
         state.clubReputations?.[club.id]?.overallRep,
         state.season
       );
+      stocksChanged = true;
     }
+  }
+
+  let controlsChanged = false;
+  const nextOwnerControls: Record<string, ClubOwnershipControlState> = {
+    ...(base.ownerControls ?? {}),
+  };
+  for (const [cid, ctrl] of Object.entries(nextOwnerControls)) {
+    const isUserClub = cid === state.userClubId;
+    const expectedStad = isUserClub
+      ? state.clubManagement?.stadiumLevel ?? ctrl.stadiumLevel ?? 1
+      : ctrl.stadiumLevel ?? 1;
+    const expectedTrain = isUserClub
+      ? state.clubReputations?.[cid]?.trainingLevel ?? ctrl.trainingLevel ?? 1
+      : ctrl.trainingLevel ?? 1;
+    const expectedAcad = isUserClub
+      ? state.youthAcademy?.facilityLevel ?? ctrl.academyLevel ?? 1
+      : ctrl.academyLevel ?? 1;
+    if (
+      ctrl.stadiumLevel !== expectedStad ||
+      ctrl.trainingLevel !== expectedTrain ||
+      ctrl.academyLevel !== expectedAcad
+    ) {
+      nextOwnerControls[cid] = {
+        ...ctrl,
+        stadiumLevel: expectedStad,
+        trainingLevel: expectedTrain,
+        academyLevel: expectedAcad,
+      };
+      controlsChanged = true;
+    }
+  }
+
+  if (!stocksChanged && !controlsChanged) {
+    return base;
   }
   return {
     ...base,
     stocks: nextStocks,
+    ownerControls: nextOwnerControls,
   };
 }
 
@@ -211,7 +289,8 @@ export function getPctCost(profile: ClubStockProfile, pct: number): number {
 
 export function createDefaultOwnerControl(
   club: Club,
-  userClubId: string
+  userClubId: string,
+  state?: Pick<CareerState, 'clubManagement' | 'clubReputations' | 'youthAcademy'>
 ): ClubOwnershipControlState {
   const isUsersCoachedClub = club.id === userClubId;
   return {
@@ -223,6 +302,21 @@ export function createDefaultOwnerControl(
     strategicDirection: 'sustainable-growth',
     approvedTransferBudgetPct: 100,
     totalPersonalCapitalInjected: 0,
+    stadiumLevel: isUsersCoachedClub
+      ? state?.clubManagement?.stadiumLevel ?? 1
+      : club.baseOvr >= 82
+        ? 2
+        : 1,
+    trainingLevel: isUsersCoachedClub
+      ? state?.clubReputations?.[club.id]?.trainingLevel ?? 1
+      : club.baseOvr >= 82
+        ? 2
+        : 1,
+    academyLevel: isUsersCoachedClub
+      ? state?.youthAcademy?.facilityLevel ?? 1
+      : club.baseOvr >= 82
+        ? 2
+        : 1,
     directors: {},
   };
 }
@@ -319,8 +413,8 @@ export function buyClubShares(
   };
 
   const nextOwnerControls = { ...market.ownerControls };
-  if (nextUserPct >= 51 && !nextOwnerControls[clubId]) {
-    nextOwnerControls[clubId] = createDefaultOwnerControl(club, state.userClubId);
+  if (hasClubControllingOwnership(updatedProfile) && !nextOwnerControls[clubId]) {
+    nextOwnerControls[clubId] = createDefaultOwnerControl(club, state.userClubId, state);
   }
 
   return {
@@ -392,7 +486,7 @@ export function sellClubShares(
   };
 
   const nextOwnerControls = { ...market.ownerControls };
-  if (nextUserPct < 51 && nextOwnerControls[clubId]) {
+  if (!hasClubControllingOwnership(updatedProfile) && nextOwnerControls[clubId]) {
     delete nextOwnerControls[clubId];
   }
 
@@ -459,8 +553,14 @@ export function recalculateStockMarketPrices(
     const budgetHealth = club.budget > 45_000_000 ? 0.02 : club.budget < 4_000_000 ? -0.04 : 0;
     // Fan sentiment & reputation
     const sentimentFactor = ((fanSat - 60) / 100) * 0.05 + protestPenalty + ((rep - 74) / 100) * 0.025;
-    // Demand & supply pressure
+    // Demand & supply pressure + ownership infrastructure/brand strength
     const demandFactor = ((prof.demandIndex - 50) / 100) * 0.04;
+    const ownerCtrl = market.ownerControls[club.id];
+    const infraFactor = ownerCtrl
+      ? (((ownerCtrl.stadiumLevel ?? 1) + (ownerCtrl.trainingLevel ?? 1) + (ownerCtrl.academyLevel ?? 1) - 3) * 0.004) +
+        (ownerCtrl.strategicDirection === 'global-brand' ? 0.012 : 0) +
+        (ownerCtrl.directors.commercial ? 0.008 : 0)
+      : 0;
     // Non-guaranteed market risk (can pull down even strong clubs unexpectedly)
     const shock = (rng() - 0.51) * (prof.volatility * 0.9);
     const eventFactor = options?.eventBoost ?? 0;
@@ -468,7 +568,7 @@ export function recalculateStockMarketPrices(
     const rawDeltaPct =
       trigger === 'event'
         ? eventFactor + shock * 0.35
-        : rankFactor + debtDrag + budgetHealth + sentimentFactor + demandFactor + shock;
+        : rankFactor + debtDrag + budgetHealth + sentimentFactor + demandFactor + infraFactor + shock;
 
     const clampedDelta = Math.max(-0.22, Math.min(0.26, rawDeltaPct));
     const nextPrice = Math.max(800, Math.round(prof.sharePrice * (1 + clampedDelta)));
@@ -546,14 +646,15 @@ export function recalculateStockMarketPrices(
 
   if (trigger === 'half-season' || trigger === 'season-end') {
     const ownedCount = Object.values(nextStocks).filter((s) => s.userPct > 0).length;
+    const totalClubsCount = Object.keys(nextStocks).length;
     if (ownedCount > 0) {
       nextNotifications.unshift({
         id: `notif-mkt-${state.season}-${state.matchday}`,
         category: 'stock-market',
         title: trigger === 'half-season' ? 'Half-Season Stock Market Review' : 'Season-End Club Market Valuation',
         titleFa: trigger === 'half-season' ? 'به‌روزرسانی بازار سهام در نیم‌فصل' : 'به‌روزرسانی پایان فصل بورس باشگاه‌ها',
-        body: `Share prices updated across all 80 clubs based on table rank, finances, and supporter mood (${ownedCount} holdings).`,
-        bodyFa: `قیمت سهام ۸۰ باشگاه بر اساس عملکرد ورزشی، وضعیت مالی و رضایت هواداران به‌روزرسانی شد (${ownedCount} سهم در سبد شما).`,
+        body: `Share prices updated across all ${totalClubsCount} clubs based on table rank, finances, and supporter mood (${ownedCount} holdings).`,
+        bodyFa: `قیمت سهام ${totalClubsCount} باشگاه بر اساس عملکرد ورزشی، وضعیت مالی و رضایت هواداران به‌روزرسانی شد (${ownedCount} سهم در سبد شما).`,
         season: state.season,
         matchday: Math.min(18, state.matchday),
         read: false,
@@ -844,25 +945,26 @@ export function confirmTakeoverDeal(
   };
 
   const nextOwnerControls = { ...market.ownerControls };
-  if (nextUserPct >= 51 && !nextOwnerControls[club.id]) {
-    nextOwnerControls[club.id] = createDefaultOwnerControl(club, state.userClubId);
+  const hasControl = hasClubControllingOwnership(updatedProfile);
+  if (hasControl && !nextOwnerControls[club.id]) {
+    nextOwnerControls[club.id] = createDefaultOwnerControl(club, state.userClubId, state);
   }
 
   const notif: GameNotification = {
     id: `notif-tk-${club.id}-${Date.now()}`,
     category: 'takeover',
-    title: nextUserPct >= 51 ? `Majority Owner of ${club.name}!` : `Major Stake Acquired in ${club.name}`,
-    titleFa: nextUserPct >= 51 ? `مالکیت اکثریت ${club.name} به نام شما ثبت شد!` : `سهام عمده ${club.name} خریداری شد`,
-    body: nextUserPct >= 51
+    title: hasControl ? `Controlling Owner of ${club.name}!` : `Major Stake Acquired in ${club.name}`,
+    titleFa: hasControl ? `مالکیت کنترلی ${club.name} به نام شما ثبت شد!` : `سهام عمده ${club.name} خریداری شد`,
+    body: hasControl
       ? `You now hold ${nextUserPct.toFixed(1)}% and full Club Owner Management rights are unlocked.`
       : `Your ownership in ${club.name} reached ${nextUserPct.toFixed(1)}%.`,
-    bodyFa: nextUserPct >= 51
+    bodyFa: hasControl
       ? `اکنون ${nextUserPct.toFixed(1)}٪ سهام را در اختیار دارید و پنل مدیریت مالکیتی باز شد.`
       : `سهم شما در ${club.name} به ${nextUserPct.toFixed(1)}٪ رسید.`,
     season: state.season,
     matchday: Math.min(18, state.matchday),
     read: false,
-    actionTab: nextUserPct >= 51 ? 'owner-hub' : 'stock-market',
+    actionTab: hasControl ? 'owner-hub' : 'stock-market',
     relatedId: club.id,
   };
 
@@ -903,11 +1005,11 @@ export function withdrawTakeoverNegotiation(state: CareerState, takeoverId: stri
   };
 }
 
-// ─── Club Owner Management Controls (Unlocked at >= 51%) ─────────────────────
+// ─── Club Owner Management Controls (Unlocked at Controlling Ownership) ──────
 
 export function getOwnedMajorityClubs(state: CareerState): Club[] {
   const market = ensureStockMarketState(state);
-  return Object.values(state.clubs).filter((c) => (market.stocks[c.id]?.userPct ?? 0) >= 51);
+  return Object.values(state.clubs).filter((c) => hasClubControllingOwnership(market.stocks[c.id]));
 }
 
 export function appointOwnedClubManager(
@@ -916,13 +1018,13 @@ export function appointOwnedClubManager(
   candidateIndex: number
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required to appoint head coaches.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership (51%+, or 50% one-share-one-vote) required to appoint head coaches.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
   const candidate = AI_COACH_CANDIDATES[candidateIndex % AI_COACH_CANDIDATES.length];
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
 
   return {
     state: {
@@ -950,15 +1052,13 @@ export function toggleOwnerCoachRole(
   actAsHeadCoach: boolean
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
 
-  // When switching to Coach at an owned club, user can also take coaching control if it is their managed club
-  // or keep AI manager on secondary owned clubs cleanly while tracking Owner-vs-Manager separation
   const managerFullName = state.manager
     ? `${state.manager.firstName} ${state.manager.lastName}`.trim()
     : current.aiManagerName;
@@ -986,12 +1086,12 @@ export function dismissOwnedClubManager(
   clubId: string
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
   const severance = current.aiManagerSalary * 6;
   const nextBudget = Math.max(0, club.budget - severance);
 
@@ -1026,8 +1126,8 @@ export function hireClubDirector(
   candidateIndex = 0
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
@@ -1035,7 +1135,7 @@ export function hireClubDirector(
   const pool = DIRECTOR_CANDIDATES[role];
   const pick = pool[candidateIndex % pool.length];
   const director: ClubDirectorStaff = { role, ...pick };
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
 
   return {
     state: {
@@ -1063,12 +1163,12 @@ export function dismissClubDirector(
   role: ClubDirectorRole
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
   const nextDirs = { ...current.directors };
   delete nextDirs[role];
 
@@ -1096,12 +1196,12 @@ export function setOwnedClubDirectionAndBudget(
   approvedTransferBudgetPct: number
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
   const clampedPct = Math.min(160, Math.max(50, Math.round(approvedTransferBudgetPct)));
 
   return {
@@ -1128,8 +1228,8 @@ export function injectPersonalCapitalToOwnedClub(
   amount: number
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required to inject club capital.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required to inject club capital.' };
   }
   const club = state.clubs[clubId];
   if (!club) return { state, error: 'Club not found.' };
@@ -1138,7 +1238,7 @@ export function injectPersonalCapitalToOwnedClub(
     return { state, error: 'Insufficient personal capital for this injection.' };
   }
 
-  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId);
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
   const tx: StockTransaction = {
     id: `stx-inj-${Date.now()}`,
     season: state.season,
@@ -1192,8 +1292,8 @@ export function repayOwnedClubDebt(
   amount: number
 ): { state: CareerState; error?: string } {
   const market = ensureStockMarketState(state);
-  if ((market.stocks[clubId]?.userPct ?? 0) < 51) {
-    return { state, error: 'Majority ownership (51%+) required.' };
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required.' };
   }
   const prof = market.stocks[clubId];
   const club = state.clubs[clubId];
@@ -1225,6 +1325,269 @@ export function repayOwnedClubDebt(
   });
 
   return { state: nextState };
+}
+
+export function getOwnedClubInfraCost(
+  club: Club,
+  currentLevel: number,
+  kind: 'stadium' | 'training' | 'academy'
+): number {
+  const scale = Math.max(0.55, (club.baseOvr - 64) / 20);
+  const root = kind === 'stadium' ? 5_800_000 : kind === 'training' ? 4_000_000 : 3_200_000;
+  return Math.round((root * Math.pow(1.48, Math.max(0, currentLevel - 1)) * scale) / 100_000) * 100_000;
+}
+
+export function investOwnedClubInfrastructure(
+  state: CareerState,
+  clubId: string,
+  kind: 'stadium' | 'training' | 'academy'
+): { state: CareerState; error?: string } {
+  const market = ensureStockMarketState(state);
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required to approve infrastructure expansion.' };
+  }
+  const club = state.clubs[clubId];
+  if (!club) return { state, error: 'Club not found.' };
+
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
+  const curLv =
+    kind === 'stadium'
+      ? current.stadiumLevel ?? 1
+      : kind === 'training'
+        ? current.trainingLevel ?? 1
+        : current.academyLevel ?? 1;
+  if (curLv >= 5) {
+    return { state, error: 'Facility is already at maximum Level 5.' };
+  }
+
+  const cost = getOwnedClubInfraCost(club, curLv, kind);
+  if (club.budget < cost) {
+    return { state, error: 'Insufficient club budget for this expansion. Inject capital or build reserves.' };
+  }
+
+  const nextLv = curLv + 1;
+  const nextClub: Club = { ...club, budget: club.budget - cost };
+  const nextCtrl: ClubOwnershipControlState = {
+    ...current,
+    stadiumLevel: kind === 'stadium' ? nextLv : current.stadiumLevel ?? 1,
+    trainingLevel: kind === 'training' ? nextLv : current.trainingLevel ?? 1,
+    academyLevel: kind === 'academy' ? nextLv : current.academyLevel ?? 1,
+  };
+
+  let nextMgmt = state.clubManagement;
+  let nextAcademy = state.youthAcademy;
+  let nextReps = state.clubReputations;
+  if (clubId === state.userClubId) {
+    if (kind === 'stadium' && nextMgmt) {
+      nextMgmt = { ...nextMgmt, stadiumLevel: nextLv };
+    } else if (kind === 'academy' && nextAcademy) {
+      nextAcademy = { ...nextAcademy, facilityLevel: nextLv };
+    }
+  }
+  if (nextReps && nextReps[clubId] && kind === 'training') {
+    nextReps = {
+      ...nextReps,
+      [clubId]: {
+        ...nextReps[clubId],
+        trainingLevel: nextLv,
+      },
+    };
+  }
+
+  const labelEn =
+    kind === 'stadium' ? 'Stadium Expansion' : kind === 'training' ? 'Training Complex' : 'Youth Academy';
+  const labelFa =
+    kind === 'stadium' ? 'توسعه ورزشگاه' : kind === 'training' ? 'کمپ تمرینی' : 'آکادمی پایه';
+
+  const finances =
+    clubId === state.userClubId
+      ? [
+          {
+            id: `fin-own-infra-${Date.now()}`,
+            matchday: Math.min(18, state.matchday),
+            season: state.season,
+            category: (kind === 'stadium' ? 'Stadium Upgrade' : 'Club Upgrade') as CareerState['finances'][number]['category'],
+            description: `Owner approved ${labelEn} Lv.${nextLv}`,
+            amount: -cost,
+          },
+          ...state.finances,
+        ]
+      : state.finances;
+
+  let nextState: CareerState = {
+    ...state,
+    clubs: { ...state.clubs, [clubId]: nextClub },
+    clubManagement: nextMgmt,
+    youthAcademy: nextAcademy,
+    clubReputations: nextReps,
+    finances,
+    stockMarket: {
+      ...market,
+      ownerControls: {
+        ...market.ownerControls,
+        [clubId]: nextCtrl,
+      },
+    },
+  };
+
+  nextState = recalculateStockMarketPrices(nextState, 'event', {
+    focusClubId: clubId,
+    eventBoost: 0.045,
+    reasonEn: `${labelEn} Upgraded to Level ${nextLv}`,
+    reasonFa: `${labelFa} به سطح ${nextLv} ارتقا یافت`,
+  });
+
+  return { state: nextState };
+}
+
+export function approveOwnedClubSponsor(
+  state: CareerState,
+  clubId: string,
+  packageId: string
+): { state: CareerState; error?: string } {
+  const market = ensureStockMarketState(state);
+  if (!hasClubControllingOwnership(market.stocks[clubId])) {
+    return { state, error: 'Controlling ownership required to approve major sponsorships.' };
+  }
+  const club = state.clubs[clubId];
+  if (!club) return { state, error: 'Club not found.' };
+  const pkg = OWNER_SPONSOR_PACKAGES.find((p) => p.id === packageId);
+  if (!pkg) return { state, error: 'Sponsorship package not found.' };
+  if (club.baseOvr < pkg.minOvr) {
+    return { state, error: `${pkg.name} requires a minimum squad prestige of ${pkg.minOvr} OVR.` };
+  }
+
+  const current = market.ownerControls[clubId] ?? createDefaultOwnerControl(club, state.userClubId, state);
+  if (current.sponsorName === pkg.name) {
+    return { state, error: `${pkg.name} is already an active board partner.` };
+  }
+
+  const dirBonus = current.strategicDirection === 'global-brand' ? 1.2 : 1.0;
+  const commBonus = current.directors.commercial ? 1.15 : 1.0;
+  const scale = Math.max(0.65, 0.75 + (club.baseOvr - 70) * 0.03) * dirBonus * commBonus;
+  const signingBonus = Math.round((pkg.signingBonusBase * scale) / 50_000) * 50_000;
+  const weeklyBonus = Math.round((pkg.weeklyBonusBase * scale) / 10_000) * 10_000;
+
+  const finances =
+    clubId === state.userClubId
+      ? [
+          {
+            id: `fin-own-sp-${Date.now()}`,
+            matchday: Math.min(18, state.matchday),
+            season: state.season,
+            category: 'Commercial & Sponsors' as const,
+            description: `Owner approved ${pkg.name} strategic sponsorship`,
+            amount: signingBonus,
+          },
+          ...state.finances,
+        ]
+      : state.finances;
+
+  let nextState: CareerState = {
+    ...state,
+    clubs: {
+      ...state.clubs,
+      [clubId]: {
+        ...club,
+        budget: club.budget + signingBonus,
+      },
+    },
+    finances,
+    stockMarket: {
+      ...market,
+      ownerControls: {
+        ...market.ownerControls,
+        [clubId]: {
+          ...current,
+          sponsorName: pkg.name,
+          sponsorWeeklyBonus: weeklyBonus,
+        },
+      },
+    },
+  };
+
+  nextState = recalculateStockMarketPrices(nextState, 'event', {
+    focusClubId: clubId,
+    eventBoost: 0.05,
+    reasonEn: `Major Commercial Deal Signed with ${pkg.name}`,
+    reasonFa: `قرارداد بزرگ تجاری با ${pkg.nameFa} امضا شد`,
+  });
+
+  return { state: nextState };
+}
+
+export function applyOwnerControlsMatchdayEffects(state: CareerState): CareerState {
+  const market = ensureStockMarketState(state);
+  const nextClubs = { ...state.clubs };
+  const nextStocks = { ...market.stocks };
+  const extraFinances: CareerState['finances'] = [];
+  let changed = false;
+
+  for (const [clubId, ctrl] of Object.entries(market.ownerControls)) {
+    const prof = nextStocks[clubId];
+    const club = nextClubs[clubId];
+    if (!club || !prof || !hasClubControllingOwnership(prof)) continue;
+    changed = true;
+
+    const coachCost = ctrl.userIsHeadCoach ? 0 : ctrl.aiManagerSalary;
+    const directorCost = Object.values(ctrl.directors).reduce(
+      (sum, d) => sum + (d?.weeklySalary ?? 0),
+      0
+    );
+    const commercialDirectorBoost = ctrl.directors.commercial
+      ? Math.round(ctrl.directors.commercial.rating * 4_500)
+      : 0;
+    const globalBrandBoost = ctrl.strategicDirection === 'global-brand' ? 220_000 : 0;
+    const sponsorBonus = ctrl.sponsorWeeklyBonus ?? 0;
+    const budgetEfficiencyBoost =
+      ctrl.approvedTransferBudgetPct >= 120 ? 120_000 : ctrl.approvedTransferBudgetPct <= 75 ? 160_000 : 0;
+
+    const netWeeklyDelta =
+      sponsorBonus + commercialDirectorBoost + globalBrandBoost + budgetEfficiencyBoost - coachCost - directorCost;
+
+    let nextDebt = prof.debt;
+    let debtPayment = 0;
+    if (ctrl.strategicDirection === 'sustainable-growth' && prof.debt > 0 && club.budget + netWeeklyDelta > 10_000_000) {
+      debtPayment = Math.min(prof.debt, Math.round(prof.debt * 0.025));
+      nextDebt -= debtPayment;
+    }
+
+    nextClubs[clubId] = {
+      ...club,
+      budget: Math.max(0, club.budget + netWeeklyDelta - debtPayment),
+    };
+    nextStocks[clubId] = {
+      ...prof,
+      debt: nextDebt,
+      demandIndex: Math.min(
+        98,
+        prof.demandIndex + (ctrl.strategicDirection === 'global-brand' ? 1 : 0)
+      ),
+    };
+
+    if (clubId === state.userClubId && (directorCost > 0 || coachCost > 0 || sponsorBonus + commercialDirectorBoost > 0)) {
+      extraFinances.push({
+        id: `fin-own-wk-s${state.season}-md${state.matchday}`,
+        matchday: Math.min(18, state.matchday),
+        season: state.season,
+        category: 'Commercial & Sponsors',
+        description: `Board executive net balance (Partner/Director revenue vs staff salaries)`,
+        amount: netWeeklyDelta,
+      });
+    }
+  }
+
+  if (!changed) return state;
+
+  return {
+    ...state,
+    clubs: nextClubs,
+    finances: [...extraFinances, ...state.finances],
+    stockMarket: {
+      ...market,
+      stocks: nextStocks,
+    },
+  };
 }
 
 export const STOCK_MARKET_DIRECTOR_POOLS = DIRECTOR_CANDIDATES;

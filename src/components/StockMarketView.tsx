@@ -11,7 +11,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { LEAGUES } from '../engine/data';
+import { getDatabaseSummary, LEAGUES } from '../engine/data';
 import { translateLeagueName } from '../engine/i18n';
 import { formatMoney } from '../engine/season';
 import {
@@ -19,10 +19,12 @@ import {
   ensureStockMarketState,
   getOwnershipTier,
   getPctCost,
+  hasClubControllingOwnership,
 } from '../engine/stockMarketEngine';
 import type { CareerState, ClubStockProfile, LeagueId } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { StyledSelect } from './playerUi';
 
 interface StockMarketViewProps {
   career: CareerState;
@@ -51,6 +53,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
 }) => {
   const { lang, isRtl, t } = useLanguage();
   const market = useMemo(() => ensureStockMarketState(career), [career]);
+  const dbSummary = useMemo(() => getDatabaseSummary(career.clubs), [career.clubs]);
   const [subTab, setSubTab] = useState<MarketFilterTab>('all');
   const [leagueFilter, setLeagueFilter] = useState<'ALL' | LeagueId>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -230,7 +233,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
         <div className="text-end min-w-0">
           <h2 className="font-display text-lg font-bold truncate">{t('stock.title')}</h2>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-            {t('stock.subtitle')}
+            {t('stock.subtitle', { clubs: dbSummary.clubCount })}
           </p>
         </div>
       </div>
@@ -333,10 +336,10 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
               className="w-full h-10 ps-9 pe-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs focus:outline-none focus:border-orange-500"
             />
           </div>
-          <select
+          <StyledSelect
             value={leagueFilter}
             onChange={(e) => setLeagueFilter(e.target.value as 'ALL' | LeagueId)}
-            className="h-10 px-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium focus:outline-none focus:border-orange-500"
+            aria-label={t('stock.filterAll')}
           >
             <option value="ALL">{t('stock.filterAll')}</option>
             {LEAGUES.map((l) => (
@@ -344,7 +347,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
                 {translateLeagueName(l.id, l.name, lang)}
               </option>
             ))}
-          </select>
+          </StyledSelect>
         </div>
       )}
 
@@ -444,7 +447,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
                 prof.previousSharePrice > 0
                   ? ((prof.sharePrice - prof.previousSharePrice) / prof.previousSharePrice) * 100
                   : 0;
-              const isOwned = prof.userPct >= 51;
+              const isOwned = hasClubControllingOwnership(prof);
               return (
                 <button
                   key={prof.clubId}
@@ -531,6 +534,11 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
                   <h3 className="font-display text-lg font-bold truncate">{selectedClub.name}</h3>
                   <div className="text-[11px] font-semibold text-orange-600 dark:text-orange-400">
                     {tierLabel(selectedProfile.userPct)}
+                  </div>
+                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                    {selectedProfile.votingStructure === 'one-share-one-vote'
+                      ? t('stock.votingOneShare')
+                      : t('stock.votingDualClass')}
                   </div>
                 </div>
               </div>
@@ -685,7 +693,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
             </div>
 
             {/* Takeover Negotiations / Majority Owner Access */}
-            {selectedProfile.userPct >= 51 ? (
+            {hasClubControllingOwnership(selectedProfile) ? (
               <button
                 type="button"
                 onClick={() => {
@@ -742,7 +750,7 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
                     onClick={() => {
                       const err = onConfirmTakeover(selectedTakeover.id);
                       if (err) setFeedback({ type: 'err', text: err });
-                      else setFeedback({ type: 'ok', text: `${selectedClub.name} 51%+` });
+                      else setFeedback({ type: 'ok', text: `${selectedClub.name} ${selectedTakeover.targetTotalUserPct}%` });
                     }}
                     className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
                   >
@@ -811,8 +819,11 @@ export const StockMarketView: React.FC<StockMarketViewProps> = ({
                     {takeoverTargetPct}%
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {[25, 51, 75].map((pct) => (
+                <p className="text-[10px] text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                  {t('stock.votingRuleHint')}
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[25, 50, 51, 75].map((pct) => (
                     <button
                       key={pct}
                       type="button"

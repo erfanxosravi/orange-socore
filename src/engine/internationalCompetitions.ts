@@ -3090,7 +3090,15 @@ export function applyUserInternationalMatchResult(
     );
 
     const outcome: 'W' | 'D' | 'L' = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
-    const withMorale = updateSquadMoraleAfterMatch(withCond, playedIds, outcome, Boolean(liveResult.isDerby));
+    const prevStreak = state.clubHistories?.[clubId]?.records.currentWinStreak ?? 0;
+    const intlWinStreak = outcome === 'W' ? prevStreak + 1 : 0;
+    const withMorale = updateSquadMoraleAfterMatch(
+      withCond,
+      playedIds,
+      outcome,
+      Boolean(liveResult.isDerby),
+      intlWinStreak
+    );
     nextClubs[clubId] = {
       ...withMorale,
       tactics: {

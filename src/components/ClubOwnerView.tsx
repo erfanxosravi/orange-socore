@@ -1,21 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Building2,
   Coins,
   Crown,
+  Handshake,
   Sliders,
   UserCheck,
   UserMinus,
   Users,
+  Wrench,
   X,
 } from 'lucide-react';
-import { formatMoney } from '../engine/season';
+import { formatCompactMoney, formatMoney } from '../engine/season';
 import {
+  OWNER_SPONSOR_PACKAGES,
   STOCK_MARKET_COACH_POOL,
   STOCK_MARKET_DIRECTOR_POOLS,
   createDefaultOwnerControl,
   ensureStockMarketState,
+  getOwnedClubInfraCost,
   getOwnedMajorityClubs,
 } from '../engine/stockMarketEngine';
 import type {
@@ -38,6 +42,8 @@ interface ClubOwnerViewProps {
   onSetStrategy: (clubId: string, direction: ClubStrategicDirection, approvedPct: number) => { error?: string };
   onInjectCapital: (clubId: string, amount: number) => { error?: string };
   onRepayDebt: (clubId: string, amount: number) => { error?: string };
+  onInvestInfra: (clubId: string, kind: 'stadium' | 'training' | 'academy') => { error?: string };
+  onApproveSponsor: (clubId: string, packageId: string) => { error?: string };
 }
 
 const DIRECTIONS: { id: ClubStrategicDirection; labelEn: string; labelFa: string }[] = [
@@ -59,6 +65,8 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
   onSetStrategy,
   onInjectCapital,
   onRepayDebt,
+  onInvestInfra,
+  onApproveSponsor,
 }) => {
   const { lang, isRtl, t } = useLanguage();
   const market = useMemo(() => ensureStockMarketState(career), [career]);
@@ -69,7 +77,7 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
   const activeClub = ownedClubs.find((c) => c.id === selectedClubId) ?? ownedClubs[0] ?? null;
   const stockProf = activeClub ? market.stocks[activeClub.id] : undefined;
   const ownerCtrl = activeClub
-    ? market.ownerControls[activeClub.id] ?? createDefaultOwnerControl(activeClub, career.userClubId)
+    ? market.ownerControls[activeClub.id] ?? createDefaultOwnerControl(activeClub, career.userClubId, career)
     : undefined;
 
   const [directionDraft, setDirectionDraft] = useState<ClubStrategicDirection>(
@@ -78,6 +86,13 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
   const [budgetPctDraft, setBudgetPctDraft] = useState<number>(
     ownerCtrl?.approvedTransferBudgetPct ?? 100
   );
+
+  useEffect(() => {
+    if (ownerCtrl) {
+      setDirectionDraft(ownerCtrl.strategicDirection);
+      setBudgetPctDraft(ownerCtrl.approvedTransferBudgetPct);
+    }
+  }, [activeClub?.id, ownerCtrl?.strategicDirection, ownerCtrl?.approvedTransferBudgetPct]);
 
   const runAction = (res: { error?: string }, okMsg: string) => {
     if (res.error) setFeedback({ type: 'err', text: res.error });
@@ -239,14 +254,18 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
             <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
               <div className="text-[11px] font-semibold text-neutral-500">{t('owner.appointCoach')}</div>
               <div className="grid grid-cols-2 gap-1.5">
-                {STOCK_MARKET_COACH_POOL.slice(0, 4).map((coach, idx) => (
+                {STOCK_MARKET_COACH_POOL.map((coach, idx) => (
                   <button
                     key={coach.name}
                     type="button"
                     onClick={() =>
-                      runAction(onAppointCoach(activeClub.id, idx), `${coach.name} appointed`)
+                      runAction(onAppointCoach(activeClub.id, idx), `${coach.name}`)
                     }
-                    className="p-2 rounded-xl border border-neutral-200 dark:border-neutral-800 hover:border-orange-400 text-start text-[11px] cursor-pointer"
+                    className={`p-2 rounded-xl border text-start text-[11px] cursor-pointer ${
+                      ownerCtrl.aiManagerName === coach.name && !ownerCtrl.userIsHeadCoach
+                        ? 'border-orange-500 bg-orange-500/10'
+                        : 'border-neutral-200 dark:border-neutral-800 hover:border-orange-400'
+                    }`}
                   >
                     <div className="font-bold truncate">{coach.name}</div>
                     <div className="text-neutral-400 font-mono-num">
@@ -272,31 +291,50 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
             <div className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-num ltr-nums">
               {t('stock.debtLabel', { amount: formatMoney(stockProf.debt) })}
             </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {[2_000_000, 5_000_000, 10_000_000].map((amt) => (
+                <button
+                  key={amt}
+                  type="button"
+                  disabled={market.personalBalance < amt}
+                  onClick={() =>
+                    runAction(
+                      onInjectCapital(activeClub.id, amt),
+                      t('owner.injectBtn', { amount: formatCompactMoney(amt) })
+                    )
+                  }
+                  className="min-h-[40px] px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-semibold font-mono-num cursor-pointer"
+                >
+                  {t('owner.injectBtn', { amount: formatCompactMoney(amt) })}
+                </button>
+              ))}
+            </div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() =>
-                  runAction(
-                    onInjectCapital(activeClub.id, 5_000_000),
-                    t('owner.injectBtn', { amount: '€5.0M' })
-                  )
-                }
-                className="min-h-[42px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-              >
-                {t('owner.injectBtn', { amount: '€5M' })}
-              </button>
-              <button
-                type="button"
-                disabled={stockProf.debt <= 0}
+                disabled={stockProf.debt <= 0 || market.personalBalance <= 0}
                 onClick={() =>
                   runAction(
                     onRepayDebt(activeClub.id, Math.min(stockProf.debt, 5_000_000)),
-                    t('owner.repayDebtBtn', { amount: '€5.0M' })
+                    t('owner.repayDebtBtn', { amount: formatCompactMoney(Math.min(stockProf.debt, 5_000_000)) })
                   )
                 }
-                className="min-h-[42px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 disabled:opacity-45 text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 disabled:opacity-45 text-xs font-semibold cursor-pointer"
               >
-                {t('owner.repayDebtBtn', { amount: formatMoney(Math.min(stockProf.debt, 5_000_000)) })}
+                {t('owner.repayDebtBtn', { amount: formatCompactMoney(Math.min(stockProf.debt, 5_000_000)) })}
+              </button>
+              <button
+                type="button"
+                disabled={stockProf.debt <= 0 || market.personalBalance < stockProf.debt}
+                onClick={() =>
+                  runAction(
+                    onRepayDebt(activeClub.id, stockProf.debt),
+                    t('owner.repayAll')
+                  )
+                }
+                className="min-h-[40px] px-3 rounded-xl border border-emerald-400/60 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 disabled:opacity-45 text-xs font-semibold cursor-pointer"
+              >
+                {t('owner.repayAll')} ({formatCompactMoney(stockProf.debt)})
               </button>
             </div>
           </section>
@@ -360,46 +398,162 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
             <div className="space-y-2.5">
               {(['sporting', 'commercial', 'academy'] as ClubDirectorRole[]).map((role) => {
                 const current = ownerCtrl.directors[role];
-                const candidate = STOCK_MARKET_DIRECTOR_POOLS[role][0];
+                const candidates = STOCK_MARKET_DIRECTOR_POOLS[role];
                 return (
                   <div
                     key={role}
-                    className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2"
+                    className="p-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-2"
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold uppercase text-neutral-500">{role}</div>
-                      {current ? (
-                        <div className="text-xs font-semibold truncate">
-                          {current.name} · {current.rating} ({lang === 'fa' ? current.specialtyFa : current.specialtyEn})
-                        </div>
-                      ) : (
-                        <div className="text-xs text-neutral-400 truncate">
-                          {candidate.name} · {candidate.rating} ({formatMoney(candidate.weeklySalary)}/wk)
-                        </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold uppercase text-neutral-500">{role}</div>
+                        {current && (
+                          <div className="text-xs font-semibold truncate">
+                            {current.name} · {current.rating} ({lang === 'fa' ? current.specialtyFa : current.specialtyEn})
+                          </div>
+                        )}
+                      </div>
+                      {current && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            runAction(onDismissDirector(activeClub.id, role), t('owner.dismissDirector'))
+                          }
+                          className="px-2.5 h-8 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-[11px] font-semibold shrink-0 cursor-pointer"
+                        >
+                          {t('owner.dismissDirector')}
+                        </button>
                       )}
                     </div>
-                    {current ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          runAction(onDismissDirector(activeClub.id, role), t('owner.dismissDirector'))
-                        }
-                        className="px-2.5 h-8 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-[11px] font-semibold shrink-0 cursor-pointer"
-                      >
-                        {t('owner.dismissDirector')}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          runAction(onHireDirector(activeClub.id, role, 0), `${candidate.name}`)
-                        }
-                        className="px-2.5 h-8 rounded-lg bg-orange-500 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
-                      >
-                        {t('owner.hireDirector')}
-                      </button>
+                    {!current && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {candidates.map((cand, cIdx) => (
+                          <button
+                            key={cand.name}
+                            type="button"
+                            onClick={() =>
+                              runAction(onHireDirector(activeClub.id, role, cIdx), cand.name)
+                            }
+                            className="p-2 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:border-orange-400 text-start text-[11px] cursor-pointer"
+                          >
+                            <div className="font-bold truncate">
+                              {cand.name} · {cand.rating}
+                            </div>
+                            <div className="text-neutral-500 dark:text-neutral-400 truncate">
+                              {lang === 'fa' ? cand.specialtyFa : cand.specialtyEn} · {formatMoney(cand.weeklySalary)}/wk
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     )}
                   </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Infrastructure & Facility Approvals */}
+          <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
+            <div className="text-xs font-bold flex items-center gap-1.5">
+              <Wrench className="w-4 h-4 text-orange-500" />
+              <span>{t('owner.infraTitle')}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {(
+                [
+                  {
+                    kind: 'stadium',
+                    label: t('owner.stadiumFacility'),
+                    lv: ownerCtrl.stadiumLevel ?? 1,
+                  },
+                  {
+                    kind: 'training',
+                    label: t('owner.trainingFacility'),
+                    lv: ownerCtrl.trainingLevel ?? 1,
+                  },
+                  {
+                    kind: 'academy',
+                    label: t('owner.academyFacility'),
+                    lv: ownerCtrl.academyLevel ?? 1,
+                  },
+                ] as const
+              ).map((fac) => {
+                const isMax = fac.lv >= 5;
+                const cost = getOwnedClubInfraCost(activeClub, fac.lv, fac.kind);
+                return (
+                  <div
+                    key={fac.kind}
+                    className="p-3 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-2 flex flex-col justify-between"
+                  >
+                    <div>
+                      <div className="text-xs font-bold truncate">{fac.label}</div>
+                      <div className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400 mt-0.5">
+                        Lv. {fac.lv} / 5
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isMax || activeClub.budget < cost}
+                      onClick={() =>
+                        runAction(
+                          onInvestInfra(activeClub.id, fac.kind),
+                          `${fac.label} Lv.${fac.lv + 1}`
+                        )
+                      }
+                      className="w-full min-h-[36px] px-2 rounded-lg bg-orange-500 hover:bg-orange-400 disabled:opacity-45 text-white text-[11px] font-semibold font-mono-num cursor-pointer"
+                    >
+                      {isMax ? t('owner.maxLevel') : `${t('owner.approveUpgrade')} (${formatCompactMoney(cost)})`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Executive Sponsorship Approvals */}
+          <section className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 text-xs font-bold">
+              <span className="inline-flex items-center gap-1.5">
+                <Handshake className="w-4 h-4 text-emerald-500" />
+                <span>{t('owner.sponsorsTitle')}</span>
+              </span>
+              {ownerCtrl.sponsorName && (
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold truncate">
+                  {t('owner.activePartnerLabel', { name: ownerCtrl.sponsorName })}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {OWNER_SPONSOR_PACKAGES.map((pkg) => {
+                const isActive = ownerCtrl.sponsorName === pkg.name;
+                const locked = activeClub.baseOvr < pkg.minOvr;
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    disabled={isActive || locked}
+                    onClick={() =>
+                      runAction(
+                        onApproveSponsor(activeClub.id, pkg.id),
+                        lang === 'fa' ? pkg.nameFa : pkg.name
+                      )
+                    }
+                    className={`p-3 rounded-xl border text-start space-y-1 cursor-pointer disabled:opacity-50 ${
+                      isActive
+                        ? 'border-emerald-500 bg-emerald-500/10'
+                        : 'border-neutral-200 dark:border-neutral-800 hover:border-orange-400'
+                    }`}
+                  >
+                    <div className="text-xs font-bold truncate">
+                      {lang === 'fa' ? pkg.nameFa : pkg.name}
+                    </div>
+                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 font-mono-num ltr-nums">
+                      +{formatCompactMoney(pkg.signingBonusBase)} · +{formatCompactMoney(pkg.weeklyBonusBase)}/wk · OVR {pkg.minOvr}+
+                    </div>
+                    <div className="text-[11px] font-semibold text-orange-600 dark:text-orange-400">
+                      {isActive ? '✓' : t('owner.signPartner')}
+                    </div>
+                  </button>
                 );
               })}
             </div>

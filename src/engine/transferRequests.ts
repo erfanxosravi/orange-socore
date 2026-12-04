@@ -5,6 +5,7 @@ import { assignAvailableShirtNumber } from './hallOfFame';
 import { applyDepartureMoraleImpact, buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import { getCountryName } from './nationality';
 import { checkMlsIncomingSigningCompliance } from './mlsAndCups';
+import { recalculateStockMarketPrices } from './stockMarketEngine';
 import { buildLoanAgreement } from './transfersEngine';
 import type {
   AppLanguage,
@@ -24,14 +25,28 @@ import type {
   TransferOffer,
 } from './types';
 
+export type WorldPlayerSortField = 'ovr' | 'value' | 'age' | 'potential' | 'position' | 'name';
+export type SortDirection = 'asc' | 'desc';
+
 export interface WorldPlayerSearchFilters {
   query?: string;
   nationality?: string;
   position?: 'ALL' | Position;
+  role?: string;
+  leagueId?: 'ALL' | LeagueId;
   clubId?: string;
   minRating?: number;
   maxRating?: number;
-  availability?: 'ALL' | 'available-transfer' | 'available-loan' | 'shortlist';
+  minAge?: number;
+  maxAge?: number;
+  minValue?: number;
+  maxValue?: number;
+  contractStatus?: 'ALL' | 'expiring' | 'mid' | 'long' | 'free-abroad';
+  loanAvailability?: 'ALL' | 'loan-available' | 'not-loanable';
+  onlyAvailable?: boolean;
+  availability?: 'ALL' | TransferAvailabilityStatus | 'shortlist';
+  sortBy?: WorldPlayerSortField;
+  sortDir?: SortDirection;
   includeUserClub?: boolean;
 }
 
@@ -47,8 +62,11 @@ export interface WorldPlayerSearchResult {
   loanFee: number;
   buyOptionFee: number;
   availabilityStatus: TransferAvailabilityStatus;
+  loanEligible: boolean;
   isShortlisted: boolean;
   isUserClub: boolean;
+  isAbroadOrFree?: boolean;
+  activeOfferId?: string;
   marketTargetId?: string;
 }
 
@@ -63,11 +81,29 @@ const LEAGUE_HOME_NATIONS: Record<LeagueId, string> = {
   mls: 'USA',
 };
 
+const POSITION_SORT_ORDER: Record<Position, number> = {
+  GK: 0,
+  DEF: 1,
+  MID: 2,
+  FWD: 3,
+};
+
 export function getPlayerAvailabilityStatus(player: Player): TransferAvailabilityStatus {
   if (player.availabilityStatus) return player.availabilityStatus;
   if (player.transferRequested) return 'listed-by-request';
   if ((player.morale ?? 74) < 46) return 'unhappy';
   return 'not-for-sale';
+}
+
+export function isPlayerTransferOrLoanAvailable(status: TransferAvailabilityStatus): boolean {
+  return status !== 'not-for-sale';
+}
+
+export function isPlayerLoanEligible(player: Player, status: TransferAvailabilityStatus, hasLoanTarget = false): boolean {
+  if (player.loanInfo) return false;
+  if (status === 'available-loan' || hasLoanTarget) return true;
+  if (status === 'not-for-sale') return false;
+  return player.age <= 25 && player.rating <= 84;
 }
 
 export function estimateClubAskingPrice(
@@ -104,6 +140,21 @@ function getClubsSortedByBudget(clubs: Record<string, Club>): Club[] {
   return sorted;
 }
 
+function matchesContractFilter(
+  player: Player,
+  contractStatus: WorldPlayerSearchFilters['contractStatus'],
+  isAbroadOrFree: boolean
+): boolean {
+  if (!contractStatus || contractStatus === 'ALL') return true;
+  if (contractStatus === 'free-abroad') return isAbroadOrFree;
+  if (isAbroadOrFree) return false;
+  const yrs = player.contractYears ?? 3;
+  if (contractStatus === 'expiring') return yrs <= 1;
+  if (contractStatus === 'mid') return yrs >= 2 && yrs <= 3;
+  if (contractStatus === 'long') return yrs >= 4;
+  return true;
+}
+
 export function searchAllWorldPlayers(
   state: CareerState,
   filters: WorldPlayerSearchFilters = {},
@@ -112,48 +163,110 @@ export function searchAllWorldPlayers(
   const shortlist = new Set(state.shortlistPlayerIds ?? []);
   const q = (filters.query ?? '').trim().toLowerCase();
   const pos = filters.position ?? 'ALL';
+  const roleFilter = filters.role && filters.role !== 'ALL' ? filters.role.toUpperCase() : null;
+  const leagueFilter = filters.leagueId && filters.leagueId !== 'ALL' ? filters.leagueId : null;
   const nat = filters.nationality && filters.nationality !== 'ALL' ? filters.nationality.toUpperCase() : null;
   const clubFilter = filters.clubId && filters.clubId !== 'ALL' ? filters.clubId : null;
   const minR = filters.minRating ?? 0;
   const maxR = filters.maxRating ?? 99;
+  const minAge = filters.minAge ?? 15;
+  const maxAge = filters.maxAge ?? 50;
+  const minValue = filters.minValue ?? 0;
+  const maxValue = filters.maxValue ?? Number.MAX_SAFE_INTEGER;
+  const contractStatus = filters.contractStatus ?? 'ALL';
+  const loanAvailFilter = filters.loanAvailability ?? 'ALL';
   const availFilter = filters.availability ?? 'ALL';
+  const onlyAvailable = Boolean(filters.onlyAvailable) && availFilter === 'ALL';
+
+  const activeOfferByPlayerId = new Map<string, string>();
+  for (const o of state.transferOffers ?? []) {
+    if (o.direction === 'outgoing' && (o.status === 'pending' || o.status === 'countered')) {
+      activeOfferByPlayerId.set(o.playerId, o.id);
+    }
+  }
+
+  // Index scouted transferMarket entries by sellerClubId+name for seamless deduplication
+  const marketByClubAndName = new Map<string, typeof state.transferMarket[number]>();
+  for (const t of state.transferMarket) {
+    if (t.sellerClubId) {
+      marketByClubAndName.set(`${t.sellerClubId}::${t.player.name}`, t);
+    }
+  }
 
   const results: WorldPlayerSearchResult[] = [];
   const seenPlayerIds = new Set<string>();
-  const clubValues = clubFilter && state.clubs[clubFilter] ? [state.clubs[clubFilter]] : Object.values(state.clubs);
+  const matchedMarketIds = new Set<string>();
+  const clubValues =
+    clubFilter && state.clubs[clubFilter]
+      ? [state.clubs[clubFilter]]
+      : Object.values(state.clubs);
 
   for (const club of clubValues) {
     if (!filters.includeUserClub && club.id === state.userClubId) continue;
     if (clubFilter && club.id !== clubFilter) continue;
+    if (leagueFilter && club.leagueId !== leagueFilter) continue;
+
     const leagueDef = getLeagueDef(club.leagueId);
     const sellerRep = state.clubReputations?.[club.id]?.overallRep ?? club.baseOvr;
     const clubNameLower = q ? club.name.toLowerCase() : '';
     const clubShortLower = q ? club.shortName.toLowerCase() : '';
+    const leagueNameLower = q ? leagueDef.name.toLowerCase() : '';
 
     for (const p of club.squad) {
       seenPlayerIds.add(p.id);
-      if (p.rating < minR || p.rating > maxR) continue;
-      if (pos !== 'ALL' && p.position !== pos) continue;
-      if (nat && p.nationality.toUpperCase() !== nat && (p.secondaryNationality?.toUpperCase() !== nat)) continue;
+      const marketMatch = marketByClubAndName.get(`${club.id}::${p.name}`);
+      if (marketMatch) {
+        matchedMarketIds.add(marketMatch.id);
+      }
 
-      const isShort = shortlist.has(p.id);
-      if (availFilter === 'shortlist' && !isShort) continue;
-      const status = getPlayerAvailabilityStatus(p);
+      if (p.rating < minR || p.rating > maxR) continue;
+      if (p.age < minAge || p.age > maxAge) continue;
+      if (p.value < minValue || p.value > maxValue) continue;
+      if (pos !== 'ALL' && p.position !== pos) continue;
+      if (roleFilter && p.role.toUpperCase() !== roleFilter) continue;
       if (
-        availFilter === 'available-transfer' &&
-        status !== 'available-transfer' &&
-        status !== 'listed-by-request' &&
-        status !== 'wants-to-leave'
+        nat &&
+        p.nationality.toUpperCase() !== nat &&
+        p.secondaryNationality?.toUpperCase() !== nat
       ) {
         continue;
       }
-      if (availFilter === 'available-loan' && status !== 'available-loan' && p.age > 24) continue;
+      if (!matchesContractFilter(p, contractStatus, false)) continue;
+
+      const isShort = shortlist.has(p.id);
+      if (availFilter === 'shortlist' && !isShort) continue;
+
+      let status = getPlayerAvailabilityStatus(p);
+      if (status === 'not-for-sale' && marketMatch) {
+        status = marketMatch.loanAvailable ? 'available-loan' : 'available-transfer';
+      }
+
+      const loanEligible = isPlayerLoanEligible(p, status, Boolean(marketMatch?.loanAvailable));
+
+      if (onlyAvailable) {
+        if (p.loanInfo) continue;
+        if (!isPlayerTransferOrLoanAvailable(status) && !marketMatch && !activeOfferByPlayerId.has(p.id)) {
+          continue;
+        }
+      }
+
+      if (availFilter !== 'ALL' && availFilter !== 'shortlist') {
+        if (availFilter === 'available-loan') {
+          if (status !== 'available-loan' && !loanEligible) continue;
+        } else if (status !== availFilter) {
+          continue;
+        }
+      }
+
+      if (loanAvailFilter === 'loan-available' && !loanEligible) continue;
+      if (loanAvailFilter === 'not-loanable' && loanEligible) continue;
 
       if (q) {
         const directMatch =
           p.name.toLowerCase().includes(q) ||
           clubNameLower.includes(q) ||
           clubShortLower.includes(q) ||
+          leagueNameLower.includes(q) ||
           p.role.toLowerCase().includes(q) ||
           p.nationality.toLowerCase().includes(q);
         if (!directMatch && !getCountryName(p.nationality, lang).toLowerCase().includes(q)) {
@@ -161,7 +274,10 @@ export function searchAllWorldPlayers(
         }
       }
 
-      const ask = estimateClubAskingPrice(p, club, sellerRep);
+      const ask = marketMatch
+        ? marketMatch.askingPrice
+        : estimateClubAskingPrice(p, club, sellerRep);
+
       results.push({
         id: p.id,
         player: p,
@@ -171,27 +287,60 @@ export function searchAllWorldPlayers(
         leagueId: club.leagueId,
         leagueName: leagueDef.name,
         askingPrice: ask,
-        loanFee: Math.max(300_000, Math.round((ask * 0.14) / 100_000) * 100_000),
-        buyOptionFee: Math.round((ask * 0.95) / 100_000) * 100_000,
+        loanFee:
+          marketMatch?.loanFee ??
+          Math.max(300_000, Math.round((ask * 0.14) / 100_000) * 100_000),
+        buyOptionFee:
+          marketMatch?.buyOptionFee ?? Math.round((ask * 0.95) / 100_000) * 100_000,
         availabilityStatus: status,
+        loanEligible,
         isShortlisted: isShort,
         isUserClub: club.id === state.userClubId,
+        isAbroadOrFree: false,
+        activeOfferId: activeOfferByPlayerId.get(p.id),
+        marketTargetId: marketMatch?.id,
       });
     }
   }
 
-  // Also include free-agent / external market targets not already in clubs
-  if (!clubFilter) {
+  // Include free-agent / external market targets not already matched to club squads
+  if (!clubFilter && !leagueFilter) {
     for (const t of state.transferMarket) {
-      if (seenPlayerIds.has(t.player.id)) continue;
+      if (matchedMarketIds.has(t.id) || seenPlayerIds.has(t.player.id)) continue;
+      if (t.sellerClubId && state.clubs[t.sellerClubId]) {
+        // Club player wasn't matched by name (e.g. already sold/retired), skip orphan
+        const stillInClub = state.clubs[t.sellerClubId].squad.some((sq) => sq.name === t.player.name);
+        if (stillInClub) continue;
+      }
       const p = t.player;
       if (p.rating < minR || p.rating > maxR) continue;
+      if (p.age < minAge || p.age > maxAge) continue;
+      if (p.value < minValue || p.value > maxValue) continue;
       if (pos !== 'ALL' && p.position !== pos) continue;
-      if (nat && p.nationality.toUpperCase() !== nat && p.secondaryNationality?.toUpperCase() !== nat) continue;
+      if (roleFilter && p.role.toUpperCase() !== roleFilter) continue;
+      if (
+        nat &&
+        p.nationality.toUpperCase() !== nat &&
+        p.secondaryNationality?.toUpperCase() !== nat
+      ) {
+        continue;
+      }
+      if (!matchesContractFilter(p, contractStatus, !t.sellerClubId)) continue;
 
       const isShort = shortlist.has(p.id);
       if (availFilter === 'shortlist' && !isShort) continue;
-      if (availFilter === 'available-loan' && !t.loanAvailable) continue;
+
+      const status: TransferAvailabilityStatus = t.loanAvailable
+        ? 'available-loan'
+        : 'available-transfer';
+      const loanEligible = Boolean(t.loanAvailable);
+
+      if (availFilter !== 'ALL' && availFilter !== 'shortlist') {
+        if (availFilter === 'available-loan' && !t.loanAvailable) continue;
+        if (availFilter !== 'available-loan' && status !== availFilter) continue;
+      }
+      if (loanAvailFilter === 'loan-available' && !loanEligible) continue;
+      if (loanAvailFilter === 'not-loanable' && loanEligible) continue;
 
       if (q) {
         const directMatch =
@@ -214,9 +363,12 @@ export function searchAllWorldPlayers(
         askingPrice: t.askingPrice,
         loanFee: t.loanFee ?? Math.round((t.askingPrice * 0.14) / 100_000) * 100_000,
         buyOptionFee: t.buyOptionFee ?? Math.round((t.askingPrice * 0.95) / 100_000) * 100_000,
-        availabilityStatus: t.loanAvailable ? 'available-loan' : 'available-transfer',
+        availabilityStatus: status,
+        loanEligible,
         isShortlisted: isShort,
         isUserClub: false,
+        isAbroadOrFree: !t.sellerClubId,
+        activeOfferId: activeOfferByPlayerId.get(p.id),
         marketTargetId: t.id,
       });
     }
@@ -225,12 +377,25 @@ export function searchAllWorldPlayers(
       if (seenPlayerIds.has(p.id)) continue;
       seenPlayerIds.add(p.id);
       if (p.rating < minR || p.rating > maxR) continue;
+      if (p.age < minAge || p.age > maxAge) continue;
+      if (p.value < minValue || p.value > maxValue) continue;
       if (pos !== 'ALL' && p.position !== pos) continue;
-      if (nat && p.nationality.toUpperCase() !== nat && (p.secondaryNationality?.toUpperCase() !== nat)) continue;
+      if (roleFilter && p.role.toUpperCase() !== roleFilter) continue;
+      if (
+        nat &&
+        p.nationality.toUpperCase() !== nat &&
+        p.secondaryNationality?.toUpperCase() !== nat
+      ) {
+        continue;
+      }
+      if (!matchesContractFilter(p, contractStatus, true)) continue;
 
       const isShort = shortlist.has(p.id);
       if (availFilter === 'shortlist' && !isShort) continue;
-      if (availFilter === 'available-loan') continue;
+      if (availFilter !== 'ALL' && availFilter !== 'shortlist' && availFilter !== 'available-transfer') {
+        continue;
+      }
+      if (loanAvailFilter === 'loan-available') continue;
 
       if (q) {
         const directMatch =
@@ -247,20 +412,59 @@ export function searchAllWorldPlayers(
         id: p.id,
         player: p,
         clubName: 'Abroad / Free Agent Pool',
-        clubShortName: 'ABRD',
+        clubShortName: 'FREE',
         leagueName: 'Global Pool',
         askingPrice: ask,
         loanFee: Math.max(300_000, Math.round((ask * 0.14) / 100_000) * 100_000),
         buyOptionFee: Math.round((ask * 0.95) / 100_000) * 100_000,
         availabilityStatus: 'available-transfer',
+        loanEligible: false,
         isShortlisted: isShort,
         isUserClub: false,
+        isAbroadOrFree: true,
+        activeOfferId: activeOfferByPlayerId.get(p.id),
       });
     }
   }
 
+  const sortBy = filters.sortBy ?? 'ovr';
+  const sortDir = filters.sortDir ?? (sortBy === 'name' || sortBy === 'position' ? 'asc' : 'desc');
+  const dirMult = sortDir === 'asc' ? 1 : -1;
+
   results.sort((a, b) => {
-    if (a.isShortlisted !== b.isShortlisted) return a.isShortlisted ? -1 : 1;
+    // Keep shortlist priority only when using default sort without explicit sort override
+    if (!filters.sortBy && a.isShortlisted !== b.isShortlisted) {
+      return a.isShortlisted ? -1 : 1;
+    }
+
+    let cmp = 0;
+    switch (sortBy) {
+      case 'value':
+        cmp = a.player.value - b.player.value;
+        break;
+      case 'age':
+        cmp = a.player.age - b.player.age;
+        break;
+      case 'potential': {
+        const potA = a.player.potential ?? a.player.rating;
+        const potB = b.player.potential ?? b.player.rating;
+        cmp = potA - potB;
+        break;
+      }
+      case 'position':
+        cmp = POSITION_SORT_ORDER[a.player.position] - POSITION_SORT_ORDER[b.player.position];
+        if (cmp === 0) cmp = a.player.role.localeCompare(b.player.role);
+        break;
+      case 'name':
+        cmp = a.player.name.localeCompare(b.player.name);
+        break;
+      case 'ovr':
+      default:
+        cmp = a.player.rating - b.player.rating;
+        break;
+    }
+
+    if (cmp !== 0) return cmp * dirMult;
     if (b.player.rating !== a.player.rating) return b.player.rating - a.player.rating;
     return a.askingPrice - b.askingPrice;
   });
@@ -419,10 +623,18 @@ function finalizePermanentOrLoanTransfer(
         askingPrice: undefined,
       });
 
+      const currentDps = buyerClub.mlsDesignatedPlayerIds ?? [];
+      const shouldAddDp =
+        buyerClub.leagueId === 'mls' &&
+        (Boolean(offer.registerAsMlsDp) || arrived.wage > 75_000) &&
+        !currentDps.includes(arrived.id) &&
+        currentDps.length < 3;
+
       const updatedBuyer: Club = {
         ...buyerClub,
         budget: buyerClub.budget - netBuyerCash,
         squad: [...filteredBuyerSquad, arrived],
+        mlsDesignatedPlayerIds: shouldAddDp ? [...currentDps, arrived.id] : buyerClub.mlsDesignatedPlayerIds,
       };
       nextClubs[buyerClub.id] = updatedBuyer;
     }
@@ -593,7 +805,7 @@ function finalizePermanentOrLoanTransfer(
       ? (state.abroadPlayers ?? []).filter((p) => p.id !== offer.playerId)
       : state.abroadPlayers;
 
-  return {
+  let finalizedState: CareerState = {
     ...state,
     clubs: nextClubs,
     transferMarket: nextMarket,
@@ -608,6 +820,27 @@ function finalizePermanentOrLoanTransfer(
     playerTransferRequests: resolvedRequests,
     notifications: nextNotifications.slice(0, 50),
   };
+
+  if (offer.dealType === 'permanent' && (offer.fee >= 12_000_000 || offer.playerRating >= 81)) {
+    if (buyerClub && finalizedState.stockMarket?.stocks?.[buyerClub.id]) {
+      finalizedState = recalculateStockMarketPrices(finalizedState, 'event', {
+        focusClubId: buyerClub.id,
+        eventBoost: 0.035,
+        reasonEn: `Marquee Signing: ${offer.playerName} Joined ${buyerClub.shortName}`,
+        reasonFa: `جذب ستاره بزرگ ${offer.playerName} اعتماد سهامداران را افزایش داد`,
+      });
+    }
+    if (sellerClub && finalizedState.stockMarket?.stocks?.[sellerClub.id] && offer.fee >= 22_000_000) {
+      finalizedState = recalculateStockMarketPrices(finalizedState, 'event', {
+        focusClubId: sellerClub.id,
+        eventBoost: 0.025,
+        reasonEn: `Major Sale Profit: €${(offer.fee / 1_000_000).toFixed(1)}M for ${offer.playerName}`,
+        reasonFa: `درآمدزایی قابل توجه از فروش ${offer.playerName}`,
+      });
+    }
+  }
+
+  return finalizedState;
 }
 
 export interface SubmitOutgoingOfferParams {
@@ -794,6 +1027,7 @@ export function submitOutgoingTransferOffer(
     exchangePlayerId: exchangePlayer?.id,
     exchangePlayerName: exchangePlayer?.name,
     exchangePlayerRating: exchangePlayer?.rating,
+    registerAsMlsDp: Boolean(params.registerAsMlsDp),
     counterFee,
     counterBuyOptionFee,
     counterWage: playerWantsTopRep ? Math.round((found.player.wage * 1.35) / 1_000) * 1_000 : undefined,
@@ -868,7 +1102,8 @@ export function respondToOutgoingCounteroffer(
         existing.counterWage ?? existing.proposedWage,
         existing.exchangePlayerId
           ? userClub.squad.find((p) => p.id === existing.exchangePlayerId)
-          : undefined
+          : undefined,
+        Boolean(existing.registerAsMlsDp)
       );
       if (!mlsCheck.ok) {
         return { state, error: mlsCheck.errorEn };
@@ -937,7 +1172,8 @@ export function respondToOutgoingCounteroffer(
         existing.proposedWage,
         existing.exchangePlayerId
           ? userClub.squad.find((p) => p.id === existing.exchangePlayerId)
-          : undefined
+          : undefined,
+        Boolean(existing.registerAsMlsDp)
       );
       if (!mlsCheck.ok) {
         return { state, error: mlsCheck.errorEn };
@@ -1360,8 +1596,40 @@ export function processMatchdayTransferRequestsAndOffers(
   let nextRequests: PlayerTransferRequestItem[] = [...(state.playerTransferRequests ?? [])];
   let updatedUserSquad = [...userClub.squad];
   const leagueHomeNat = LEAGUE_HOME_NATIONS[userClub.leagueId];
+  const userWinStreak = state.clubHistories?.[userClub.id]?.records.currentWinStreak ?? 0;
 
-  if (md >= 3 && md <= 17) {
+  if (userWinStreak >= 2) {
+    // Winning streaks keep the dressing room united: withdraw soft unrest requests once morale recovers
+    const withdrawnIds = new Set<string>();
+    nextRequests = nextRequests.map((req) => {
+      if (req.status !== 'pending') return req;
+      const pl = updatedUserSquad.find((sp) => sp.id === req.playerId);
+      if (!pl || (pl.morale ?? 72) < 58) return req;
+      if (
+        req.reason === 'manager-disagreement' ||
+        req.reason === 'poor-performance' ||
+        req.reason === 'unhappy' ||
+        req.reason === 'low-playing-time'
+      ) {
+        withdrawnIds.add(req.playerId);
+        return { ...req, status: 'convinced' as const };
+      }
+      return req;
+    });
+    if (withdrawnIds.size > 0) {
+      updatedUserSquad = updatedUserSquad.map((pl) =>
+        withdrawnIds.has(pl.id) &&
+        (pl.availabilityStatus === 'wants-to-leave' || pl.availabilityStatus === 'unhappy')
+          ? {
+              ...pl,
+              transferRequested: false,
+              transferRequestReason: undefined,
+              availabilityStatus: 'not-for-sale',
+            }
+          : pl
+      );
+    }
+  } else if (md >= 3 && md <= 17) {
     const activePendingReqPlayerIds = new Set(
       nextRequests.filter((r) => r.status === 'pending').map((r) => r.playerId)
     );
