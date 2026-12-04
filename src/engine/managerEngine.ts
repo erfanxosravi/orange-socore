@@ -30,7 +30,7 @@ export interface ManagerAvatarOption {
 export const MANAGER_AVATARS: ManagerAvatarOption[] = [
   {
     id: 'classic-suit',
-    labelEn: 'Touchline Suit',
+    labelEn: 'Orange Socor Suit',
     labelFa: 'کت‌وشلوار رسمی',
     descEn: 'Tailored dark blazer & championship poise',
     descFa: 'استایل رسمی کلاسیک کنار خط طولی',
@@ -68,7 +68,7 @@ export const MANAGER_AVATARS: ManagerAvatarOption[] = [
     id: 'veteran-coach',
     labelEn: 'Veteran Commander',
     labelFa: 'مربی باتجربه',
-    descEn: 'Seasoned touchline authority with calm composure',
+    descEn: 'Seasoned Orange Socor authority with calm composure',
     descFa: 'آرامش و تجربه بالا در بازی‌های بزرگ',
     accent: '#d97706',
     initialsBg: '#27272a',
@@ -859,7 +859,7 @@ export function buildManagerPressHeadline(
   if (rank <= 3) {
     return lang === 'fa'
       ? `گفت‌وگو با ${name}: ${clubName} همچنان مدعی جدی کورس قهرمانی و سهمیه اروپاست.`
-      : `Touchline Talk: ${name} keeps ${clubName} firmly in the title and European hunt.`;
+      : `Orange Socor Talk: ${name} keeps ${clubName} firmly in the title and European hunt.`;
   }
   return lang === 'fa'
     ? `پیام ${name} به هواداران ${clubName}: «تمرکز کامل روی بازی بعدی و بازگشت به مسیر پیروزی است.»`

@@ -1021,7 +1021,7 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
             </div>
           </section>
 
-          {/* Fixed-Height Touchline & Substitution Alerts Bar (zero layout jump when alerts arrive) */}
+          {/* Fixed-Height Orange Socor & Substitution Alerts Bar (zero layout jump when alerts arrive) */}
           <section
             className={`perf-card h-[48px] px-3.5 rounded-2xl border flex items-center justify-between gap-2.5 transition-colors ${
               latestAlert
@@ -1057,7 +1057,7 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
             ) : (
               <div className="flex items-center gap-2 text-xs text-neutral-400 dark:text-neutral-500 min-w-0">
                 <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t('match.touchlineCalm')}</span>
+                <span className="truncate">{t('match.orangeSocorCalm')}</span>
               </div>
             )}
           </section>

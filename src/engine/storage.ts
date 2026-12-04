@@ -35,11 +35,11 @@ import { createDefaultClubTactics } from './tacticsEngine';
 import { createInitialYouthAcademy } from './youthAcademy';
 import type { AppLanguage, AudioSettings, CareerState, LeagueId, MatchSpeedSettings } from './types';
 
-const CAREER_STORAGE_KEY = 'touchline26_career_v1';
-const THEME_STORAGE_KEY = 'touchline26_theme_v1';
-const AUDIO_STORAGE_KEY = 'touchline26_audio_v1';
-const LANGUAGE_STORAGE_KEY = 'touchline26_lang_v1';
-const SPEED_STORAGE_KEY = 'touchline26_speed_v1';
+const CAREER_STORAGE_KEY = 'orange_socor_career_v1';
+const THEME_STORAGE_KEY = 'orange_socor_theme_v1';
+const AUDIO_STORAGE_KEY = 'orange_socor_audio_v1';
+const LANGUAGE_STORAGE_KEY = 'orange_socor_lang_v1';
+const SPEED_STORAGE_KEY = 'orange_socor_speed_v1';
 
 export function saveCareer(state: CareerState): void {
   try {

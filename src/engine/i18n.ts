@@ -901,7 +901,7 @@ export const EN_DICT = {
   'match.goalSummaryTitle': 'Match Goals Summary',
   'match.goalToastLabel': 'GOAL!',
   'match.assistPrefix': 'assist',
-  'match.touchlineCalm': 'Touchline calm — no active alerts',
+  'match.orangeSocorCalm': 'Orange Socor calm — no active alerts',
   'match.alertsCountBadge': '{count} alerts',
   'match.fullTimeSummaryBadge': 'Full Time',
 
@@ -2298,7 +2298,7 @@ export const FA_DICT: Record<TranslationKey, string> = {
   'match.goalSummaryTitle': 'خلاصه گل‌های مسابقه',
   'match.goalToastLabel': 'گل!',
   'match.assistPrefix': 'پاس گل',
-  'match.touchlineCalm': 'کنار خط آرام است — هشداری ثبت نشده',
+  'match.orangeSocorCalm': 'کنار خط آرام است — هشداری ثبت نشده',
   'match.alertsCountBadge': '{count} هشدار',
   'match.fullTimeSummaryBadge': 'پایان بازی',
 

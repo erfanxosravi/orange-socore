@@ -2360,7 +2360,7 @@ test('Formation ratings WeakMap cache, awards projection cache, and deferred car
     scheduleSaveCareer(career, 200);
     flushPendingCareerSave();
     clearPendingCareerSave();
-    assert.ok(store.has('touchline26_career_v1'));
+    assert.ok(store.has('orange_socor_career_v1'));
   } finally {
     (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
   }
