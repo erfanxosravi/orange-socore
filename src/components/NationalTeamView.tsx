@@ -32,7 +32,7 @@ import type {
 } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
-import { StyledSelect } from './playerUi';
+import { GoalScorerLine, StyledSelect } from './playerUi';
 
 interface NationalTeamViewProps {
   career: CareerState;
@@ -395,20 +395,35 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                       .map((m) => (
                         <div
                           key={m.id}
-                          className="px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 flex items-center justify-between gap-2 text-xs"
+                          className="px-3 py-2 rounded-xl bg-neutral-50 dark:bg-neutral-800/60 space-y-1.5 text-xs"
                         >
-                          <span className="truncate font-medium">
-                            {lang === 'fa'
-                              ? getNationalTeamDef(m.homeCode).nameFa
-                              : getNationalTeamDef(m.homeCode).nameEn}{' '}
-                            {m.played ? `${m.homeGoals}-${m.awayGoals}` : 'vs'}{' '}
-                            {lang === 'fa'
-                              ? getNationalTeamDef(m.awayCode).nameFa
-                              : getNationalTeamDef(m.awayCode).nameEn}
-                          </span>
-                          <span className="font-mono-num text-[11px] text-neutral-500 shrink-0">
-                            {m.played ? 'FT' : `MD ${m.scheduledMatchday}`}
-                          </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium">
+                              {lang === 'fa'
+                                ? getNationalTeamDef(m.homeCode).nameFa
+                                : getNationalTeamDef(m.homeCode).nameEn}{' '}
+                              {m.played ? `${m.homeGoals}-${m.awayGoals}` : 'vs'}{' '}
+                              {lang === 'fa'
+                                ? getNationalTeamDef(m.awayCode).nameFa
+                                : getNationalTeamDef(m.awayCode).nameEn}
+                            </span>
+                            <span className="font-mono-num text-[11px] text-neutral-500 shrink-0">
+                              {m.played ? 'FT' : `MD ${m.scheduledMatchday}`}
+                            </span>
+                          </div>
+                          {m.played && m.scorers.length > 0 && (
+                            <div className="pt-1 border-t border-neutral-200/70 dark:border-neutral-700/70 flex flex-wrap gap-x-2.5 gap-y-1">
+                              {m.scorers.map((s, si) => (
+                                <GoalScorerLine
+                                  key={`${m.id}-s-${si}`}
+                                  minute={s.minute}
+                                  scorerName={s.playerName}
+                                  assistName={s.assistName}
+                                  lang={lang}
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                   </div>
@@ -477,7 +492,7 @@ export const NationalTeamView: React.FC<NationalTeamViewProps> = ({
                             </div>
                             <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
                               {player.role} · {clubName} · {player.nationalTeamCaps ?? 0} caps /{' '}
-                              {player.nationalTeamGoals ?? 0} G
+                              {player.nationalTeamGoals ?? 0} G / {player.nationalTeamAssists ?? 0} A
                             </div>
                             <div className="text-[10px] text-neutral-400 font-mono-num truncate">
                               {t('nt.fitBadge', { val: Math.round(player.fitness ?? 82) })} ·{' '}

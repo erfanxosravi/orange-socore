@@ -64,35 +64,78 @@ export function buildBroadcastCommentaryLine(
         );
 
       case 'goal': {
-        if (event.situationTag === 'penalty-goal') {
+        if (event.situationTag === 'penalty-goal' || event.goalOrigin === 'penalty') {
           return pickVariant(
             [
-              `توی دروازه! گل از روی نقطه پنالتی! ${player} با خونسردی توپ را به گوشه دروازه ${teamName} می‌فرستد!`,
+              `توی دروازه! گل از روی نقطه پنالتی! ${player} با خونسردی توپ را به گوشه دروازه حریف می‌فرستد!`,
               `گل برای ${teamName}! ${player} دروازه‌بان را فریب می‌دهد و ضربه پنالتی را با قدرت تبدیل به گل می‌کند!`,
               `چه ضربه بی‌نقصی! ${player} از روی نقطه پنالتی تور دروازه حریف را به لرزه درمی‌آورد!`,
             ],
             variant
           );
         }
-        if (event.situationTag === 'late-winner') {
+        if (event.goalOrigin === 'direct-freekick') {
           return pickVariant(
             [
-              `باورنکردنیه! گل در دقایق پایانی! ${player} ورزشگاه را منفجر می‌کند و ${teamName} را پیش می‌اندازد!`,
-              `توی دروازه در دقیقه ${event.minute}! ${player} قهرمان لحظات پایانی برای ${teamName} می‌شود!`,
-              `چه درام بزرگی! ضربه مرگبار ${player} در دقایق آخر می‌تواند سرنوشت بازی را به سود ${teamName} تمام کند!`,
+              `چه ضربه ایستگاهی تماشایی! ${player} از روی ضربه آزاد مستقیم توپ را به کنج دروازه می‌فرستد!`,
+              `گل مستقیم از ضربه آزاد! شوت کات‌دار ${player} از دیوار دفاعی رد می‌شود و برای ${teamName} گل می‌شود!`,
             ],
             variant
           );
         }
-        if (event.situationTag === 'equalizer') {
+        if (event.goalOrigin === 'rebound') {
           return pickVariant(
             [
-              `گل تساوی! ${player} حساب کار را برابر می‌کند و ${teamName} دوباره به بازی برمی‌گردد!`,
-              `توی دروازه! واکنش سریع از ${teamName}! ${player} با ضربه‌ای تماشایی بازی را به تساوی می‌کشاند!`,
-              `گل! درست در لحظه‌ای که لازم بود، ${player} قفل دروازه را می‌شکند و نتیجه برابر می‌شود!`,
+              `روی ریباند! ${player} سریع‌تر از همه به توپ برگشتی می‌رسد و آن را به تور می‌چسباند!`,
+              `توی دروازه! ${player} توپ برگشتی درون محوطه را بدون معطلی تبدیل به گل برای ${teamName} می‌کند!`,
             ],
             variant
           );
+        }
+        if (event.goalOrigin === 'own-goal') {
+          return pickVariant(
+            [
+              `توپ با برخورد به مدافع تغییر مسیر داد و وارد دروازه شد؛ گل به سود ${teamName} با فشار ${player}!`,
+              `گل برای ${teamName}! ارسال تند ${player} پس از برخورد تصادفی به مدافع حریف به تور دروازه نشست!`,
+            ],
+            variant
+          );
+        }
+        if (event.situationTag === 'late-winner') {
+          return assist
+            ? pickVariant(
+                [
+                  `باورنکردنیه! گل دقایق پایانی! پاس طلایی ${assist} و ضربه مرگبار ${player} ورزشگاه را منفجر می‌کند!`,
+                  `توی دروازه در دقیقه ${event.minute}! ${assist} توپ را روی پای ${player} می‌گذارد و ${teamName} پیش می‌افتد!`,
+                ],
+                variant
+              )
+            : pickVariant(
+                [
+                  `باورنکردنیه! گل در دقایق پایانی! ${player} ورزشگاه را منفجر می‌کند و ${teamName} را پیش می‌اندازد!`,
+                  `توی دروازه در دقیقه ${event.minute}! ${player} قهرمان لحظات پایانی برای ${teamName} می‌شود!`,
+                  `چه درام بزرگی! ضربه مرگبار ${player} در دقایق آخر می‌تواند سرنوشت بازی را به سود ${teamName} تمام کند!`,
+                ],
+                variant
+              );
+        }
+        if (event.situationTag === 'equalizer') {
+          return assist
+            ? pickVariant(
+                [
+                  `گل تساوی! پاس دقیق ${assist} و ضربه تمام‌کننده ${player} حساب کار را برای ${teamName} برابر می‌کند!`,
+                  `توی دروازه! همکاری سریع ${assist} و ${player} بازی را به تساوی می‌کشاند!`,
+                ],
+                variant
+              )
+            : pickVariant(
+                [
+                  `گل تساوی! ${player} حساب کار را برابر می‌کند و ${teamName} دوباره به بازی برمی‌گردد!`,
+                  `توی دروازه! واکنش سریع از ${teamName}! ${player} با ضربه‌ای تماشایی بازی را به تساوی می‌کشاند!`,
+                  `گل! درست در لحظه‌ای که لازم بود، ${player} قفل دروازه را می‌شکند و نتیجه برابر می‌شود!`,
+                ],
+                variant
+              );
         }
         if (event.situationTag === 'opener') {
           return assist
@@ -335,7 +378,7 @@ export function buildBroadcastCommentaryLine(
       );
 
     case 'goal': {
-      if (event.situationTag === 'penalty-goal') {
+      if (event.situationTag === 'penalty-goal' || event.goalOrigin === 'penalty') {
         return pickVariant(
           [
             `GOAL! Ice in the veins! ${player} sends the keeper the wrong way from the spot for ${teamName}!`,
@@ -345,25 +388,68 @@ export function buildBroadcastCommentaryLine(
           variant
         );
       }
-      if (event.situationTag === 'late-winner') {
+      if (event.goalOrigin === 'direct-freekick') {
         return pickVariant(
           [
-            `OH, SCENES AT THE ${event.minute}TH MINUTE! ${player} fires ${teamName} in front right at the death!`,
-            `UNBELIEVABLE DRAMA! ${player} lashes it home late on — ${teamName} might just have won it!`,
-            `STOPPAGE-TIME MAGIC! ${player} sends the ${teamName} supporters into pure delirium!`,
+            `WHAT A FREE KICK! ${player} whips it over the wall and into the top corner for ${teamName}!`,
+            `SET-PIECE PERFECTION! ${player} curls a direct free kick beyond the keeper!`,
           ],
           variant
         );
       }
-      if (event.situationTag === 'equalizer') {
+      if (event.goalOrigin === 'rebound') {
         return pickVariant(
           [
-            `EQUALIZER! ${player} drags ${teamName} right back into this match with a fierce strike!`,
-            `ALL SQUARE! ${player} rises to the moment and levels the score for ${teamName}!`,
-            `GOAL! What a response from ${teamName}! ${player} makes no mistake and restores parity!`,
+            `POACHER'S INSTINCT! ${player} reacts quickest to the loose rebound and tucks it away for ${teamName}!`,
+            `GOAL ON THE REBOUND! ${player} pounces inside the six-yard box and fires home!`,
           ],
           variant
         );
+      }
+      if (event.goalOrigin === 'own-goal') {
+        return pickVariant(
+          [
+            `DEFLECTED IN! ${player}'s fierce delivery takes a wicked deflection off a defender and spins into the net for ${teamName}!`,
+            `UNFORTUNATE DEFLECTION! Pressure from ${player} forces the ball over the line for ${teamName}!`,
+          ],
+          variant
+        );
+      }
+      if (event.situationTag === 'late-winner') {
+        return assist
+          ? pickVariant(
+              [
+                `OH, SCENES AT THE ${event.minute}TH MINUTE! ${assist} picks out ${player} to fire ${teamName} in front right at the death!`,
+                `UNBELIEVABLE DRAMA! ${assist} slides the ball across and ${player} lashes it home late on for ${teamName}!`,
+              ],
+              variant
+            )
+          : pickVariant(
+              [
+                `OH, SCENES AT THE ${event.minute}TH MINUTE! ${player} fires ${teamName} in front right at the death!`,
+                `UNBELIEVABLE DRAMA! ${player} lashes it home late on — ${teamName} might just have won it!`,
+                `STOPPAGE-TIME MAGIC! ${player} sends the ${teamName} supporters into pure delirium!`,
+              ],
+              variant
+            );
+      }
+      if (event.situationTag === 'equalizer') {
+        return assist
+          ? pickVariant(
+              [
+                `EQUALIZER! ${assist} tees up ${player} to drag ${teamName} right back into this match!`,
+                `ALL SQUARE! Brilliant delivery from ${assist} and ${player} levels it for ${teamName}!`,
+              ],
+              variant
+            )
+          : pickVariant(
+              [
+                `EQUALIZER! ${player} drags ${teamName} right back into this match with a fierce strike!`,
+                `ALL SQUARE! ${player} rises to the moment and levels the score for ${teamName}!`,
+                `GOAL! What a response from ${teamName}! ${player} makes no mistake and restores parity!`,
+              ],
+              variant
+            );
       }
       if (event.situationTag === 'opener') {
         return assist

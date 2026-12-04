@@ -601,9 +601,13 @@ function finalizePermanentOrLoanTransfer(
     }
 
     if (buyerClub) {
-      const filteredBuyerSquad = exchangePlayer
-        ? buyerClub.squad.filter((p) => p.id !== exchangePlayer!.id)
-        : [...buyerClub.squad];
+      const srcNorm = sourcePlayer.name.trim().toLowerCase();
+      const filteredBuyerSquad = buyerClub.squad.filter(
+        (p) =>
+          (!exchangePlayer || p.id !== exchangePlayer.id) &&
+          p.id !== sourcePlayer.id &&
+          !(p.name.trim().toLowerCase() === srcNorm && p.position === sourcePlayer.position)
+      );
       const assignedNo = assignAvailableShirtNumber(
         filteredBuyerSquad.map((p) => p.shirtNumber),
         retiredNumsBuyer,

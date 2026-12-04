@@ -699,6 +699,7 @@ export interface Player {
   representedNation?: string;
   nationalTeamCaps?: number;
   nationalTeamGoals?: number;
+  nationalTeamAssists?: number;
   nationalTeamHonors?: string[];
   internationalCallUp?: boolean;
   /** Active loan registration metadata when temporarily registered at a loan club */
@@ -935,6 +936,7 @@ export interface CompetitionMatch {
     playerId?: string;
     playerName: string;
     assistId?: string;
+    assistPlayerId?: string | null;
     assistName?: string;
     minute: number;
   }[];
@@ -1178,13 +1180,23 @@ export type CommentarySituationTag =
   | 'dangerous-tackle'
   | 'professional-foul';
 
+export type GoalOrigin =
+  | 'open-play'
+  | 'penalty'
+  | 'direct-freekick'
+  | 'solo'
+  | 'rebound'
+  | 'own-goal';
+
 export interface MatchEvent {
   minute: number;
   type: MatchEventType;
   teamId?: string;
   playerId?: string;
   playerName?: string;
+  assistPlayerId?: string | null;
   assistName?: string;
+  goalOrigin?: GoalOrigin;
   gkName?: string;
   subOutName?: string;
   scoreHome?: number;
@@ -1213,7 +1225,13 @@ export interface LiveMatchState {
   awayXG: number;
   homePossession: number;
   events: MatchEvent[];
-  goalScorerIds: { teamId: string; playerId: string; assistId?: string }[];
+  goalScorerIds: {
+    teamId: string;
+    playerId: string;
+    assistId?: string;
+    assistPlayerId?: string | null;
+    assistName?: string;
+  }[];
   yellowCardIds: string[];
   redCardIds?: string[];
   injuredPlayers?: { teamId: string; playerId: string; type: InjuryType; severity: InjurySeverity }[];
@@ -1520,7 +1538,14 @@ export interface DomesticCupMatch {
   penaltiesWinnerId?: string;
   homePenalties?: number;
   awayPenalties?: number;
-  scorers: { clubId: string; playerName: string; minute: number }[];
+  scorers: {
+    clubId: string;
+    playerId?: string;
+    playerName: string;
+    assistPlayerId?: string | null;
+    assistName?: string;
+    minute: number;
+  }[];
 }
 
 export interface DomesticCupEdition {
@@ -1554,7 +1579,14 @@ export interface MlsPlayoffMatch {
   homePenalties?: number;
   awayPenalties?: number;
   penaltiesWinnerId?: string;
-  scorers: { clubId: string; playerName: string; minute: number }[];
+  scorers: {
+    clubId: string;
+    playerId?: string;
+    playerName: string;
+    assistPlayerId?: string | null;
+    assistName?: string;
+    minute: number;
+  }[];
 }
 
 export interface MlsPlayoffsState {
@@ -1765,7 +1797,14 @@ export interface NationalTeamMatch {
   homePenalties?: number;
   awayPenalties?: number;
   penaltiesWinnerCode?: string;
-  scorers: { teamCode: string; playerId?: string; playerName: string; minute: number }[];
+  scorers: {
+    teamCode: string;
+    playerId?: string;
+    playerName: string;
+    assistPlayerId?: string | null;
+    assistName?: string;
+    minute: number;
+  }[];
   mustHaveWinner?: boolean;
 }
 

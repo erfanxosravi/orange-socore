@@ -431,10 +431,57 @@ function simulateSingleMlsPlayoffMatch(
       .filter((e) => e.type === 'goal' && e.playerName && e.teamId)
       .map((e) => ({
         clubId: e.teamId!,
+        playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   };
+}
+
+function applyCupMatchGoalAndAssistStats(
+  clubs: Record<string, Club>,
+  live: LiveMatchState
+): Record<string, Club> {
+  const nextClubs = { ...clubs };
+  const updateClub = (clubId: string, isHome: boolean) => {
+    const club = nextClubs[clubId];
+    if (!club) return;
+    const starterIds = new Set(club.squad.slice(0, 11).map((p) => p.id));
+    const subInIds = new Set((isHome ? live.homeSubInIds : live.awaySubInIds) ?? []);
+    const playedIds = new Set<string>([...starterIds, ...subInIds]);
+    const goalsMap = new Map<string, number>();
+    const assistsMap = new Map<string, number>();
+
+    for (const g of live.goalScorerIds) {
+      if (g.teamId !== clubId) continue;
+      goalsMap.set(g.playerId, (goalsMap.get(g.playerId) ?? 0) + 1);
+      const assistPid = g.assistPlayerId ?? g.assistId;
+      if (assistPid) {
+        assistsMap.set(assistPid, (assistsMap.get(assistPid) ?? 0) + 1);
+      }
+    }
+
+    nextClubs[clubId] = {
+      ...club,
+      squad: club.squad.map((p) => {
+        const played = playedIds.has(p.id);
+        const g = goalsMap.get(p.id) ?? 0;
+        const a = assistsMap.get(p.id) ?? 0;
+        if (!played && g === 0 && a === 0) return p;
+        return {
+          ...p,
+          appearances: played ? p.appearances + 1 : p.appearances,
+          goals: p.goals + g,
+          assists: p.assists + a,
+        };
+      }),
+    };
+  };
+  updateClub(live.homeClubId, true);
+  updateClub(live.awayClubId, false);
+  return nextClubs;
 }
 
 export function simulatePendingAiMlsPlayoffMatches(
@@ -598,7 +645,10 @@ export function applyUserMlsPlayoffMatchResult(
       .filter((e) => e.type === 'goal' && e.playerName && e.teamId)
       .map((e) => ({
         clubId: e.teamId!,
+        playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   };
@@ -607,10 +657,10 @@ export function applyUserMlsPlayoffMatchResult(
     ...state.mlsPlayoffs,
     matches: state.mlsPlayoffs.matches.map((m) => (m.id === matchId ? updatedMatch : m)),
   };
-  nextPlayoffs = simulatePendingAiMlsPlayoffMatches(nextPlayoffs, state.clubs, state.userClubId, rng);
+  let nextClubs = applyCupMatchGoalAndAssistStats(state.clubs, live);
+  nextPlayoffs = simulatePendingAiMlsPlayoffMatches(nextPlayoffs, nextClubs, state.userClubId, rng);
 
   const userWonCup = nextPlayoffs.phase === 'completed' && nextPlayoffs.championClubId === state.userClubId;
-  let nextClubs = state.clubs;
   const nextFinances = [...state.finances];
   let trophiesWon = state.trophiesWon;
 
@@ -764,7 +814,10 @@ function simulateSingleCupMatch(
       .filter((e) => e.type === 'goal' && e.playerName && e.teamId)
       .map((e) => ({
         clubId: e.teamId!,
+        playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   };
@@ -943,28 +996,31 @@ export function applyUserDomesticCupMatchResult(
       .filter((e) => e.type === 'goal' && e.playerName && e.teamId)
       .map((e) => ({
         clubId: e.teamId!,
+        playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   };
 
+  let nextClubs = applyCupMatchGoalAndAssistStats(state.clubs, live);
   let nextEd: DomesticCupEdition = {
     ...ed,
     matches: ed.matches.map((m) => (m.id === matchId ? updatedMatch : m)),
   };
-  nextEd = advanceCupEditionStageIfReady(nextEd, state.clubs);
+  nextEd = advanceCupEditionStageIfReady(nextEd, nextClubs);
   // Also simulate any AI matches already scheduled on/before current matchday for next stage if ready
   nextEd = {
     ...nextEd,
     matches: nextEd.matches.map((m) => {
       if (m.played || m.scheduledMatchday > state.matchday) return m;
       if (m.homeClubId === state.userClubId || m.awayClubId === state.userClubId) return m;
-      return simulateSingleCupMatch(m, state.clubs, rng);
+      return simulateSingleCupMatch(m, nextClubs, rng);
     }),
   };
-  nextEd = advanceCupEditionStageIfReady(nextEd, state.clubs);
+  nextEd = advanceCupEditionStageIfReady(nextEd, nextClubs);
 
-  let nextClubs = state.clubs;
   const nextFinances: FinanceRecord[] = [...state.finances];
   let trophiesWon = state.trophiesWon;
 

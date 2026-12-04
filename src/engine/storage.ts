@@ -8,6 +8,7 @@ import {
 } from './commentarySync';
 import { LEAGUES, buildAllClubs, buildInitialAbroadPlayers, getClubsForLeague } from './data';
 import { buildInitialFanStates, buildInitialRivalries } from './fansAndRivals';
+import { deduplicateSquadPlayers } from './formations';
 import { assignAvailableShirtNumber, assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import {
@@ -142,7 +143,8 @@ export function migrateCareerState(parsed: CareerState): CareerState {
   }
 
   for (const [clubId, club] of Object.entries(parsed.clubs)) {
-    const normalized = club.squad.map((p) => {
+    const deduped = deduplicateSquadPlayers(club.squad);
+    const normalized = deduped.map((p) => {
       const prepped = ensurePlayerNationalityProfile(
         ensurePlayerCondition(
           ensurePlayerCareerProfile({

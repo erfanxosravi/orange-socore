@@ -174,7 +174,13 @@ export function generateWeeklyMarket(
   const userOvr = userClub ? userClub.baseOvr : 78;
   const userBudget = userClub ? userClub.budget : 30_000_000;
   const otherClubs = Object.values(clubs).filter((c) => c.id !== userClubId);
-  const ownedNames = new Set(userClub ? userClub.squad.map((p) => p.name) : []);
+  const ownedNames = new Set(userClub ? userClub.squad.map((p) => p.name.trim().toLowerCase()) : []);
+  const allClubNames = new Set<string>();
+  for (const c of Object.values(clubs)) {
+    for (const p of c.squad) {
+      allClubNames.add(p.name.trim().toLowerCase());
+    }
+  }
 
   const targets: TransferTarget[] = [];
   const usedNames = new Set<string>();
@@ -183,15 +189,17 @@ export function generateWeeklyMarket(
     const useExternal = i % 3 === 0;
     if (useExternal) {
       const template = FREE_AGENT_NAMES[Math.floor(rng() * FREE_AGENT_NAMES.length)];
+      const normName = template.name.trim().toLowerCase();
       if (
-        ownedNames.has(template.name) ||
-        usedNames.has(template.name) ||
+        ownedNames.has(normName) ||
+        allClubNames.has(normName) ||
+        usedNames.has(normName) ||
         retiredPlayerNames.has(template.name)
       ) {
         continue;
       }
       if (template.baseOvr > userOvr + 6) continue;
-      usedNames.add(template.name);
+      usedNames.add(normName);
 
       const rating = Math.max(69, Math.min(90, template.baseOvr + Math.floor(rng() * 3) - 1));
       const value = calculatePlayerValue(rating, template.age);
@@ -236,17 +244,18 @@ export function generateWeeklyMarket(
       const seller = pool[Math.floor(rng() * pool.length)];
       if (!seller || seller.squad.length <= 16) continue;
       const candidate = seller.squad[Math.floor(rng() * seller.squad.length)];
+      const candNorm = candidate ? candidate.name.trim().toLowerCase() : '';
       if (
         !candidate ||
-        ownedNames.has(candidate.name) ||
-        usedNames.has(candidate.name) ||
+        ownedNames.has(candNorm) ||
+        usedNames.has(candNorm) ||
         retiredPlayerNames.has(candidate.name) ||
         candidate.retirementStatus === 'retiring_end_of_season'
       ) {
         continue;
       }
       if (targets.length < 6 && candidate.value > userBudget * 1.15) continue;
-      usedNames.add(candidate.name);
+      usedNames.add(candNorm);
 
       const askingPrice =
         Math.round((candidate.value * (1.0 + rng() * 0.22)) / 100_000) * 100_000;
@@ -259,7 +268,6 @@ export function generateWeeklyMarket(
           ensurePlayerCondition(
             ensurePlayerCareerProfile({
               ...candidate,
-              id: `tr-s${season}-w${week}-${i}`,
               goals: 0,
               assists: 0,
               appearances: 0,
@@ -514,6 +522,27 @@ export function computeTopScorers(clubs: Club[], limit = 15): TopScorerEntry[] {
   return entries.slice(0, limit);
 }
 
+export function computeTopAssists(clubs: Club[], limit = 15): TopScorerEntry[] {
+  const entries: TopScorerEntry[] = [];
+  for (const club of clubs) {
+    for (const player of club.squad) {
+      entries.push({
+        player,
+        clubId: club.id,
+        clubName: club.name,
+        shortName: club.shortName,
+        primaryColor: club.primaryColor,
+      });
+    }
+  }
+  entries.sort((a, b) => {
+    if (b.player.assists !== a.player.assists) return b.player.assists - a.player.assists;
+    if (b.player.goals !== a.player.goals) return b.player.goals - a.player.goals;
+    return b.player.rating - a.player.rating;
+  });
+  return entries.slice(0, limit);
+}
+
 function applyMatchResultToClubs(
   clubs: Record<string, Club>,
   result: LiveMatchState,
@@ -540,8 +569,9 @@ function applyMatchResultToClubs(
     for (const g of result.goalScorerIds) {
       if (g.teamId === clubId) {
         goalsMap.set(g.playerId, (goalsMap.get(g.playerId) ?? 0) + 1);
-        if (g.assistId) {
-          assistsMap.set(g.assistId, (assistsMap.get(g.assistId) ?? 0) + 1);
+        const assistPid = g.assistPlayerId ?? g.assistId;
+        if (assistPid) {
+          assistsMap.set(assistPid, (assistsMap.get(assistPid) ?? 0) + 1);
         }
       }
     }
@@ -1620,6 +1650,15 @@ export function buyMarketPlayer(
   if (userClub.squad.length >= 28) {
     return { state, error: 'Squad limit reached (28 players max). Sell a player first.' };
   }
+  const targetNormName = target.player.name.trim().toLowerCase();
+  const alreadyOwned = userClub.squad.some(
+    (p) =>
+      p.id === target.player.id ||
+      (p.name.trim().toLowerCase() === targetNormName && p.position === target.player.position)
+  );
+  if (alreadyOwned) {
+    return { state, error: `${target.player.name} is already in your squad.` };
+  }
   if (userClub.leagueId === 'mls') {
     const mlsCheck = checkMlsIncomingSigningCompliance(
       userClub,
@@ -1643,9 +1682,11 @@ export function buyMarketPlayer(
 
   const newPlayer: Player = ensurePlayerCondition({
     ...target.player,
-    id: `${userClub.id}-signed-${state.season}-${state.matchday}-${Math.random()
-      .toString(36)
-      .slice(2, 6)}`,
+    id:
+      target.player.id ||
+      `${userClub.id}-signed-${state.season}-${state.matchday}-${Math.random()
+        .toString(36)
+        .slice(2, 6)}`,
     monthsAtClub: 0,
     shirtNumber: assignedNumber,
     morale: 84,
@@ -1667,6 +1708,24 @@ export function buyMarketPlayer(
       ? [...existingDps, newPlayer.id]
       : userClub.mlsDesignatedPlayerIds,
   };
+
+  const nextClubs: Record<string, Club> = { ...state.clubs, [userClub.id]: nextClub };
+  if (target.sellerClubId && target.sellerClubId !== userClub.id && nextClubs[target.sellerClubId]) {
+    const seller = nextClubs[target.sellerClubId];
+    const sellerIdx = seller.squad.findIndex(
+      (p) =>
+        p.id === target.player.id ||
+        (p.name.trim().toLowerCase() === targetNormName && p.position === target.player.position)
+    );
+    if (sellerIdx >= 0) {
+      const remainingSeller = seller.squad.filter((_, i) => i !== sellerIdx);
+      nextClubs[seller.id] = {
+        ...seller,
+        budget: seller.budget + target.askingPrice,
+        squad: sellerIdx < 11 ? autoPickLineup(remainingSeller, seller.formation) : remainingSeller,
+      };
+    }
+  }
 
   const financeRecord: FinanceRecord = {
     id: `fin-buy-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -1694,7 +1753,7 @@ export function buyMarketPlayer(
 
   let nextState: CareerState = {
     ...state,
-    clubs: { ...state.clubs, [userClub.id]: nextClub },
+    clubs: nextClubs,
     transferMarket: state.transferMarket.filter((t) => t.id !== targetId),
     finances: [financeRecord, ...state.finances],
     fans: nextFans,

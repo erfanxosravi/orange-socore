@@ -31,6 +31,7 @@ import type {
 } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { GoalScorerLine } from './playerUi';
 
 interface InternationalCompetitionsViewProps {
   career: CareerState;
@@ -1212,37 +1213,33 @@ export const InternationalCompetitionsView: React.FC<InternationalCompetitionsVi
             {/* Goalscorers + Assisters */}
             {inspectedMatch.scorers.length > 0 && (
               <div className="border-t border-neutral-100 dark:border-neutral-800 pt-3 grid grid-cols-2 gap-3 text-xs" dir="ltr">
-                <div className="space-y-1 text-right">
+                <div className="space-y-1.5 text-right">
                   {inspectedMatch.scorers
                     .filter((s) => s.clubId === inspectedMatch.homeClubId)
                     .map((s, i) => (
-                      <div key={i}>
-                        <span className="font-semibold">{s.playerName}</span>{' '}
-                        <span className="font-mono-num text-orange-600 dark:text-orange-400">
-                          {s.minute}&apos;
-                        </span>
-                        {s.assistName && (
-                          <div className="text-[10px] text-neutral-500">
-                            {t('intl.assistBy', { name: s.assistName })}
-                          </div>
-                        )}
+                      <div key={i} className="flex justify-end">
+                        <GoalScorerLine
+                          minute={s.minute}
+                          scorerName={s.playerName}
+                          assistName={s.assistName}
+                          lang={lang}
+                          className="justify-end text-right"
+                        />
                       </div>
                     ))}
                 </div>
-                <div className="space-y-1 text-left">
+                <div className="space-y-1.5 text-left">
                   {inspectedMatch.scorers
                     .filter((s) => s.clubId === inspectedMatch.awayClubId)
                     .map((s, i) => (
-                      <div key={i}>
-                        <span className="font-semibold">{s.playerName}</span>{' '}
-                        <span className="font-mono-num text-orange-600 dark:text-orange-400">
-                          {s.minute}&apos;
-                        </span>
-                        {s.assistName && (
-                          <div className="text-[10px] text-neutral-500">
-                            {t('intl.assistBy', { name: s.assistName })}
-                          </div>
-                        )}
+                      <div key={i} className="flex justify-start">
+                        <GoalScorerLine
+                          minute={s.minute}
+                          scorerName={s.playerName}
+                          assistName={s.assistName}
+                          lang={lang}
+                          className="justify-start text-left"
+                        />
                       </div>
                     ))}
                 </div>
@@ -1344,7 +1341,19 @@ export const InternationalCompetitionsView: React.FC<InternationalCompetitionsVi
                             <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 w-7 shrink-0">
                               {ev.minute}&apos;
                             </span>
-                            <span>{text}</span>
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              {ev.type === 'goal' && ev.playerName && (
+                                <div>
+                                  <GoalScorerLine
+                                    minute={ev.minute}
+                                    scorerName={ev.playerName}
+                                    assistName={ev.assistName}
+                                    lang={lang}
+                                  />
+                                </div>
+                              )}
+                              <span>{text}</span>
+                            </div>
                           </div>
                         );
                       })}

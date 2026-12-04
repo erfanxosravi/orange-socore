@@ -1,37 +1,39 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Ambulance,
+  Armchair,
   ArrowLeftRight,
-  Award,
+  ChevronDown,
   Dumbbell,
+  Flame,
+  Heart,
   HeartPulse,
+  Info,
+  Scale,
   Shield,
   Sliders,
+  SlidersHorizontal,
   Sparkles,
-  Users,
   X,
 } from 'lucide-react';
 import {
   autoPickLineup,
-  FORMATION_LIST,
   FORMATIONS,
   getEffectivePlayerRating,
-  getHarmonyEffectiveRating,
   getTeamLineRatings,
   isPlayerAvailableForSelection,
+  isPlayerOutOfPosition,
   recommendBestFormationForSquad,
   swapSquadPlayers,
 } from '../engine/formations';
-import { getClubHarmony, getPlayerChemistryInfo } from '../engine/harmony';
+import { getClubHarmony } from '../engine/harmony';
 import {
-  translateChemShort,
-  translateHarmonyTier,
   translateMentality,
   translateMentalityHint,
 } from '../engine/i18n';
 import { buildDressingRoom, getInjuryMeta } from '../engine/injuriesAndMorale';
-import { formatMoney } from '../engine/season';
 import { ensureClubTactics, TACTICAL_STYLE_LIST } from '../engine/tacticsEngine';
 import {
   getPairwiseMatchEffects,
@@ -55,10 +57,16 @@ import type {
   TrainingIntensity,
 } from '../engine/types';
 import { useLanguage } from './LanguageContext';
-import { NationalityBadge } from './NationalityBadge';
+import {
+  AutomationSettingsSheet,
+  FormationPickerSheet,
+  HarmonyDetailsSheet,
+  UnavailableSquadSheet,
+  type UnavailableEntry,
+} from './LineupSheets';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
 import { RelationshipsHub } from './RelationshipsHub';
-import { StyledSelect } from './playerUi';
+import { getOvrCircleClass, StyledSelect } from './playerUi';
 
 type SquadSubTab = 'lineup' | 'tactics' | 'medical' | 'dressing-room';
 
@@ -156,10 +164,36 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [profilePlayer, setProfilePlayer] = useState<Player | null>(null);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [activeSheet, setActiveSheet] = useState<
+    'formation' | 'harmony' | 'automation' | 'unavailable' | null
+  >(null);
+
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handlePlayerPointerDown = (player: Player) => {
+    clearLongPress();
+    longPressTriggeredRef.current = false;
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setProfilePlayer(player);
+    }, 450);
+  };
+
+  const handlePlayerPointerEnd = () => {
+    clearLongPress();
+  };
 
   const slots = FORMATIONS[club.formation];
   const starters = useMemo(() => club.squad.slice(0, 11), [club.squad]);
-  const bench = useMemo(() => club.squad.slice(11), [club.squad]);
+  const matchdayBench = useMemo(() => club.squad.slice(11, 18), [club.squad]);
   const ratings = useMemo(() => getTeamLineRatings(club), [club]);
   const harmony = useMemo(() => getClubHarmony(club), [club]);
   const tactics = useMemo(() => ensureClubTactics(club), [club]);
@@ -177,6 +211,28 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   const xiEffects = useMemo(() => getPairwiseMatchEffects(club, room), [club, room]);
 
   const injuredPlayers = useMemo(() => club.squad.filter((p) => Boolean(p.injury)), [club.squad]);
+  const unavailableBreakdown = useMemo(() => {
+    const injured: UnavailableEntry[] = [];
+    const suspended: UnavailableEntry[] = [];
+    const reserves: UnavailableEntry[] = [];
+    club.squad.forEach((player, squadIndex) => {
+      if (player.injury) {
+        injured.push({ player, squadIndex });
+      } else if ((player.suspendedMatches ?? 0) > 0) {
+        suspended.push({ player, squadIndex });
+      } else if (squadIndex >= 18) {
+        reserves.push({ player, squadIndex });
+      }
+    });
+    return {
+      injured,
+      suspended,
+      reserves,
+      medicalCount: injured.length + suspended.length,
+      totalCount: injured.length + suspended.length + reserves.length,
+    };
+  }, [club.squad]);
+
   const sortedByFatigue = useMemo(
     () => [...club.squad].sort((a, b) => (b.fatigue ?? 20) - (a.fatigue ?? 20)),
     [club.squad]
@@ -193,6 +249,10 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
     selectedIndex !== null ? club.squad[selectedIndex] ?? null : null;
 
   const handlePlayerTap = (index: number) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     if (selectedIndex === null) {
       setSelectedIndex(index);
       return;
@@ -290,146 +350,36 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
     }
   };
 
-  const renderSquadRow = (player: Player, index: number) => {
-    const isStarter = index < 11;
-    const slot = isStarter ? slots[index] : null;
-    const posEff = slot ? getEffectivePlayerRating(player, slot.position) : player.rating;
-    const isSelected = selectedIndex === index;
-    const outOfPos = slot ? posEff < player.rating : false;
-    const chem = getPlayerChemistryInfo(player);
-    const chemShort = translateChemShort(chem.months, chem.bonus, lang);
-    const isCaptain = room.captainId === player.id;
-    const fatigue = Math.round(player.fatigue ?? 20);
-
-    return (
-      <button
-        key={player.id}
-        type="button"
-        onClick={() => handlePlayerTap(index)}
-        aria-label={t('tactics.selectSwapAria', {
-          name: player.name,
-          slot: isStarter ? slot?.label ?? '' : t('tactics.bench'),
-        })}
-        className={`w-full min-h-[64px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer perf-list-item ${
-          isSelected
-            ? 'bg-amber-50 dark:bg-amber-950/45'
-            : 'active:bg-neutral-100 dark:active:bg-neutral-800/70'
-        }`}
-      >
-        <div className="flex items-center gap-3 min-w-0">
-          <span
-            className={`min-w-[52px] py-1.5 px-1.5 rounded-lg text-center font-mono-num text-[11px] font-semibold shrink-0 ${
-              isSelected
-                ? 'bg-amber-400 text-neutral-950'
-                : isStarter
-                  ? 'bg-orange-600/15 text-orange-700 dark:text-orange-300'
-                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400'
-            }`}
-          >
-            {isStarter ? slot?.label : t('tactics.subSlot', { num: index - 10 })}
-          </span>
-          <div className="min-w-0">
-            <div className="font-semibold text-sm text-neutral-900 dark:text-neutral-100 truncate flex items-center gap-1.5">
-              <span className="font-mono-num ltr-nums text-xs text-neutral-500 dark:text-neutral-400">
-                #{player.shirtNumber}
-              </span>
-              <span className="truncate">{player.name}</span>
-              {isCaptain && (
-                <span
-                  title={t('room.captain')}
-                  className="px-1 py-0.2 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 font-mono-num text-[10px] font-bold shrink-0"
-                >
-                  C
-                </span>
-              )}
-              {player.isAcademyGraduate && (
-                <span className="px-1 py-0.2 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-semibold shrink-0">
-                  YA
-                </span>
-              )}
-            </div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5 flex items-center gap-1.5">
-              <NationalityBadge nationality={player.nationality} compact />
-              <span className="truncate">
-                {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
-                <span className="ltr-nums">{formatMoney(player.value)}</span> ·{' '}
-                <span
-                  className={
-                    chem.bonus > 0
-                      ? 'text-orange-600 dark:text-orange-400 font-medium'
-                      : 'text-amber-600 dark:text-amber-400 font-medium'
-                  }
-                >
-                  {chemShort}
-                </span>
-                {outOfPos ? ` · ${t('tactics.fit', { eff: posEff })}` : ''}
-              </span>
-            </div>
-            {(player.injury || (player.suspendedMatches ?? 0) > 0 || fatigue >= 65) && (
-              <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-2">
-                {player.injury && (
-                  <span className="text-rose-600 dark:text-rose-400">
-                    {lang === 'fa'
-                      ? getInjuryMeta(player.injury.type).labelFa
-                      : getInjuryMeta(player.injury.type).labelEn}{' '}
-                    ({player.injury.matchesRemaining}M)
-                  </span>
-                )}
-                {(player.suspendedMatches ?? 0) > 0 && (
-                  <span className="text-rose-600 dark:text-rose-400">
-                    {t('med.suspendedTag', { count: player.suspendedMatches ?? 1 })}
-                  </span>
-                )}
-                {!player.injury && fatigue >= 65 && (
-                  <span className="text-amber-600 dark:text-amber-400">
-                    {t('med.tiredTag', { pct: fatigue })}
-                  </span>
-                )}
-              </div>
-            )}
-            {player.retirementStatus && player.retirementStatus !== 'active' && (
-              <div
-                className={`text-[11px] font-semibold mt-0.5 truncate ${
-                  player.retirementStatus === 'retiring_end_of_season'
-                    ? 'text-rose-600 dark:text-rose-400'
-                    : player.retirementStatus === 'one_more_season'
-                      ? 'text-orange-600 dark:text-orange-400'
-                      : 'text-amber-600 dark:text-amber-400'
-                }`}
-              >
-                {player.retirementStatus === 'retiring_end_of_season'
-                  ? t('retire.tagRetiring')
-                  : player.retirementStatus === 'one_more_season'
-                    ? t('retire.tagOneMore')
-                    : t('retire.tagConsidering')}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="text-end shrink-0 font-mono-num">
-          <div
-            className={`text-base font-bold leading-none ltr-nums ${
-              outOfPos ? 'text-amber-600 dark:text-amber-400' : ''
-            }`}
-          >
-            {player.rating}
-            {chem.bonus > 0 && (
-              <span className="text-[11px] font-semibold text-orange-600 dark:text-orange-400 ms-0.5">
-                +{chem.bonus}
-              </span>
-            )}
-          </div>
-          <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-            {t('dash.goalsShort', { g: player.goals })} · {t('dash.assistsShort', { a: player.assists })}
-          </div>
-        </div>
-      </button>
-    );
+  const getShortSurname = (fullName: string) => {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return fullName;
+    if (
+      parts.length >= 2 &&
+      ['de', 'van', 'ter', 'di', 'da', 'el', 'al'].includes(parts[parts.length - 2].toLowerCase())
+    ) {
+      return `${parts[parts.length - 2]} ${parts[parts.length - 1]}`;
+    }
+    return parts[parts.length - 1];
   };
 
+  const mentalityShortLabel = (m: Mentality) =>
+    m === 'defensive'
+      ? t('tactics.mentalityDefShort')
+      : m === 'attacking'
+        ? t('tactics.mentalityAttShort')
+        : t('tactics.mentalityBalShort');
+
+  const mentalityIcon = (m: Mentality) =>
+    m === 'defensive' ? (
+      <Shield className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+    ) : m === 'attacking' ? (
+      <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+    ) : (
+      <Scale className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+    );
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* 4-Tab Squad Sub-navigation */}
       <div
         role="tablist"
@@ -465,7 +415,7 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
               setSubTab(tab.id);
               setNotice(null);
             }}
-            className={`min-h-[40px] px-1 text-[11px] font-semibold rounded-lg whitespace-nowrap truncate transition-colors cursor-pointer ${
+            className={`min-h-[44px] px-1 text-[11px] font-semibold rounded-lg whitespace-nowrap truncate transition-colors cursor-pointer ${
               subTab === tab.id
                 ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-xs'
                 : 'text-neutral-600 dark:text-neutral-400'
@@ -490,262 +440,140 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
             type="button"
             onClick={() => setNotice(null)}
             aria-label={t('transfers.dismiss')}
-            className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg cursor-pointer"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {/* TAB 1: LINEUP & PITCH */}
+      {/* TAB 1: COMPACT HERO LINEUP & PITCH */}
       {subTab === 'lineup' && (
-        <div className="space-y-4">
-          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-3.5">
-            <div>
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                {t('tactics.formation')}
-              </div>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800" dir="ltr">
-                {FORMATION_LIST.map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => handleFormationChange(f)}
-                    className={`min-h-[44px] px-1 text-xs font-semibold font-mono-num rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      club.formation === f
-                        ? 'bg-orange-500 text-white shadow-xs'
-                        : 'text-neutral-700 dark:text-neutral-300'
-                    }`}
-                  >
-                    {f}
-                  </button>
-                ))}
-              </div>
-            </div>
+        <div className="space-y-2.5">
+          {/* Compact Single-Row Control Bar (~56px) */}
+          <section
+            data-testid="lineup-control-bar"
+            aria-label={t('squad.tabLineup')}
+            className="min-h-[56px] px-1.5 sm:px-2.5 py-1.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 flex items-center justify-between gap-1 sm:gap-2"
+          >
+            {/* 1. Formation Dropdown Button (orange active state) */}
+            <button
+              type="button"
+              data-testid="formation-dropdown-btn"
+              onClick={() => setActiveSheet('formation')}
+              aria-label={t('tactics.formationBtnAria', { formation: club.formation })}
+              dir="ltr"
+              className="min-h-[44px] px-1.5 sm:px-3 rounded-xl border border-orange-500/60 bg-orange-500/10 text-orange-600 dark:text-orange-400 font-mono-num text-[11px] sm:text-xs font-bold inline-flex items-center gap-0.5 sm:gap-1 whitespace-nowrap shrink-0 cursor-pointer hover:bg-orange-500/15 transition-colors"
+            >
+              <span>{club.formation}</span>
+              <ChevronDown className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
+            </button>
 
-            <div>
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 mb-1.5">
-                {t('tactics.mentality')}
-              </div>
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-neutral-100 dark:bg-neutral-800">
-                {MENTALITIES.map((m) => (
+            {/* 2. Mentality Compact 3-Option Segmented Control (orange active segment) */}
+            <div
+              data-testid="mentality-segmented"
+              role="group"
+              aria-label={t('tactics.mentality')}
+              className="p-0.5 rounded-xl bg-neutral-100 dark:bg-neutral-800 flex items-center gap-0.5 shrink-0"
+            >
+              {MENTALITIES.map((m) => {
+                const active = club.mentality === m;
+                return (
                   <button
                     key={m}
                     type="button"
                     onClick={() => handleMentalityChange(m)}
+                    aria-label={translateMentality(m, lang)}
+                    aria-pressed={active}
                     title={translateMentalityHint(m, lang)}
-                    className={`min-h-[44px] px-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      club.mentality === m
+                    className={`min-h-[44px] min-w-[30px] sm:min-w-[44px] px-1 sm:px-2.5 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap cursor-pointer ${
+                      active
                         ? 'bg-orange-500 text-white shadow-xs'
-                        : 'text-neutral-700 dark:text-neutral-300'
+                        : 'text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200'
                     }`}
                   >
-                    {translateMentality(m, lang)}
+                    {mentalityIcon(m)}
+                    <span className="hidden sm:inline">{mentalityShortLabel(m)}</span>
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <div className="flex items-center gap-3 text-xs font-mono-num">
-                <div>
-                  <span className="text-neutral-500 dark:text-neutral-400">{t('tactics.ovr')}</span>{' '}
-                  <span className="text-sm font-bold">{ratings.overall}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-500 dark:text-neutral-400">{t('tactics.att')}</span>{' '}
-                  <span className="text-sm font-bold text-orange-600 dark:text-orange-400">
-                    {ratings.attack}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-neutral-500 dark:text-neutral-400">{t('tactics.mid')}</span>{' '}
-                  <span className="text-sm font-bold">{ratings.midfield}</span>
-                </div>
-                <div>
-                  <span className="text-neutral-500 dark:text-neutral-400">{t('tactics.def')}</span>{' '}
-                  <span className="text-sm font-bold">{ratings.defense}</span>
-                </div>
-              </div>
+            {/* 3. Team OVR + Harmony Chip */}
+            <button
+              type="button"
+              data-testid="harmony-chip-btn"
+              onClick={() => setActiveSheet('harmony')}
+              aria-label={t('tactics.harmonyChipAria', {
+                ovr: ratings.overall,
+                score: harmony.harmonyScore,
+              })}
+              className="min-h-[44px] px-1.5 sm:px-2.5 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 inline-flex items-center gap-1 sm:gap-1.5 font-mono-num text-[11px] sm:text-xs whitespace-nowrap shrink-0 cursor-pointer hover:border-neutral-300 dark:hover:border-neutral-700 transition-colors"
+            >
+              <span className="font-bold text-neutral-900 dark:text-white ltr-nums">
+                {ratings.overall}
+              </span>
+              <span className="text-neutral-300 dark:text-neutral-600 hidden xs:inline sm:inline" aria-hidden="true">
+                ·
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-neutral-600 dark:text-neutral-300 ltr-nums">
+                <Heart className="w-3 h-3 text-rose-500 fill-rose-500/25 shrink-0" aria-hidden="true" />
+                <span className="font-semibold">{harmony.harmonyScore}%</span>
+              </span>
+            </button>
 
+            {/* 4. Best XI + Automation Icon Buttons */}
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
+                data-testid="best-xi-icon-btn"
                 onClick={handleAutoPick}
-                className="min-h-[44px] px-3.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 active:scale-[0.98] text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform cursor-pointer"
+                aria-label={t('tactics.bestXI')}
+                title={t('tactics.bestXI')}
+                className="relative min-h-[44px] min-w-[44px] rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white inline-flex items-center justify-center active:scale-95 transition-all cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
-                <span>{t('tactics.bestXI')}</span>
+                <Sparkles className="w-4 h-4" aria-hidden="true" />
+                {unavailableStarterCount > 0 && (
+                  <span
+                    className="absolute top-1.5 end-1.5 w-2 h-2 rounded-full bg-rose-500"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
+
+              {onUpdateAutomationPrefs && (
+                <button
+                  type="button"
+                  data-testid="automation-settings-btn"
+                  onClick={() => setActiveSheet('automation')}
+                  aria-label={t('tactics.automationBtnAria')}
+                  title={t('tactics.automationTitle')}
+                  className="min-h-[44px] min-w-[44px] rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 text-neutral-700 dark:text-neutral-200 hover:text-neutral-950 dark:hover:text-white inline-flex items-center justify-center active:scale-95 transition-all cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
             </div>
-
-            <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  <Users className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
-                  <span>{t('tactics.teamHarmony')}</span>
-                </div>
-                <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400">
-                  {t('tactics.harmonyScore', {
-                    score: harmony.harmonyScore,
-                    tier: translateHarmonyTier(harmony.tierLabel, lang),
-                    bonus: harmony.avgBonus.toFixed(1),
-                  })}
-                </span>
-              </div>
-              <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
-                <div
-                  className="h-full w-full bg-orange-500 gpu-bar gpu-bar-dir"
-                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, harmony.harmonyScore / 100))})` }}
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
-                <span className="text-neutral-600 dark:text-neutral-300 font-medium ltr-nums">
-                  {t('room.xiEffectsSummary', {
-                    pos: xiEffects.positivePairsOnPitch,
-                    con: xiEffects.conflictPairsOnPitch,
-                    mod: `${xiEffects.chemistryMod >= 0 ? '+' : ''}${xiEffects.chemistryMod.toFixed(1)}`,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setSubTab('dressing-room')}
-                  className="font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer shrink-0"
-                >
-                  {t('room.xiManageLink')}
-                </button>
-              </div>
-            </div>
-
-            {unavailableStarterCount > 0 && (
-              <div className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-rose-700 dark:text-rose-300 inline-flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('tactics.unavailableAlert', { count: unavailableStarterCount })}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={handleAutoPick}
-                  className="min-h-[32px] px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
-                >
-                  {t('tactics.bestXI')}
-                </button>
-              </div>
-            )}
-
-            {recommended.formation !== club.formation && (
-              <div className="px-3 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/35 border border-orange-200 dark:border-orange-800 flex items-center justify-between gap-2 text-xs">
-                <span className="text-orange-900 dark:text-orange-200 font-medium leading-snug">
-                  {t('tactics.recommendedFormation', {
-                    best: recommended.formation,
-                    current: club.formation,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleFormationChange(recommended.formation)}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-orange-500 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
-                >
-                  {t('tactics.switchFormationBtn', { formation: recommended.formation })}
-                </button>
-              </div>
-            )}
-
-            {onUpdateAutomationPrefs && (
-              <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
-                <div className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
-                  {t('tactics.automationTitle')}
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(
-                    [
-                      {
-                        key: 'autoLineupEnabled' as const,
-                        label: t('tactics.autoLineupToggle'),
-                        active: autoLineupEnabled,
-                      },
-                      {
-                        key: 'squadRotationEnabled' as const,
-                        label: t('tactics.rotationToggle'),
-                        active: squadRotationEnabled,
-                      },
-                      {
-                        key: 'autoSubMinorInjuries' as const,
-                        label: t('tactics.autoSubMinorToggle'),
-                        active: autoSubMinorInjuries,
-                      },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      onClick={() => onUpdateAutomationPrefs({ [item.key]: !item.active })}
-                      className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
-                        item.active
-                          ? 'border-orange-500 bg-orange-500 text-white'
-                          : 'border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </section>
 
-          {selectedPlayer && (
-            <div
-              role="status"
-              className="min-h-[48px] rounded-2xl bg-amber-400 text-neutral-950 px-3.5 py-2 shadow-sm flex items-center justify-between gap-2 border border-amber-300"
-            >
-              <div className="flex items-center gap-2 min-w-0 text-xs">
-                <ArrowLeftRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate font-medium">
-                  {t('tactics.swapLabel')} <strong>{selectedPlayer.name}</strong> ({selectedPlayer.rating})
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setProfilePlayer(selectedPlayer)}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-neutral-950 text-white font-semibold text-xs inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <Award className="w-3.5 h-3.5 text-orange-400" aria-hidden="true" />
-                  <span>{t('plAch.profileBtn')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIndex(null)}
-                  aria-label={t('tactics.cancelSwap')}
-                  className="min-h-[40px] px-2.5 rounded-xl bg-neutral-950/15 font-semibold text-xs inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('tactics.cancel')}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Interactive Pitch */}
-          <section
-            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5"
-            aria-label={t('tactics.pitchAria')}
+          {/* Hero Pitch + Vertical Bench Beside the Pitch */}
+          <div
+            data-testid="lineup-hero-grid"
+            className="grid grid-cols-[1fr_72px] sm:grid-cols-[1fr_86px] gap-2 sm:gap-2.5 items-stretch"
           >
-            <div className="flex items-center justify-between mb-2.5 px-0.5">
-              <h2 className="font-semibold text-sm">
-                {t('tactics.startingXITitle', { formation: club.formation })}
-              </h2>
-              <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                {selectedPlayer ? t('tactics.tapTarget') : t('tactics.tapAny')}
-              </span>
-            </div>
-
-            <div
+            {/* Interactive Tactical Pitch (Hero) */}
+            <section
+              data-testid="lineup-pitch"
+              aria-label={t('tactics.pitchAria')}
               dir="ltr"
-              className="relative w-full aspect-[4/5] rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-950 select-none"
+              className="relative w-full h-[460px] sm:h-[520px] rounded-2xl overflow-hidden border border-neutral-800 bg-neutral-950 select-none"
             >
-              <svg viewBox="0 0 400 500" className="absolute inset-0 w-full h-full" aria-hidden="true">
+              <svg
+                viewBox="0 0 400 500"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full"
+                aria-hidden="true"
+              >
                 {Array.from({ length: 10 }).map((_, idx) => (
                   <rect
                     key={idx}
@@ -753,120 +581,358 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
                     y={idx * 50}
                     width="400"
                     height="50"
-                    fill={idx % 2 === 0 ? '#111111' : '#171717'}
+                    fill={idx % 2 === 0 ? '#111d16' : '#15241b'}
                   />
                 ))}
-                <rect x="16" y="16" width="368" height="468" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <line x1="16" y1="250" x2="384" y2="250" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <circle cx="200" cy="250" r="46" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <circle cx="200" cy="250" r="3.5" fill="#f97316" />
-                <rect x="105" y="16" width="190" height="72" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <rect x="150" y="16" width="100" height="26" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <rect x="105" y="412" width="190" height="72" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
-                <rect x="150" y="458" width="100" height="26" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="2" />
+                <rect
+                  x="16"
+                  y="16"
+                  width="368"
+                  height="468"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <line
+                  x1="16"
+                  y1="250"
+                  x2="384"
+                  y2="250"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <circle
+                  cx="200"
+                  cy="250"
+                  r="46"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <circle cx="200" cy="250" r="3" fill="rgba(255,255,255,0.55)" />
+                <rect
+                  x="105"
+                  y="16"
+                  width="190"
+                  height="72"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <rect
+                  x="150"
+                  y="16"
+                  width="100"
+                  height="26"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <rect
+                  x="105"
+                  y="412"
+                  width="190"
+                  height="72"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
+                <rect
+                  x="150"
+                  y="458"
+                  width="100"
+                  height="26"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.22)"
+                  strokeWidth="2"
+                />
               </svg>
 
               {slots.map((slot, idx) => {
                 const player = starters[idx];
                 if (!player) return null;
                 const isSelected = selectedIndex === idx;
-                const posEff = getEffectivePlayerRating(player, slot.position);
-                const eff = getHarmonyEffectiveRating(player, slot.position);
-                const outOfPos = posEff < player.rating;
-                const isUnavailable = Boolean(player.injury) || (player.suspendedMatches ?? 0) > 0;
-                const parts = player.name.split(' ');
-                const surname =
-                  parts.length >= 2 &&
-                  ['de', 'van', 'ter', 'di', 'da', 'el', 'al'].includes(parts[parts.length - 2].toLowerCase())
-                    ? `${parts[parts.length - 2]} ${parts[parts.length - 1]}`
-                    : parts[parts.length - 1];
+                const outOfPos = isPlayerOutOfPosition(player, slot);
+                const eff = getEffectivePlayerRating(player, slot.position, slot.label);
+                const isInjuredOrSusp =
+                  Boolean(player.injury) || (player.suspendedMatches ?? 0) > 0;
+                const isFatigued = !player.injury && (player.fatigue ?? 20) >= 55;
+                const isCaptain = room.captainId === player.id;
+                const isValidTarget = selectedIndex !== null && !isSelected;
+                const isNaturalSwapTarget =
+                  isValidTarget && selectedPlayer !== null && !isPlayerOutOfPosition(selectedPlayer, slot);
+                const shortName = getShortSurname(player.name);
 
                 return (
                   <button
                     key={`${slot.label}-${idx}`}
                     type="button"
+                    data-testid={`pitch-slot-${idx}`}
+                    data-player-id={player.id}
+                    data-out-of-pos={outOfPos ? 'true' : 'false'}
                     onClick={() => handlePlayerTap(idx)}
+                    onPointerDown={() => handlePlayerPointerDown(player)}
+                    onPointerUp={handlePlayerPointerEnd}
+                    onPointerLeave={handlePlayerPointerEnd}
+                    onPointerCancel={handlePlayerPointerEnd}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      clearLongPress();
+                      setProfilePlayer(player);
+                    }}
                     aria-label={t('tactics.pitchSlotAria', {
                       slot: slot.label,
                       name: player.name,
                       eff,
                     })}
+                    title={
+                      outOfPos
+                        ? t('tactics.outOfPosTip', { role: player.role, slot: slot.label })
+                        : `${player.name} (${player.role} · ${player.rating})`
+                    }
                     style={{
                       left: `${slot.x}%`,
                       top: `${slot.y}%`,
                       transform: 'translate(-50%, -50%)',
                     }}
-                    className={`absolute min-w-[48px] min-h-[48px] flex flex-col items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-white rounded-xl ${
+                    className={`absolute min-w-[48px] min-h-[48px] flex flex-col items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-white rounded-xl transition-transform ${
                       isSelected ? 'z-20 scale-110' : 'z-10 active:scale-95'
-                    } transition-transform`}
+                    }`}
                   >
-                    <div
-                      className={`w-10 h-10 rounded-full flex flex-col items-center justify-center border-2 shadow-md font-mono-num ${
-                        isSelected
-                          ? 'bg-orange-500 text-white border-white ring-4 ring-orange-500/45'
-                          : isUnavailable
-                            ? 'bg-rose-950/90 text-rose-200 border-rose-400'
-                            : outOfPos
-                              ? 'bg-amber-950/90 text-amber-200 border-amber-400'
-                              : 'bg-neutral-900/95 text-white border-white/80'
-                      }`}
-                    >
-                      <span className="text-xs font-bold leading-none">{eff}</span>
-                      <span className="text-[9px] uppercase opacity-80 leading-none mt-0.5">
-                        {slot.label}
-                      </span>
+                    <div className="relative">
+                      <div
+                        className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex flex-col items-center justify-center border-2 shadow-md font-mono-num transition-shadow ${getOvrCircleClass(
+                          player.rating
+                        )} ${
+                          isSelected
+                            ? 'ring-3 ring-orange-500 ring-offset-2 ring-offset-neutral-950'
+                            : isNaturalSwapTarget
+                              ? 'ring-2 ring-emerald-400 ring-offset-1 ring-offset-neutral-950'
+                              : isValidTarget
+                                ? 'ring-2 ring-white/45'
+                                : ''
+                        }`}
+                      >
+                        <span className="text-xs sm:text-[13px] font-extrabold leading-none ltr-nums">
+                          {outOfPos ? eff : player.rating}
+                        </span>
+                        <span className="text-[8px] font-bold uppercase leading-none mt-0.5 opacity-90">
+                          {slot.label}
+                        </span>
+                      </div>
+
+                      {/* Out-of-position warning icon (top-left) */}
+                      {outOfPos && (
+                        <span
+                          data-testid={`oop-warning-${idx}`}
+                          title={t('tactics.outOfPosTip', { role: player.role, slot: slot.label })}
+                          className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-amber-400 text-neutral-950 ring-2 ring-neutral-950 flex items-center justify-center"
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5 stroke-[2.6]" aria-hidden="true" />
+                        </span>
+                      )}
+
+                      {/* Injury / Suspension red status dot (top-right) */}
+                      {isInjuredOrSusp && (
+                        <span
+                          data-testid={`injury-dot-${idx}`}
+                          className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-rose-500 ring-2 ring-neutral-950"
+                          aria-hidden="true"
+                        />
+                      )}
+
+                      {/* Fatigue / Low fitness yellow status dot (bottom-right) */}
+                      {isFatigued && (
+                        <span
+                          data-testid={`fatigue-dot-${idx}`}
+                          className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-neutral-950"
+                          aria-hidden="true"
+                        />
+                      )}
+
+                      {/* Subtle captain marker */}
+                      {isCaptain && (
+                        <span className="absolute -bottom-1 -left-1 w-3.5 h-3.5 rounded-full bg-neutral-900 text-amber-300 border border-amber-400/70 font-mono-num text-[8px] font-bold flex items-center justify-center">
+                          C
+                        </span>
+                      )}
                     </div>
+
                     <span
-                      className={`mt-1 px-1.5 py-0.5 rounded text-[10px] font-semibold leading-tight max-w-[90px] truncate ${
+                      className={`mt-1 px-1 sm:px-1.5 py-0.5 rounded text-[9.5px] sm:text-[10.5px] font-semibold leading-tight max-w-[60px] sm:max-w-[92px] truncate ${
                         isSelected
                           ? 'bg-orange-500 text-white'
-                          : 'bg-neutral-950/90 text-white border border-neutral-800'
+                          : 'bg-neutral-950/90 text-white border border-white/10'
                       }`}
                     >
-                      #{player.shirtNumber} {surname}
+                      {shortName}
                     </span>
                   </button>
                 );
               })}
-            </div>
-          </section>
+            </section>
 
-          {/* Grouped Starting XI & Bench Lists */}
-          <section
-            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden"
-            aria-label={t('tactics.startingXICount')}
-          >
-            <div className="px-4 py-2.5 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 bg-neutral-50/70 dark:bg-neutral-800/30 min-h-[48px]">
-              <h2 className="font-semibold text-sm">{t('tactics.startingXICount')}</h2>
-              {selectedPlayer ? (
+            {/* Compact Vertical Bench Strip + Ambulance Button Beside Pitch */}
+            <aside
+              data-testid="lineup-bench-strip"
+              aria-label={t('tactics.bench')}
+              className="h-[460px] sm:h-[520px] rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 flex flex-col overflow-hidden"
+            >
+              {/* Bench Icon Header */}
+              <div className="h-9 px-2 border-b border-neutral-100 dark:border-neutral-800 flex items-center justify-center gap-1 text-neutral-500 dark:text-neutral-400 shrink-0">
+                <Armchair className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="font-mono-num text-[11px] font-semibold ltr-nums">
+                  {matchdayBench.length}
+                </span>
+              </div>
+
+              {/* Compact Round Bench Avatars (OVR + Position only) */}
+              <div className="flex-1 overflow-y-auto no-scrollbar py-1.5 flex flex-col items-center gap-1.5">
+                {matchdayBench.map((player, i) => {
+                  const squadIdx = i + 11;
+                  const isSelected = selectedIndex === squadIdx;
+                  const isInjuredOrSusp =
+                    Boolean(player.injury) || (player.suspendedMatches ?? 0) > 0;
+                  const isFatigued = !player.injury && (player.fatigue ?? 20) >= 55;
+                  const isValidTarget = selectedIndex !== null && !isSelected;
+
+                  return (
+                    <button
+                      key={player.id}
+                      type="button"
+                      data-testid={`bench-slot-${i}`}
+                      data-player-id={player.id}
+                      onClick={() => handlePlayerTap(squadIdx)}
+                      onPointerDown={() => handlePlayerPointerDown(player)}
+                      onPointerUp={handlePlayerPointerEnd}
+                      onPointerLeave={handlePlayerPointerEnd}
+                      onPointerCancel={handlePlayerPointerEnd}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        clearLongPress();
+                        setProfilePlayer(player);
+                      }}
+                      aria-label={t('tactics.selectSwapAria', {
+                        name: player.name,
+                        slot: `${player.role} ${player.rating}`,
+                      })}
+                      title={`${player.name} (${player.role} · ${player.rating})`}
+                      className="min-h-[46px] min-w-[46px] flex items-center justify-center rounded-full cursor-pointer active:scale-95 transition-transform shrink-0"
+                    >
+                      <div className="relative">
+                        <div
+                          className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full border-2 flex flex-col items-center justify-center font-mono-num shadow-xs ${getOvrCircleClass(
+                            player.rating
+                          )} ${
+                            isSelected
+                              ? 'ring-3 ring-orange-500 ring-offset-2 ring-offset-white dark:ring-offset-neutral-900 scale-105'
+                              : isValidTarget
+                                ? 'ring-2 ring-neutral-400/70 dark:ring-neutral-500/70'
+                                : ''
+                          }`}
+                        >
+                          <span className="text-xs font-extrabold leading-none ltr-nums">
+                            {player.rating}
+                          </span>
+                          <span className="text-[8px] font-bold uppercase leading-none mt-0.5 opacity-90">
+                            {player.role}
+                          </span>
+                        </div>
+
+                        {isInjuredOrSusp && (
+                          <span
+                            className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-white dark:ring-neutral-900"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {isFatigued && (
+                          <span
+                            className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 ring-2 ring-white dark:ring-neutral-900"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pinned Ambulance / Unavailable & Reserves Trigger */}
+              <button
+                type="button"
+                data-testid="unavailable-panel-btn"
+                onClick={() => setActiveSheet('unavailable')}
+                aria-label={t('tactics.unavailableBtnAria', {
+                  count: unavailableBreakdown.totalCount,
+                })}
+                title={t('tactics.unavailableTitle')}
+                className="min-h-[52px] w-full border-t border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center relative cursor-pointer transition-colors shrink-0"
+              >
+                <div className="relative flex items-center justify-center">
+                  <Ambulance
+                    className={`w-5 h-5 ${
+                      unavailableBreakdown.medicalCount > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-neutral-600 dark:text-neutral-300'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span
+                    data-testid="unavailable-count-badge"
+                    className={`absolute -top-2 -end-2.5 min-w-[18px] h-[18px] px-1 rounded-full font-mono-num text-[10px] font-bold flex items-center justify-center ltr-nums ${
+                      unavailableBreakdown.medicalCount > 0
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-neutral-200 dark:bg-neutral-700 text-neutral-800 dark:text-neutral-100'
+                    }`}
+                  >
+                    {unavailableBreakdown.totalCount}
+                  </span>
+                </div>
+              </button>
+            </aside>
+          </div>
+
+          {/* Compact Selection / Swap & Player Details Bar OR Subtle Gesture Hint */}
+          {selectedPlayer ? (
+            <div
+              role="status"
+              data-testid="lineup-swap-bar"
+              className="min-h-[48px] px-3 py-1.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 flex items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0 text-xs">
+                <ArrowLeftRight className="w-4 h-4 text-orange-500 shrink-0" aria-hidden="true" />
+                <span className="truncate font-semibold text-neutral-900 dark:text-white">
+                  {selectedPlayer.name}
+                </span>
+                <span className="text-neutral-500 dark:text-neutral-400 font-mono-num shrink-0 ltr-nums">
+                  {selectedPlayer.role} · {selectedPlayer.rating}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  data-testid="selected-player-details-btn"
+                  onClick={() => setProfilePlayer(selectedPlayer)}
+                  className="min-h-[44px] px-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{t('tactics.playerDetailsBtn')}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setSelectedIndex(null)}
-                  className="min-h-[36px] px-2.5 rounded-lg bg-orange-500 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                  aria-label={t('tactics.cancelSwap')}
+                  className="min-h-[44px] min-w-[44px] rounded-xl text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800 flex items-center justify-center cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{t('tactics.cancelPlayer', { name: selectedPlayer.name.split(' ').pop() ?? '' })}</span>
+                  <X className="w-4 h-4" aria-hidden="true" />
                 </button>
-              ) : (
-                <span className="text-xs text-neutral-500 dark:text-neutral-400">{t('tactics.tapToSwap')}</span>
-              )}
+              </div>
             </div>
-            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-              {starters.map((player, index) => renderSquadRow(player, index))}
-            </div>
-
-            <div className="px-4 py-2.5 border-y border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 bg-neutral-50/70 dark:bg-neutral-800/30 min-h-[48px]">
-              <h2 className="font-semibold text-sm">
-                {t('tactics.benchCount', { count: bench.length })}
-              </h2>
-              <span className="text-xs text-neutral-500 dark:text-neutral-400">
-                {t('tactics.totalCount', { count: club.squad.length })}
-              </span>
-            </div>
-            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-              {bench.map((player, i) => renderSquadRow(player, i + 11))}
-            </div>
-          </section>
+          ) : (
+            <p className="text-[11px] text-neutral-500 dark:text-neutral-400 text-center py-0.5">
+              {t('tactics.longPressHint')}
+            </p>
+          )}
         </div>
       )}
 
@@ -1336,9 +1402,49 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
         />
       )}
 
+      <FormationPickerSheet
+        open={activeSheet === 'formation'}
+        currentFormation={club.formation}
+        recommendedFormation={recommended.formation}
+        onSelect={handleFormationChange}
+        onClose={() => setActiveSheet(null)}
+      />
+
+      <HarmonyDetailsSheet
+        open={activeSheet === 'harmony'}
+        ratings={ratings}
+        harmony={harmony}
+        xiEffects={xiEffects}
+        onOpenRelationships={() => setSubTab('dressing-room')}
+        onClose={() => setActiveSheet(null)}
+      />
+
+      <AutomationSettingsSheet
+        open={activeSheet === 'automation'}
+        autoLineupEnabled={autoLineupEnabled}
+        squadRotationEnabled={squadRotationEnabled}
+        autoSubMinorInjuries={autoSubMinorInjuries}
+        onUpdateAutomationPrefs={onUpdateAutomationPrefs}
+        onClose={() => setActiveSheet(null)}
+      />
+
+      <UnavailableSquadSheet
+        open={activeSheet === 'unavailable'}
+        injured={unavailableBreakdown.injured}
+        suspended={unavailableBreakdown.suspended}
+        reserves={unavailableBreakdown.reserves}
+        selectedIndex={selectedIndex}
+        onSelectForSwap={handlePlayerTap}
+        onOpenPlayerProfile={(player) => setProfilePlayer(player)}
+        onClose={() => setActiveSheet(null)}
+      />
+
       <PlayerProfileSheet
         player={profilePlayer}
         clubName={club.name}
+        clubPrimaryColor={club.primaryColor}
+        clubSecondaryColor={club.secondaryColor}
+        isOwnClub
         onClose={() => setProfilePlayer(null)}
       />
     </div>

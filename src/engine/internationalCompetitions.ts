@@ -2042,12 +2042,14 @@ export function convertLiveResultToCompetitionMatch(
   const goalEvents = live.events.filter((e) => e.type === 'goal');
   const scorers: CompetitionMatch['scorers'] = goalEvents.map((ev, idx) => {
     const linked = live.goalScorerIds[idx];
+    const resolvedAssistId = ev.assistPlayerId ?? linked?.assistPlayerId ?? linked?.assistId ?? null;
     return {
       clubId: ev.teamId ?? linked?.teamId ?? match.homeClubId,
       playerId: ev.playerId ?? linked?.playerId,
       playerName: ev.playerName ?? match.homeShortName,
-      assistId: linked?.assistId,
-      assistName: ev.assistName,
+      assistId: resolvedAssistId ?? undefined,
+      assistPlayerId: resolvedAssistId,
+      assistName: ev.assistName ?? linked?.assistName,
       minute: ev.minute,
     };
   });
@@ -2738,10 +2740,11 @@ function recordDomesticPlayerIntlStats(
         const cmap = goalCounts.get(s.clubId)!;
         cmap.set(s.playerId, (cmap.get(s.playerId) ?? 0) + 1);
       }
-      if (s.assistId && nextClubs[s.clubId]) {
+      const resolvedAssistId = s.assistPlayerId ?? s.assistId;
+      if (resolvedAssistId && nextClubs[s.clubId]) {
         if (!assistCounts.has(s.clubId)) assistCounts.set(s.clubId, new Map());
         const amap = assistCounts.get(s.clubId)!;
-        amap.set(s.assistId, (amap.get(s.assistId) ?? 0) + 1);
+        amap.set(resolvedAssistId, (amap.get(resolvedAssistId) ?? 0) + 1);
       }
     }
   }
@@ -3027,7 +3030,10 @@ export function applyUserInternationalMatchResult(
     for (const g of liveResult.goalScorerIds) {
       if (g.teamId === clubId) {
         goalsMap.set(g.playerId, (goalsMap.get(g.playerId) ?? 0) + 1);
-        if (g.assistId) assistsMap.set(g.assistId, (assistsMap.get(g.assistId) ?? 0) + 1);
+        const resolvedAssistId = g.assistPlayerId ?? g.assistId;
+        if (resolvedAssistId) {
+          assistsMap.set(resolvedAssistId, (assistsMap.get(resolvedAssistId) ?? 0) + 1);
+        }
       }
     }
 

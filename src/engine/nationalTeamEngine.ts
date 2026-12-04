@@ -971,6 +971,8 @@ function simulateAiNationalMatch(
         teamCode: e.teamId!.replace(/^nt-/, ''),
         playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   };
@@ -1198,6 +1200,8 @@ export function commitNationalTeamMatch(
         teamCode: e.teamId!.replace(/^nt-/, ''),
         playerId: e.playerId,
         playerName: e.playerName!,
+        assistPlayerId: e.assistPlayerId ?? null,
+        assistName: e.assistName,
         minute: e.minute,
       })),
   });
@@ -1302,25 +1306,35 @@ export function commitNationalTeamMatch(
   const playedIds = new Set([...starterIds, ...subInIds]);
 
   const goalsByPlayerId = new Map<string, number>();
+  const assistsByPlayerId = new Map<string, number>();
   for (const g of live.goalScorerIds) {
     if (g.teamId === userNationClubId && g.playerId) {
       goalsByPlayerId.set(g.playerId, (goalsByPlayerId.get(g.playerId) ?? 0) + 1);
+      const assistPid = g.assistPlayerId ?? g.assistId;
+      if (assistPid) {
+        assistsByPlayerId.set(assistPid, (assistsByPlayerId.get(assistPid) ?? 0) + 1);
+      }
     }
   }
 
   const updatePlayerNtStats = (p: Player): Player => {
     if (!playedIds.has(p.id)) return p;
     const scored = goalsByPlayerId.get(p.id) ?? 0;
+    const assisted = assistsByPlayerId.get(p.id) ?? 0;
     const nextHonors =
       trophyWonName && !(p.nationalTeamHonors ?? []).includes(trophyWonName)
         ? [...(p.nationalTeamHonors ?? []), trophyWonName]
         : p.nationalTeamHonors ?? [];
-    const valueBump = scored > 0 || trophyWonName ? 1.04 : 1.01;
+    const valueBump = scored > 0 || assisted > 0 || trophyWonName ? 1.04 : 1.01;
     return {
       ...p,
       nationalTeamCaps: (p.nationalTeamCaps ?? 0) + 1,
       nationalTeamGoals: (p.nationalTeamGoals ?? 0) + scored,
+      nationalTeamAssists: (p.nationalTeamAssists ?? 0) + assisted,
       internationalGoals: (p.internationalGoals ?? 0) + scored,
+      internationalAssists: (p.internationalAssists ?? 0) + assisted,
+      careerGoals: (p.careerGoals ?? 0) + scored,
+      careerAssists: (p.careerAssists ?? 0) + assisted,
       nationalTeamHonors: nextHonors,
       value: Math.round((p.value * valueBump) / 100_000) * 100_000,
     };

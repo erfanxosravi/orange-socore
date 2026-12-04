@@ -1222,6 +1222,27 @@ export function setOwnedClubDirectionAndBudget(
   };
 }
 
+export function computePersonalCapitalInjectionAmount(
+  personalBalance: number,
+  pct: 10 | 25 | 50
+): number {
+  if (!Number.isFinite(personalBalance) || personalBalance <= 0) return 0;
+  const computed = Math.floor(personalBalance * (pct / 100));
+  return Math.max(0, Math.min(Math.floor(personalBalance), computed));
+}
+
+function formatInjectionCompactEn(amount: number): string {
+  if (amount >= 1_000_000_000) return `€${(amount / 1_000_000_000).toFixed(2)}B`;
+  if (amount >= 1_000_000) return `€${(amount / 1_000_000).toFixed(2)}M`;
+  return `€${Math.round(amount / 1_000)}K`;
+}
+
+function formatInjectionCompactFa(amount: number): string {
+  if (amount >= 1_000_000_000) return `${(amount / 1_000_000_000).toFixed(2)} میلیارد یورو`;
+  if (amount >= 1_000_000) return `${(amount / 1_000_000).toFixed(2)} میلیون یورو`;
+  return `${Math.round(amount / 1_000)} هزار یورو`;
+}
+
 export function injectPersonalCapitalToOwnedClub(
   state: CareerState,
   clubId: string,
@@ -1249,8 +1270,8 @@ export function injectPersonalCapitalToOwnedClub(
     sharesPct: 0,
     pricePerPct: 0,
     totalAmount: -cleanAmount,
-    note: `Owner injected €${(cleanAmount / 1_000_000).toFixed(2)}M personal funds into ${club.shortName} transfer budget`,
-    noteFa: `تزریق ${(cleanAmount / 1_000_000).toFixed(2)} میلیون یورو سرمایه شخصی به بودجه ${club.shortName}`,
+    note: `Owner injected ${formatInjectionCompactEn(cleanAmount)} personal funds into ${club.shortName} transfer budget`,
+    noteFa: `تزریق ${formatInjectionCompactFa(cleanAmount)} سرمایه شخصی به بودجه ${club.shortName}`,
   };
 
   let nextState: CareerState = {

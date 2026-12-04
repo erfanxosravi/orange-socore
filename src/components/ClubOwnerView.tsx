@@ -17,6 +17,7 @@ import {
   OWNER_SPONSOR_PACKAGES,
   STOCK_MARKET_COACH_POOL,
   STOCK_MARKET_DIRECTOR_POOLS,
+  computePersonalCapitalInjectionAmount,
   createDefaultOwnerControl,
   ensureStockMarketState,
   getOwnedClubInfraCost,
@@ -292,22 +293,25 @@ export const ClubOwnerView: React.FC<ClubOwnerViewProps> = ({
               {t('stock.debtLabel', { amount: formatMoney(stockProf.debt) })}
             </div>
             <div className="grid grid-cols-3 gap-1.5">
-              {[2_000_000, 5_000_000, 10_000_000].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  disabled={market.personalBalance < amt}
-                  onClick={() =>
-                    runAction(
-                      onInjectCapital(activeClub.id, amt),
-                      t('owner.injectBtn', { amount: formatCompactMoney(amt) })
-                    )
-                  }
-                  className="min-h-[40px] px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-semibold font-mono-num cursor-pointer"
-                >
-                  {t('owner.injectBtn', { amount: formatCompactMoney(amt) })}
-                </button>
-              ))}
+              {([10, 25, 50] as const).map((pct) => {
+                const amt = computePersonalCapitalInjectionAmount(market.personalBalance, pct);
+                const label = t('owner.injectPctBtn', {
+                  pct,
+                  amount: formatCompactMoney(amt),
+                });
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    disabled={amt <= 0 || market.personalBalance < amt}
+                    onClick={() => runAction(onInjectCapital(activeClub.id, amt), label)}
+                    data-testid={`owner-inject-${pct}pct`}
+                    className="min-h-[42px] px-2 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-[11px] font-semibold font-mono-num leading-tight cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button

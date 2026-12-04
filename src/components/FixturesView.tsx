@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
-import { StyledSelect } from './playerUi';
+import { GoalScorerLine, StyledSelect } from './playerUi';
 
 interface FixturesViewProps {
   career: CareerState;
@@ -11,7 +11,7 @@ interface FixturesViewProps {
 }
 
 export const FixturesView: React.FC<FixturesViewProps> = React.memo(({ career, onSelectClub }) => {
-  const { isRtl, t } = useLanguage();
+  const { lang, isRtl, t } = useLanguage();
   const defaultMd = Math.min(18, Math.max(1, career.matchday));
   const [selectedMd, setSelectedMd] = useState<number>(defaultMd);
   const [myClubOnly, setMyClubOnly] = useState<boolean>(false);
@@ -160,9 +160,19 @@ export const FixturesView: React.FC<FixturesViewProps> = React.memo(({ career, o
                     })}
                   </div>
                   {goals.length > 0 && (
-                    <div className="text-neutral-600 dark:text-neutral-300">
-                      {t('fixtures.scorers')}{' '}
-                      {goals.map((g) => `${g.playerName} (${g.minute}')`).join(', ')}
+                    <div className="pt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-neutral-600 dark:text-neutral-300">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400 dark:text-neutral-500">
+                        {t('fixtures.scorers')}
+                      </span>
+                      {goals.map((g, gi) => (
+                        <GoalScorerLine
+                          key={`${fx.id}-g-${gi}`}
+                          minute={g.minute}
+                          scorerName={g.playerName!}
+                          assistName={g.assistName}
+                          lang={lang}
+                        />
+                      ))}
                     </div>
                   )}
                 </div>

@@ -21,6 +21,26 @@ export function getOvrBadgeClass(rating: number): string {
   return 'bg-neutral-100 text-neutral-700 border-neutral-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700';
 }
 
+/**
+ * High-contrast solid round avatar colors for Pitch & Bench nodes:
+ * - 90+   -> Gold
+ * - 80-89 -> Green
+ * - 70-79 -> Yellow
+ * - <70   -> Neutral grey
+ */
+export function getOvrCircleClass(rating: number): string {
+  if (rating >= 90) {
+    return 'bg-amber-400 text-neutral-950 border-amber-200 dark:border-amber-300';
+  }
+  if (rating >= 80) {
+    return 'bg-emerald-500 text-white border-emerald-200 dark:border-emerald-300';
+  }
+  if (rating >= 70) {
+    return 'bg-yellow-400 text-neutral-950 border-yellow-200 dark:border-yellow-300';
+  }
+  return 'bg-neutral-500 text-white border-neutral-300 dark:bg-neutral-600 dark:border-neutral-400';
+}
+
 export function getPlayerInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return 'PL';
@@ -98,3 +118,55 @@ export const StyledSelect: React.FC<StyledSelectProps> = ({
     />
   </div>
 );
+
+export function formatGoalScorerText(
+  minute: number,
+  scorerName: string,
+  assistName?: string | null,
+  lang: 'en' | 'fa' = 'en'
+): string {
+  const cleanAssist = assistName?.trim();
+  const base = `⚽ ${minute}' ${scorerName}`;
+  if (!cleanAssist) return base;
+  return `${base} (${lang === 'fa' ? 'پاس گل' : 'assist'}: ${cleanAssist})`;
+}
+
+interface GoalScorerLineProps {
+  minute: number;
+  scorerName: string;
+  assistName?: string | null;
+  lang?: 'en' | 'fa';
+  size?: 'xs' | 'sm';
+  className?: string;
+}
+
+export const GoalScorerLine: React.FC<GoalScorerLineProps> = ({
+  minute,
+  scorerName,
+  assistName,
+  lang = 'en',
+  size = 'xs',
+  className = '',
+}) => {
+  const cleanAssist = assistName?.trim();
+  const scorerCls = size === 'sm' ? 'text-xs' : 'text-[11px]';
+  const assistCls = size === 'sm' ? 'text-[10.5px]' : 'text-[10px]';
+
+  return (
+    <span className={`inline-flex items-baseline flex-wrap gap-x-1 leading-snug ${className}`}>
+      <span className={`font-semibold text-neutral-800 dark:text-neutral-100 ${scorerCls}`}>
+        <span aria-hidden="true">⚽</span>{' '}
+        <span className="font-mono-num ltr-nums text-orange-600 dark:text-orange-400">
+          {minute}&apos;
+        </span>{' '}
+        <span>{scorerName}</span>
+      </span>
+      {cleanAssist && (
+        <span className={`font-normal text-neutral-400 dark:text-neutral-500 ${assistCls}`}>
+          ({lang === 'fa' ? 'پاس گل' : 'assist'}: {cleanAssist})
+        </span>
+      )}
+    </span>
+  );
+};
+

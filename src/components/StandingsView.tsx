@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getClubsForLeague } from '../engine/data';
 import { formatFormLetter } from '../engine/i18n';
-import { computeStandings, computeTopScorers } from '../engine/season';
+import { computeStandings, computeTopAssists, computeTopScorers } from '../engine/season';
 import { computeMlsConferenceTables } from '../engine/mlsAndCups';
 import type { CareerState, StandingsRow } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
@@ -32,8 +32,13 @@ export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career,
         : null,
     [mode, career.leagueId, career.clubs, career.fixtures, standings]
   );
+  const [leaderboardTab, setLeaderboardTab] = useState<'scorers' | 'assists'>('scorers');
   const scorers = useMemo(
     () => (mode === 'scorers' ? computeTopScorers(leagueClubs, 20) : []),
+    [mode, leagueClubs]
+  );
+  const topAssisters = useMemo(
+    () => (mode === 'scorers' ? computeTopAssists(leagueClubs, 20) : []),
     [mode, leagueClubs]
   );
   const ChevronEnd = isRtl ? ChevronLeft : ChevronRight;
@@ -190,50 +195,97 @@ export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career,
     return renderTableCard(standings);
   }
 
-  return (
-    <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
-      {scorers.map((entry, idx) => {
-        const isUser = entry.clubId === career.userClubId;
-        return (
-          <button
-            key={entry.player.id}
-            type="button"
-            onClick={() => onSelectClub?.(entry.clubId)}
-            className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-start transition-colors perf-list-row-sm ${
-              onSelectClub
-                ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800'
-                : ''
-            } ${isUser ? 'bg-orange-50/70 dark:bg-orange-950/30' : ''}`}
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-6 font-mono-num text-xs font-bold text-neutral-500 dark:text-neutral-400 shrink-0">
-                {idx + 1}
-              </span>
-              <div className="min-w-0">
-                <div className="font-semibold text-sm truncate flex items-center gap-1.5">
-                  <span className="truncate">{entry.player.name}</span>
-                  <NationalityBadge nationality={entry.player.nationality} compact />
-                </div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                  {entry.clubName} · {entry.player.role} · {entry.player.rating} {t('setup.ovr')}
-                </div>
-              </div>
-            </div>
+  const activeList = leaderboardTab === 'assists' ? topAssisters : scorers;
 
-            <div className="text-end shrink-0 font-mono-num">
-              <div className="text-base font-bold text-orange-600 dark:text-orange-400 leading-none">
-                {t('dash.goalsShort', { g: entry.player.goals })}
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-neutral-200/80 dark:bg-neutral-800">
+        <button
+          type="button"
+          onClick={() => setLeaderboardTab('scorers')}
+          data-testid="league-leaderboard-scorers"
+          className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            leaderboardTab === 'scorers'
+              ? 'bg-orange-500 text-white shadow-xs'
+              : 'text-neutral-600 dark:text-neutral-400'
+          }`}
+        >
+          {t('standings.topScorers')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setLeaderboardTab('assists')}
+          data-testid="league-leaderboard-assists"
+          className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+            leaderboardTab === 'assists'
+              ? 'bg-orange-500 text-white shadow-xs'
+              : 'text-neutral-600 dark:text-neutral-400'
+          }`}
+        >
+          {t('standings.topAssists')}
+        </button>
+      </div>
+
+      <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
+        {activeList.map((entry, idx) => {
+          const isUser = entry.clubId === career.userClubId;
+          return (
+            <button
+              key={entry.player.id}
+              type="button"
+              onClick={() => onSelectClub?.(entry.clubId)}
+              className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-start transition-colors perf-list-row-sm ${
+                onSelectClub
+                  ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800'
+                  : ''
+              } ${isUser ? 'bg-orange-50/70 dark:bg-orange-950/30' : ''}`}
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-6 font-mono-num text-xs font-bold text-neutral-500 dark:text-neutral-400 shrink-0">
+                  {idx + 1}
+                </span>
+                <div className="min-w-0">
+                  <div className="font-semibold text-sm truncate flex items-center gap-1.5">
+                    <span className="truncate">{entry.player.name}</span>
+                    <NationalityBadge nationality={entry.player.nationality} compact />
+                  </div>
+                  <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                    {entry.clubName} · {entry.player.role} · {entry.player.rating} {t('setup.ovr')}
+                  </div>
+                </div>
               </div>
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
-                {t('standings.apps', {
-                  a: entry.player.assists,
-                  apps: entry.player.appearances,
-                })}
+
+              <div className="text-end shrink-0 font-mono-num">
+                {leaderboardTab === 'assists' ? (
+                  <>
+                    <div className="text-base font-bold text-orange-600 dark:text-orange-400 leading-none">
+                      {t('dash.assistsShort', { a: entry.player.assists })}
+                    </div>
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                      {t('standings.goalsAndApps', {
+                        g: entry.player.goals,
+                        apps: entry.player.appearances,
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-base font-bold text-orange-600 dark:text-orange-400 leading-none">
+                      {t('dash.goalsShort', { g: entry.player.goals })}
+                    </div>
+                    <div className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1">
+                      {t('standings.apps', {
+                        a: entry.player.assists,
+                        apps: entry.player.appearances,
+                      })}
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          </button>
-        );
-      })}
-    </section>
+            </button>
+          );
+        })}
+      </section>
+    </div>
   );
 });

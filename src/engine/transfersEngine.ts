@@ -345,6 +345,24 @@ export function negotiateMarketTransfer(
       error: 'Squad is full.',
     };
   }
+  const targetNormName = target.player.name.trim().toLowerCase();
+  if (
+    userClub.squad.some(
+      (p) =>
+        p.id === target.player.id ||
+        (p.name.trim().toLowerCase() === targetNormName && p.position === target.player.position)
+    )
+  ) {
+    return {
+      state,
+      evaluation: {
+        accepted: false,
+        reasonEn: `${target.player.name} is already in your squad.`,
+        reasonFa: `${target.player.name} در حال حاضر در ترکیب تیم شما حضور دارد.`,
+      },
+      error: `${target.player.name} is already in your squad.`,
+    };
+  }
 
   const buyerRep = state.clubReputations?.[userClub.id]?.overallRep ?? userClub.baseOvr;
   const evaluation = evaluateContractOffer(target, offer, userClub, buyerRep);
@@ -420,8 +438,14 @@ export function negotiateMarketTransfer(
 
   if (target.sellerClubId && nextClubs[target.sellerClubId]) {
     const seller = nextClubs[target.sellerClubId];
-    const remainingSeller = seller.squad.filter((p) => p.id !== target.player.id);
-    const wasStarter = seller.squad.findIndex((p) => p.id === target.player.id) < 11;
+    const sellerIdx = seller.squad.findIndex(
+      (p) =>
+        p.id === target.player.id ||
+        (p.name.trim().toLowerCase() === targetNormName && p.position === target.player.position)
+    );
+    const remainingSeller =
+      sellerIdx >= 0 ? seller.squad.filter((_, i) => i !== sellerIdx) : seller.squad;
+    const wasStarter = sellerIdx >= 0 && sellerIdx < 11;
     nextClubs[seller.id] = {
       ...seller,
       budget: seller.budget + offer.transferFee,
@@ -1399,6 +1423,12 @@ export function simulateAiTransferActivity(
       (t) =>
         t.sellerClubId !== buyer.id &&
         t.sellerClubId !== state.userClubId &&
+        !buyer.squad.some(
+          (bp) =>
+            bp.id === t.player.id ||
+            (bp.name.trim().toLowerCase() === t.player.name.trim().toLowerCase() &&
+              bp.position === t.player.position)
+        ) &&
         t.askingPrice <= maxSpend &&
         (t.player.position === neededPos || t.demandLevel === 'hot') &&
         (isBigClub
@@ -1432,10 +1462,17 @@ export function simulateAiTransferActivity(
 
       if (target.sellerClubId && nextClubs[target.sellerClubId]) {
         const seller = nextClubs[target.sellerClubId];
+        const tNorm = target.player.name.trim().toLowerCase();
+        const sIdx = seller.squad.findIndex(
+          (p) =>
+            p.id === target.player.id ||
+            (p.name.trim().toLowerCase() === tNorm && p.position === target.player.position)
+        );
+        const remainingSeller = sIdx >= 0 ? seller.squad.filter((_, i) => i !== sIdx) : seller.squad;
         nextClubs[seller.id] = {
           ...seller,
           budget: seller.budget + target.askingPrice,
-          squad: seller.squad.filter((p) => p.id !== target.player.id),
+          squad: sIdx >= 0 && sIdx < 11 ? autoPickLineup(remainingSeller, seller.formation) : remainingSeller,
         };
       }
 
@@ -1492,6 +1529,15 @@ export function simulateAiTransferActivity(
       const loanedIds = new Set((state.activeLoans ?? []).map((l) => l.playerId ?? l.player.id));
       const candidate = seller.squad.find((p, idx) => {
         if (p.loanInfo || loanedIds.has(p.id)) return false;
+        if (
+          buyer.squad.some(
+            (bp) =>
+              bp.id === p.id ||
+              (bp.name.trim().toLowerCase() === p.name.trim().toLowerCase() && bp.position === p.position)
+          )
+        ) {
+          return false;
+        }
         if (p.position !== neededPos) return false;
         if (p.retirementStatus === 'retiring_end_of_season' || p.injury) return false;
         const surplusOrUnhappy = idx >= 13 || p.transferRequested || (p.morale ?? 72) < 55;

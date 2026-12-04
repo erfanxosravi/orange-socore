@@ -141,21 +141,206 @@ export const FORMATION_LIST: FormationId[] = [
   '5-4-1',
 ];
 
-export function getEffectivePlayerRating(player: Player, slotPos: Position): number {
-  if (player.position === slotPos) return player.rating;
+export type SlotRoleFit = 'natural' | 'secondary' | 'out-of-position';
+
+function normalizeSlotRole(slotLabel?: string, fallbackPos?: Position): string {
+  const raw = (slotLabel ?? '').trim().toUpperCase();
+  if (!raw) {
+    if (fallbackPos === 'GK') return 'GK';
+    if (fallbackPos === 'DEF') return 'CB';
+    if (fallbackPos === 'MID') return 'CM';
+    if (fallbackPos === 'FWD') return 'ST';
+    return 'CM';
+  }
+  if (raw === 'LCB' || raw === 'RCB' || raw === 'CB') return 'CB';
+  if (raw === 'LDM' || raw === 'RDM' || raw === 'CDM' || raw === 'DM') return 'CDM';
+  if (raw === 'LCM' || raw === 'RCM' || raw === 'CM') return 'CM';
+  if (raw === 'LST' || raw === 'RST' || raw === 'ST' || raw === 'CF') return 'ST';
+  return raw;
+}
+
+function normalizePlayerRole(player: Player): string {
+  const raw = (player.role ?? '').trim().toUpperCase();
+  if (!raw) {
+    if (player.position === 'GK') return 'GK';
+    if (player.position === 'DEF') return 'CB';
+    if (player.position === 'MID') return 'CM';
+    return 'ST';
+  }
+  if (raw === 'LCB' || raw === 'RCB' || raw === 'CB') return 'CB';
+  if (raw === 'LDM' || raw === 'RDM' || raw === 'CDM' || raw === 'DM') return 'CDM';
+  if (raw === 'LCM' || raw === 'RCM' || raw === 'CM') return 'CM';
+  if (raw === 'LST' || raw === 'RST' || raw === 'ST' || raw === 'CF') return 'ST';
+  if (raw === 'LAM' || raw === 'RAM' || raw === 'AM' || raw === 'CAM') return 'CAM';
+  return raw;
+}
+
+function getNaturalAndSecondaryRolesForSlot(slotRole: string): {
+  exact: string[];
+  natural: string[];
+  secondary: string[];
+} {
+  switch (slotRole) {
+    case 'GK':
+      return { exact: ['GK'], natural: ['GK'], secondary: [] };
+    case 'CB':
+      return { exact: ['CB'], natural: ['CB'], secondary: [] };
+    case 'LB':
+      return { exact: ['LB'], natural: ['LB', 'LWB'], secondary: [] };
+    case 'RB':
+      return { exact: ['RB'], natural: ['RB', 'RWB'], secondary: [] };
+    case 'LWB':
+      return { exact: ['LWB'], natural: ['LWB', 'LB'], secondary: ['LM', 'LW'] };
+    case 'RWB':
+      return { exact: ['RWB'], natural: ['RWB', 'RB'], secondary: ['RM', 'RW'] };
+    case 'CDM':
+      return { exact: ['CDM'], natural: ['CDM'], secondary: ['CM'] };
+    case 'CM':
+      return { exact: ['CM'], natural: ['CM'], secondary: ['CDM', 'CAM'] };
+    case 'CAM':
+      return { exact: ['CAM'], natural: ['CAM'], secondary: ['CM', 'LW', 'RW', 'LM', 'RM', 'ST'] };
+    case 'LAM':
+      return { exact: ['CAM', 'LW'], natural: ['CAM', 'LW', 'LM'], secondary: ['CM', 'RW', 'RM', 'ST'] };
+    case 'RAM':
+      return { exact: ['CAM', 'RW'], natural: ['CAM', 'RW', 'RM'], secondary: ['CM', 'LW', 'LM', 'ST'] };
+    case 'LM':
+      return { exact: ['LM', 'LW'], natural: ['LM', 'LW'], secondary: ['LWB', 'LB', 'CAM', 'CM', 'RM', 'RW'] };
+    case 'RM':
+      return { exact: ['RM', 'RW'], natural: ['RM', 'RW'], secondary: ['RWB', 'RB', 'CAM', 'CM', 'LM', 'LW'] };
+    case 'LW':
+      return { exact: ['LW'], natural: ['LW', 'LM'], secondary: ['RW', 'RM', 'CAM', 'ST'] };
+    case 'RW':
+      return { exact: ['RW'], natural: ['RW', 'RM'], secondary: ['LW', 'LM', 'CAM', 'ST'] };
+    case 'ST':
+      return { exact: ['ST'], natural: ['ST'], secondary: ['LW', 'RW', 'CAM'] };
+    default:
+      return { exact: [slotRole], natural: [slotRole], secondary: [] };
+  }
+}
+
+export function getSlotRoleFit(
+  player: Player,
+  slot: { position: Position; label?: string }
+): SlotRoleFit {
+  const playerRole = normalizePlayerRole(player);
+  const slotRole = normalizeSlotRole(slot.label, slot.position);
+
+  if (slotRole === 'GK' || slot.position === 'GK' || playerRole === 'GK' || player.position === 'GK') {
+    return (slotRole === 'GK' || slot.position === 'GK') && (playerRole === 'GK' || player.position === 'GK')
+      ? 'natural'
+      : 'out-of-position';
+  }
+
+  if (!slot.label) {
+    return player.position === slot.position ? 'natural' : 'out-of-position';
+  }
+
+  const rules = getNaturalAndSecondaryRolesForSlot(slotRole);
+  if (rules.natural.includes(playerRole)) return 'natural';
+  if (rules.secondary.includes(playerRole)) return 'secondary';
+  return 'out-of-position';
+}
+
+export function isPlayerOutOfPosition(
+  player: Player,
+  slot: { position: Position; label?: string }
+): boolean {
+  return getSlotRoleFit(player, slot) === 'out-of-position';
+}
+
+export function getEffectivePlayerRating(
+  player: Player,
+  slotPos: Position,
+  slotLabel?: string
+): number {
   if (player.position === 'GK' || slotPos === 'GK') {
+    if (player.position === 'GK' && slotPos === 'GK') return player.rating;
     return Math.max(40, Math.round(player.rating * 0.65));
   }
+
+  if (slotLabel) {
+    const fit = getSlotRoleFit(player, { position: slotPos, label: slotLabel });
+    if (fit === 'natural') return player.rating;
+    if (fit === 'secondary') {
+      return player.position === slotPos
+        ? player.rating
+        : Math.max(50, Math.round(player.rating * 0.96));
+    }
+    if (player.position === slotPos) {
+      return Math.max(48, Math.round(player.rating * 0.93));
+    }
+    const order: Record<Position, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
+    const dist = Math.abs(order[player.position] - order[slotPos]);
+    if (dist === 1) return Math.max(50, Math.round(player.rating * 0.89));
+    return Math.max(45, Math.round(player.rating * 0.78));
+  }
+
+  if (player.position === slotPos) return player.rating;
   const order: Record<Position, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
   const dist = Math.abs(order[player.position] - order[slotPos]);
   if (dist === 1) return Math.max(50, Math.round(player.rating * 0.91));
   return Math.max(45, Math.round(player.rating * 0.8));
 }
 
-export function getHarmonyEffectiveRating(player: Player, slotPos: Position): number {
-  const posEff = getEffectivePlayerRating(player, slotPos);
+export function getHarmonyEffectiveRating(
+  player: Player,
+  slotPos: Position,
+  slotLabel?: string
+): number {
+  const posEff = getEffectivePlayerRating(player, slotPos, slotLabel);
   const chemBonus = getPlayerChemistryBonus(getPlayerMonths(player));
   return Math.min(99, posEff + chemBonus);
+}
+
+/**
+ * Deduplicates a squad by player ID and canonical identity (normalized name + position + nationality),
+ * keeping the richer copy (higher season/career involvement or rating, preferring earlier starter index).
+ */
+export function deduplicateSquadPlayers(players: Player[]): Player[] {
+  const byId = new Map<string, number>();
+  const byIdentity = new Map<string, number>();
+  const result: Player[] = [];
+
+  const playerQuality = (p: Player): number =>
+    (p.appearances ?? 0) * 10 +
+    (p.goals ?? 0) * 4 +
+    (p.assists ?? 0) * 3 +
+    (p.monthsAtClub ?? 0) * 0.5 +
+    p.rating * 0.25;
+
+  const identityKey = (p: Player): string =>
+    `${p.name.trim().toLowerCase()}|${p.position}|${(p.nationality ?? '').trim().toUpperCase()}`;
+
+  for (const p of players) {
+    if (!p || !p.id) continue;
+    const existingIdIdx = byId.get(p.id);
+    if (existingIdIdx !== undefined) {
+      if (playerQuality(p) > playerQuality(result[existingIdIdx])) {
+        result[existingIdIdx] = p;
+      }
+      continue;
+    }
+
+    const idKey = identityKey(p);
+    const existingIdentityIdx = byIdentity.get(idKey);
+    if (existingIdentityIdx !== undefined) {
+      const existing = result[existingIdentityIdx];
+      // Same name, position & nationality (e.g. duplicated transfer-market Pedri): keep richer copy
+      if (playerQuality(p) > playerQuality(existing)) {
+        byId.delete(existing.id);
+        result[existingIdentityIdx] = p;
+        byId.set(p.id, existingIdentityIdx);
+      }
+      continue;
+    }
+
+    const nextIdx = result.length;
+    result.push(p);
+    byId.set(p.id, nextIdx);
+    byIdentity.set(idKey, nextIdx);
+  }
+
+  return result;
 }
 
 export interface AutoLineupOptions {
@@ -189,6 +374,126 @@ function getLineupSelectionScore(player: Player, preferRotation: boolean): numbe
   );
 }
 
+function getSlotAssignmentScore(
+  player: Player,
+  slot: FormationSlot,
+  preferRotation: boolean
+): number {
+  const base = getLineupSelectionScore(player, preferRotation);
+  const playerRole = normalizePlayerRole(player);
+  const slotRole = normalizeSlotRole(slot.label, slot.position);
+
+  if (slot.position === 'GK' || player.position === 'GK') {
+    return slot.position === 'GK' && player.position === 'GK' ? base + 34 : base - 120;
+  }
+
+  const rules = getNaturalAndSecondaryRolesForSlot(slotRole);
+  if (rules.exact.includes(playerRole)) {
+    return base + 28;
+  }
+  if (rules.natural.includes(playerRole)) {
+    return base + 24;
+  }
+  if (rules.secondary.includes(playerRole)) {
+    return base + (player.position === slot.position ? 16 : 13);
+  }
+  if (player.position === slot.position) {
+    // Same coarse line (e.g. CB at LB or LB at CB): penalize heavily vs natural fit
+    return base - 6;
+  }
+  const order: Record<Position, number> = { GK: 0, DEF: 1, MID: 2, FWD: 3 };
+  const dist = Math.abs(order[player.position] - order[slot.position]);
+  return base - (dist === 1 ? 22 : 38);
+}
+
+/**
+ * Solves maximum-weight bipartite assignment for R rows (<= C cols) using the
+ * Hungarian (Kuhn-Munkres) algorithm in O(R^2 * C). Deterministic and fast for 11 slots.
+ */
+function solveMaxWeightAssignment(weights: number[][]): number[] {
+  const numRows = weights.length;
+  if (numRows === 0) return [];
+  const numCols = weights[0]?.length ?? 0;
+  if (numCols === 0) return Array(numRows).fill(-1);
+
+  const n = Math.max(numRows, numCols);
+  let maxVal = -Infinity;
+  for (let i = 0; i < numRows; i++) {
+    for (let j = 0; j < numCols; j++) {
+      if (weights[i][j] > maxVal) maxVal = weights[i][j];
+    }
+  }
+  if (!Number.isFinite(maxVal)) maxVal = 0;
+
+  // Convert maximization to non-negative minimization cost matrix (1-indexed for Hungarian)
+  const cost: number[][] = Array.from({ length: n + 1 }, () => Array(n + 1).fill(0));
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= n; j++) {
+      if (i <= numRows && j <= numCols) {
+        cost[i][j] = maxVal - weights[i - 1][j - 1];
+      } else {
+        cost[i][j] = 0;
+      }
+    }
+  }
+
+  const u = new Array<number>(n + 1).fill(0);
+  const v = new Array<number>(n + 1).fill(0);
+  const p = new Array<number>(n + 1).fill(0);
+  const way = new Array<number>(n + 1).fill(0);
+
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array<number>(n + 1).fill(Infinity);
+    const used = new Array<boolean>(n + 1).fill(false);
+
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (!used[j]) {
+          const cur = cost[i0][j] - u[i0] - v[j];
+          if (cur < minv[j]) {
+            minv[j] = cur;
+            way[j] = j0;
+          }
+          if (minv[j] < delta) {
+            delta = minv[j];
+            j1 = j;
+          }
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const rowToCol = new Array<number>(numRows).fill(-1);
+  for (let j = 1; j <= numCols; j++) {
+    const r = p[j];
+    if (r >= 1 && r <= numRows) {
+      rowToCol[r - 1] = j - 1;
+    }
+  }
+  return rowToCol;
+}
+
 function orderTacticalBench(pool: Player[]): Player[] {
   const available = pool.filter(isPlayerAvailableForSelection);
   const unavailable = pool.filter((p) => !isPlayerAvailableForSelection(p));
@@ -219,6 +524,7 @@ export function autoPickLineup(
   formation: FormationId,
   options?: AutoLineupOptions
 ): Player[] {
+  const uniquePlayers = deduplicateSquadPlayers(players);
   const slots = FORMATIONS[formation];
   const excludeUnavailable = options?.excludeUnavailable ?? true;
   const preferRotation = options?.preferRotation ?? false;
@@ -231,50 +537,53 @@ export function autoPickLineup(
   };
 
   const fitPool = excludeUnavailable
-    ? players.filter(isPlayerAvailableForSelection).sort(sortByScore)
-    : [...players].sort(sortByScore);
+    ? uniquePlayers.filter(isPlayerAvailableForSelection).sort(sortByScore)
+    : [...uniquePlayers].sort(sortByScore);
   const unavailablePool = excludeUnavailable
-    ? players.filter((p) => !isPlayerAvailableForSelection(p)).sort(sortByScore)
+    ? uniquePlayers.filter((p) => !isPlayerAvailableForSelection(p)).sort(sortByScore)
     : [];
 
-  const starters: (Player | null)[] = Array(11).fill(null);
+  const starters: (Player | null)[] = Array(slots.length).fill(null);
+  const usedIds = new Set<string>();
 
-  // First pass: exact position match among fit & eligible players
-  for (let i = 0; i < slots.length; i++) {
-    const slot = slots[i];
-    const idx = fitPool.findIndex((p) => p.position === slot.position);
-    if (idx !== -1) {
-      starters[i] = fitPool.splice(idx, 1)[0];
+  if (fitPool.length >= slots.length) {
+    // Globally optimal natural-position 1-to-1 assignment across all 11 slots
+    const weights = slots.map((slot) =>
+      fitPool.map((p) => getSlotAssignmentScore(p, slot, preferRotation))
+    );
+    const assignment = solveMaxWeightAssignment(weights);
+    for (let i = 0; i < slots.length; i++) {
+      const col = assignment[i];
+      if (col >= 0 && fitPool[col] && !usedIds.has(fitPool[col].id)) {
+        starters[i] = fitPool[col];
+        usedIds.add(fitPool[col].id);
+      }
     }
-  }
-
-  // Second pass: best effective rating among remaining fit players
-  for (let i = 0; i < slots.length; i++) {
-    if (!starters[i] && fitPool.length > 0) {
-      let bestIdx = 0;
-      let bestScore = -1;
-      for (let j = 0; j < fitPool.length; j++) {
-        const eff =
-          getEffectivePlayerRating(fitPool[j], slots[i].position) +
-          (getLineupSelectionScore(fitPool[j], preferRotation) - fitPool[j].rating) * 0.5;
-        if (eff > bestScore) {
-          bestScore = eff;
-          bestIdx = j;
+  } else {
+    // Fewer than 11 fit players: assign fit players optimally first, then unavailable emergency fill
+    const combined = [...fitPool, ...unavailablePool];
+    if (combined.length > 0) {
+      const weights = slots.map((slot) =>
+        combined.map((p) => {
+          const base = getSlotAssignmentScore(p, slot, preferRotation);
+          return isPlayerAvailableForSelection(p) ? base + 500 : base;
+        })
+      );
+      const assignment = solveMaxWeightAssignment(weights);
+      for (let i = 0; i < slots.length; i++) {
+        const col = assignment[i];
+        if (col >= 0 && combined[col] && !usedIds.has(combined[col].id)) {
+          starters[i] = combined[col];
+          usedIds.add(combined[col].id);
         }
       }
-      starters[i] = fitPool.splice(bestIdx, 1)[0];
     }
   }
 
-  // Emergency third pass only if fewer than 11 fit players exist
-  for (let i = 0; i < slots.length; i++) {
-    if (!starters[i] && unavailablePool.length > 0) {
-      starters[i] = unavailablePool.shift()!;
-    }
-  }
-
+  const remainingFit = fitPool.filter((p) => !usedIds.has(p.id));
+  const remainingUnavailable = unavailablePool.filter((p) => !usedIds.has(p.id));
   const chosenStarters = starters.filter((p): p is Player => p !== null);
-  const orderedBench = orderTacticalBench([...fitPool, ...unavailablePool]);
+  const orderedBench = orderTacticalBench([...remainingFit, ...remainingUnavailable]);
   return [...chosenStarters, ...orderedBench];
 }
 
@@ -295,8 +604,8 @@ export function recommendBestFormationForSquad(
     for (let i = 0; i < slots.length; i++) {
       const p = picked[i];
       if (!p) continue;
-      if (p.position !== slots[i].position) outOfPos++;
-      total += getHarmonyEffectiveRating(p, slots[i].position);
+      if (isPlayerOutOfPosition(p, slots[i])) outOfPos++;
+      total += getHarmonyEffectiveRating(p, slots[i].position, slots[i].label);
     }
     const avg = total / 11;
     const bonus = formation === preferredFormation ? 0.35 : 0;
@@ -371,7 +680,7 @@ export function getTeamLineRatings(club: Club): LineRatings {
     const player = club.squad[i];
     const slot = slots[i];
     if (!player || !slot) continue;
-    const eff = getHarmonyEffectiveRating(player, slot.position);
+    const eff = getHarmonyEffectiveRating(player, slot.position, slot.label);
     total += eff;
     if (slot.position === 'GK' || slot.position === 'DEF') {
       defSum += eff;

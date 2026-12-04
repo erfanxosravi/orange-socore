@@ -8,6 +8,7 @@ import { ClubCrest } from './ClubCrest';
 import type { LeagueSubTab } from './DashboardView';
 import { useLanguage } from './LanguageContext';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
+import { GoalScorerLine } from './playerUi';
 import { StandingsView } from './StandingsView';
 
 const AwardsHubView = lazy(() =>
@@ -95,7 +96,10 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
   const tabs: { id: LeagueSubTab; label: string }[] = [
     { id: 'table', label: t('league.tabTable') },
     { id: 'fixtures', label: t('league.tabFixtures') },
-    { id: 'cup', label: t('league.tabCup') },
+    {
+      id: 'cup',
+      label: career.leagueId === 'mls' ? t('league.tabPlayoffs') : t('league.tabCup'),
+    },
     { id: 'scorers', label: t('league.tabScorers') },
     { id: 'international', label: t('league.tabWorldCups') },
     { id: 'awards', label: t('league.tabAwards') },
@@ -137,13 +141,20 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
           </p>
         </div>
 
-        <div className="flex overflow-x-auto no-scrollbar gap-1 p-1 rounded-xl bg-neutral-200/80 dark:bg-neutral-800">
+        <div
+          data-testid="league-subtabs"
+          role="tablist"
+          aria-label={leagueName}
+          className="flex items-center overflow-x-auto no-scrollbar gap-1 p-1 rounded-xl bg-neutral-200/80 dark:bg-neutral-800"
+        >
           {tabs.map((item) => (
             <button
               key={item.id}
               type="button"
+              role="tab"
+              aria-selected={subTab === item.id}
               onClick={() => onChangeSubTab(item.id)}
-              className={`min-h-[40px] flex-1 min-w-[70px] px-2 text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
+              className={`min-h-[44px] flex-1 shrink-0 px-1.5 sm:px-2.5 text-[11px] sm:text-xs font-semibold rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                 subTab === item.id
                   ? 'bg-orange-500 text-white shadow-xs'
                   : 'text-neutral-600 dark:text-neutral-400'
@@ -261,6 +272,19 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
                                         )}
                                       </div>
                                     </div>
+                                    {m.played && m.scorers.length > 0 && (
+                                      <div className="pt-1 border-t border-neutral-100 dark:border-neutral-800/80 flex flex-wrap gap-x-2.5 gap-y-1">
+                                        {m.scorers.map((s, si) => (
+                                          <GoalScorerLine
+                                            key={`${m.id}-s-${si}`}
+                                            minute={s.minute}
+                                            scorerName={s.playerName}
+                                            assistName={s.assistName}
+                                            lang={lang}
+                                          />
+                                        ))}
+                                      </div>
+                                    )}
                                     {canPlay && (
                                       <button
                                         type="button"
@@ -371,6 +395,19 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
                                     )}
                                   </button>
                                 </div>
+                                {m.played && m.scorers.length > 0 && (
+                                  <div className="pt-1 border-t border-neutral-100 dark:border-neutral-800/80 flex flex-wrap gap-x-2.5 gap-y-1">
+                                    {m.scorers.map((s, si) => (
+                                      <GoalScorerLine
+                                        key={`${m.id}-s-${si}`}
+                                        minute={s.minute}
+                                        scorerName={s.playerName}
+                                        assistName={s.assistName}
+                                        lang={lang}
+                                      />
+                                    ))}
+                                  </div>
+                                )}
                                 {isPlayableNow && onPlayDomesticCupMatch && (
                                   <button
                                     type="button"

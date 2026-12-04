@@ -59,6 +59,7 @@ import type {
 } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { GoalScorerLine } from './playerUi';
 
 interface LiveMatchViewProps {
   fixture: Fixture;
@@ -212,6 +213,15 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
 
   const [showAllEvents, setShowAllEvents] = useState<boolean>(false);
   const [goalPulseSide, setGoalPulseSide] = useState<'home' | 'away' | 'both' | null>(null);
+  const [goalToast, setGoalToast] = useState<{
+    id: string;
+    minute: number;
+    scorerName: string;
+    assistName?: string;
+    club: Club;
+    scoreHome: number;
+    scoreAway: number;
+  } | null>(null);
 
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const userScrolledFeedRef = useRef<boolean>(false);
@@ -219,6 +229,7 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
   const lastProcessedCountRef = useRef<number>(0);
   const skipTriggeredRef = useRef<boolean>(false);
   const prevScoreRef = useRef<{ home: number; away: number }>({ home: 0, away: 0 });
+  const goalToastTimerRef = useRef<number | null>(null);
 
   // Always start a newly opened match at the very top of the page (never during match updates)
   useEffect(() => {
@@ -348,9 +359,37 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
           crowdReaction: plan.crowdReaction,
         });
         stadiumAudio.playEventPlan(plan);
+
+        if (ev.type === 'goal' && ev.playerName) {
+          const scoringClub = ev.teamId === effectiveHomeClub.id ? effectiveHomeClub : effectiveAwayClub;
+          setGoalToast({
+            id: `${ev.minute}-${ev.playerName}-${match.events.length}`,
+            minute: ev.minute,
+            scorerName: ev.playerName,
+            assistName: ev.assistName,
+            club: scoringClub,
+            scoreHome: ev.scoreHome ?? match.homeGoals,
+            scoreAway: ev.scoreAway ?? match.awayGoals,
+          });
+          if (goalToastTimerRef.current !== null) {
+            window.clearTimeout(goalToastTimerRef.current);
+          }
+          goalToastTimerRef.current = window.setTimeout(() => {
+            setGoalToast(null);
+            goalToastTimerRef.current = null;
+          }, 3400);
+        }
       }
     }
   }, [match, effectiveHomeClub, effectiveAwayClub, atmosphereProfile, lang]);
+
+  useEffect(() => {
+    return () => {
+      if (goalToastTimerRef.current !== null) {
+        window.clearTimeout(goalToastTimerRef.current);
+      }
+    };
+  }, []);
 
   // Fade ambient bed smoothly shortly after full-time
   useEffect(() => {
@@ -510,13 +549,17 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
     };
   }, [match.events, showAllEvents, maxCommentaryRows]);
 
+  const allGoalEvents = useMemo(
+    () => match.events.filter((e) => e.type === 'goal' && e.playerName),
+    [match.events]
+  );
   const homeGoalEvents = useMemo(
-    () => match.events.filter((e) => e.type === 'goal' && e.teamId === homeClub.id && e.playerName),
-    [match.events, homeClub.id]
+    () => allGoalEvents.filter((e) => e.teamId === homeClub.id),
+    [allGoalEvents, homeClub.id]
   );
   const awayGoalEvents = useMemo(
-    () => match.events.filter((e) => e.type === 'goal' && e.teamId === awayClub.id && e.playerName),
-    [match.events, awayClub.id]
+    () => allGoalEvents.filter((e) => e.teamId === awayClub.id),
+    [allGoalEvents, awayClub.id]
   );
   const ActiveTacticIcon = TACTIC_ICONS[liveTacticId];
 
@@ -568,6 +611,45 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
 
   return (
     <div className="space-y-4 pb-24 overflow-anchor-none">
+      {/* Floating Goal Notification Popup (zero layout shift) */}
+      {goalToast && !showPreMatchScreen && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="live-goal-notification"
+          className="fixed top-16 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-md pointer-events-none"
+        >
+          <div className="rounded-2xl border border-orange-500/50 bg-neutral-950/95 text-white shadow-xl backdrop-blur-md px-3.5 py-2.5 flex items-center gap-3">
+            <ClubCrest
+              shortName={goalToast.club.shortName}
+              primaryColor={goalToast.club.primaryColor}
+              secondaryColor={goalToast.club.secondaryColor}
+              size="sm"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-orange-400">
+                  {t('match.goalToastLabel')} · {goalToast.club.shortName}
+                </span>
+                <span className="font-mono-num ltr-nums text-xs font-bold text-white">
+                  {goalToast.scoreHome} - {goalToast.scoreAway}
+                </span>
+              </div>
+              <div className="mt-0.5">
+                <GoalScorerLine
+                  minute={goalToast.minute}
+                  scorerName={goalToast.scorerName}
+                  assistName={goalToast.assistName}
+                  lang={lang}
+                  size="sm"
+                  className="[&>span:first-child]:text-white"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showPreMatchScreen && competitionContext ? (
         /* Continental Pre-Match Presentation Screen (replaces live board cleanly until kick-off) */
         <section
@@ -864,8 +946,9 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
 
             {/* Reserved Fixed-Height Scorers Slot (never expands card when goals occur) */}
             <div
-              className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 h-[56px] overflow-y-auto overflow-anchor-none perf-scroll"
+              className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 h-[72px] overflow-y-auto overflow-anchor-none perf-scroll"
               dir="ltr"
+              data-testid="live-match-scorers"
             >
               {homeGoalEvents.length === 0 && awayGoalEvents.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-[11px] text-neutral-400 dark:text-neutral-500">
@@ -873,23 +956,29 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3 text-[11px] text-neutral-600 dark:text-neutral-300">
-                  <div className="text-right space-y-0.5 min-w-0">
+                  <div className="text-right space-y-1 min-w-0">
                     {homeGoalEvents.map((g, i) => (
-                      <div key={i} className="truncate">
-                        {g.playerName}{' '}
-                        <span className="font-mono-num text-orange-600 dark:text-orange-400">
-                          {g.minute}&apos;
-                        </span>
+                      <div key={i} className="flex justify-end">
+                        <GoalScorerLine
+                          minute={g.minute}
+                          scorerName={g.playerName!}
+                          assistName={g.assistName}
+                          lang={lang}
+                          className="justify-end text-right"
+                        />
                       </div>
                     ))}
                   </div>
-                  <div className="text-left space-y-0.5 min-w-0">
+                  <div className="text-left space-y-1 min-w-0">
                     {awayGoalEvents.map((g, i) => (
-                      <div key={i} className="truncate">
-                        {g.playerName}{' '}
-                        <span className="font-mono-num text-orange-600 dark:text-orange-400">
-                          {g.minute}&apos;
-                        </span>
+                      <div key={i} className="flex justify-start">
+                        <GoalScorerLine
+                          minute={g.minute}
+                          scorerName={g.playerName!}
+                          assistName={g.assistName}
+                          lang={lang}
+                          className="justify-start text-left"
+                        />
                       </div>
                     ))}
                   </div>
@@ -1184,6 +1273,53 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
                   </div>
                 </section>
               )}
+
+              {/* Post-Match Goals Summary (with scorers & optional assists) */}
+              <section
+                className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-2.5"
+                data-testid="post-match-goal-summary"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                  <span>{t('match.goalSummaryTitle')}</span>
+                  <span className="font-mono-num ltr-nums text-orange-600 dark:text-orange-400">
+                    {homeClub.shortName} {match.homeGoals} - {match.awayGoals} {awayClub.shortName}
+                  </span>
+                </div>
+                {allGoalEvents.length === 0 ? (
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    {t('match.noGoalsYet')}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    {allGoalEvents.map((g, i) => {
+                      const isHomeGoal = g.teamId === homeClub.id;
+                      const club = isHomeGoal ? homeClub : awayClub;
+                      return (
+                        <div
+                          key={`${g.minute}-${g.playerName}-${i}`}
+                          className="py-2 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <GoalScorerLine
+                              minute={g.minute}
+                              scorerName={g.playerName!}
+                              assistName={g.assistName}
+                              lang={lang}
+                              size="sm"
+                            />
+                          </div>
+                          <span className="text-[10px] font-mono-num font-semibold text-neutral-500 dark:text-neutral-400 shrink-0">
+                            {club.shortName}
+                            {g.scoreHome !== undefined && g.scoreAway !== undefined
+                              ? ` · ${g.scoreHome}-${g.scoreAway}`
+                              : ''}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
 
               {match.refereeReport && (
                 <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3">
@@ -1506,9 +1642,22 @@ const CommentaryRow = React.memo<CommentaryRowProps>(({ event, homeClub, awayClu
       >
         {event.minute}&apos;
       </span>
-      <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed text-xs">
-        {localizedText}
-      </p>
+      <div className="min-w-0 flex-1 space-y-1">
+        {isGoal && event.playerName && (
+          <div>
+            <GoalScorerLine
+              minute={event.minute}
+              scorerName={event.playerName}
+              assistName={event.assistName}
+              lang={lang}
+              size="sm"
+            />
+          </div>
+        )}
+        <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed text-xs">
+          {localizedText}
+        </p>
+      </div>
     </div>
   );
 });

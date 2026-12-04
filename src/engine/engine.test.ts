@@ -13,11 +13,14 @@ import {
 import { buildAllClubs, getActiveLeagues, getClubsForLeague, getDatabaseSummary, LEAGUES } from './data';
 import {
   autoPickLineup,
+  deduplicateSquadPlayers,
   FORMATION_LIST,
   FORMATIONS,
   getEffectivePlayerRating,
   getHarmonyEffectiveRating,
+  getSlotRoleFit,
   getTeamLineRatings,
+  isPlayerOutOfPosition,
   recommendBestFormationForSquad,
   swapSquadPlayers,
 } from './formations';
@@ -34,6 +37,8 @@ import {
 import {
   applyManualSubstitution,
   createLiveMatch,
+  getAssisterSelectionWeight,
+  selectGoalAssister,
   simulateFullFixture,
   simulateRemainingMatch,
   stepLiveMatchMinute,
@@ -53,6 +58,7 @@ import {
   commitMatchday,
   commitMlsPlayoffMatch,
   computeStandings,
+  computeTopAssists,
   computeTopScorers,
   createNewCareer,
   evaluateBoardVerdict,
@@ -88,6 +94,7 @@ import {
   applyOwnerControlsMatchdayEffects,
   approveOwnedClubSponsor,
   buyClubShares,
+  computePersonalCapitalInjectionAmount,
   confirmTakeoverDeal,
   hasClubControllingOwnership,
   hireClubDirector,
@@ -3676,5 +3683,393 @@ test('44. 2026-2027 6-League European Database: formations, official XIs, key tr
   assert.equal(clubs['gs'].formation, '4-2-3-1');
   checkStarter('gs', 'Victor Osimhen', 87);
 });
+
+test('45. Realistic Assist Generation: position/creativity/form/move weighting, on-pitch validity, and unassisted origins', () => {
+  const rng = makeSeededRng(4501);
+  const clubs = buildAllClubs();
+  const liv = clubs['liv'];
+  const active11 = liv.squad.slice(0, 11);
+  const scorer = active11.find((p) => p.position === 'FWD') ?? active11[9];
+  const camOrWinger = active11.find((p) =>
+    ['CAM', 'LW', 'RW', 'LM', 'RM'].includes(p.role.toUpperCase()) && p.id !== scorer.id
+  )!;
+  const centerBack = active11.find((p) => p.role.toUpperCase() === 'CB')!;
+  const gk = active11.find((p) => p.position === 'GK')!;
+
+  assert.ok(camOrWinger && centerBack && gk, 'Test squad must have creator, CB, and GK');
+
+  // 1. Direct weight hierarchy: creator > CB > GK, and recent move involvement boosts weight
+  const wCreator = getAssisterSelectionWeight(camOrWinger);
+  const wCb = getAssisterSelectionWeight(centerBack);
+  const wGk = getAssisterSelectionWeight(gk);
+  assert.ok(wCreator > wCb * 3, `Creator (${wCreator}) should strongly out-weight CB (${wCb})`);
+  assert.ok(wCb > wGk * 5, `CB (${wCb}) should strongly out-weight GK (${wGk})`);
+
+  const wCreatorInvolved = getAssisterSelectionWeight(camOrWinger, new Set([camOrWinger.id]), new Set([camOrWinger.id]));
+  assert.ok(wCreatorInvolved > wCreator * 2, 'Very recent move involvement must significantly boost weight');
+
+  // 2. Unassisted goal origins always return null assister
+  for (const origin of ['penalty', 'direct-freekick', 'solo', 'rebound', 'own-goal'] as const) {
+    const res = selectGoalAssister({ activePlayers: active11, scorer, goalOrigin: origin, rng });
+    assert.equal(res.assister, null, `Origin ${origin} must have no assist`);
+    assert.equal(res.goalOrigin, origin);
+  }
+
+  // 3. Over 600 open-play trials, wingers/CAMs/fullbacks out-assist CBs/GKs, some goals are unassisted, never self-assist
+  let assistedCount = 0;
+  let unassistedCount = 0;
+  let creatorAssists = 0;
+  let cbGkAssists = 0;
+  const activeIdSet = new Set(active11.map((p) => p.id));
+
+  for (let i = 0; i < 600; i++) {
+    const res = selectGoalAssister({ activePlayers: active11, scorer, rng });
+    if (res.assister) {
+      assistedCount++;
+      assert.notEqual(res.assister.id, scorer.id, 'Assister must never be the scorer');
+      assert.ok(activeIdSet.has(res.assister.id), 'Assister must be on the pitch');
+      const role = res.assister.role.toUpperCase();
+      if (['CAM', 'LW', 'RW', 'CM', 'LB', 'RB', 'LWB', 'RWB'].includes(role)) creatorAssists++;
+      if (role === 'CB' || res.assister.position === 'GK') cbGkAssists++;
+    } else {
+      unassistedCount++;
+    }
+  }
+
+  assert.ok(assistedCount > 350, `Expected majority assisted open-play goals, got ${assistedCount}`);
+  assert.ok(unassistedCount > 40, `Expected realistic unassisted open-play goals, got ${unassistedCount}`);
+  assert.ok(
+    creatorAssists > cbGkAssists * 4,
+    `Creators/fullbacks (${creatorAssists}) must significantly out-assist CBs/GKs (${cbGkAssists})`
+  );
+});
+
+test('46. End-to-End Assist Persistence, Stats, Top Assists, All Competitions & Legacy Saves', () => {
+  const rng = makeSeededRng(4602);
+  let career = createNewCareer('premier-league', 'liv', rng);
+
+  // Play 2 matchdays to accumulate goals & assists across user + AI teams
+  for (let round = 0; round < 2; round++) {
+    const userFx = career.fixtures.find(
+      (f) => f.matchday === career.matchday && (f.homeClubId === 'liv' || f.awayClubId === 'liv')
+    )!;
+    const hClub = career.clubs[userFx.homeClubId];
+    const aClub = career.clubs[userFx.awayClubId];
+    const live = simulateFullFixture(userFx, hClub, aClub, rng);
+
+    // Every goal event must have assistPlayerId (string | null) and never self-assist
+    const goalEvents = live.events.filter((e) => e.type === 'goal');
+    for (const ev of goalEvents) {
+      assert.ok(
+        ev.assistPlayerId === null || typeof ev.assistPlayerId === 'string',
+        'Goal event must always carry nullable assistPlayerId'
+      );
+      if (ev.assistPlayerId) {
+        assert.notEqual(ev.assistPlayerId, ev.playerId, 'Goal event must never self-assist');
+        assert.ok(ev.assistName && ev.assistName.length > 0, 'Assisted goal must carry assistName');
+        const teamClub = ev.teamId === hClub.id ? hClub : aClub;
+        assert.ok(
+          teamClub.squad.some((p) => p.id === ev.assistPlayerId),
+          'Assister must belong to the scoring team'
+        );
+      }
+      if (ev.situationTag === 'penalty-goal') {
+        assert.equal(ev.assistPlayerId, null, 'Penalty goal must have null assistPlayerId');
+      }
+    }
+
+    career = commitMatchday(career, live, rng);
+  }
+
+  // Verify fixture history keeps assistPlayerId/assistName and league top assists populated
+  const playedFixtures = career.fixtures.filter((f) => f.played);
+  const allGoalEvents = playedFixtures.flatMap((f) => f.events.filter((e) => e.type === 'goal'));
+  assert.ok(allGoalEvents.length > 0, 'Played fixtures should contain goal events');
+  assert.ok(
+    allGoalEvents.some((e) => typeof e.assistPlayerId === 'string' && Boolean(e.assistName)),
+    'Played fixtures must persist assisted goals'
+  );
+  assert.ok(
+    allGoalEvents.some((e) => e.assistPlayerId === null),
+    'Played fixtures should include some unassisted goals'
+  );
+
+  const plClubs = getClubsForLeague(career.clubs, 'premier-league');
+  const topAssists = computeTopAssists(plClubs, 10);
+  assert.ok(topAssists.length > 0 && topAssists[0].player.assists > 0, 'League top assists must track player assists');
+  for (let i = 1; i < topAssists.length; i++) {
+    assert.ok(
+      topAssists[i - 1].player.assists >= topAssists[i].player.assists,
+      'computeTopAssists must be sorted descending by assists'
+    );
+  }
+
+  // Verify equalizer & late-winner commentary include assister when present, and legacy event without assist loads cleanly
+  const livClub = career.clubs['liv'];
+  const arsClub = career.clubs['ars'];
+  const eqAssisted = buildBroadcastCommentaryLine(
+    {
+      minute: 72,
+      type: 'goal',
+      teamId: livClub.id,
+      playerId: livClub.squad[9].id,
+      playerName: 'Alexander Isak',
+      assistPlayerId: livClub.squad[8].id,
+      assistName: 'Florian Wirtz',
+      situationTag: 'equalizer',
+      text: '',
+    },
+    livClub,
+    arsClub,
+    'en'
+  );
+  assert.ok(eqAssisted.includes('Florian Wirtz'), 'Equalizer commentary should include assister name');
+
+  const legacyNoAssist = buildBroadcastCommentaryLine(
+    {
+      minute: 34,
+      type: 'goal',
+      teamId: livClub.id,
+      playerName: 'Vangelis Pavlidis',
+      text: '',
+    },
+    livClub,
+    arsClub,
+    'en'
+  );
+  assert.ok(legacyNoAssist.includes('Vangelis Pavlidis'), 'Legacy goal event without assistPlayerId must render safely');
+
+  // Verify Domestic Cup preserves assistPlayerId and credits stats
+  const cup = career.domesticCups?.['premier-league'];
+  assert.ok(cup && cup.matches.length > 0);
+  const userCupMatch = cup.matches.find((m) => m.homeClubId === 'liv' || m.awayClubId === 'liv')!;
+  const cupHome = career.clubs[userCupMatch.homeClubId];
+  const cupAway = career.clubs[userCupMatch.awayClubId];
+  const cupLive = simulateFullFixture(
+    {
+      id: userCupMatch.id,
+      matchday: userCupMatch.scheduledMatchday,
+      homeClubId: cupHome.id,
+      awayClubId: cupAway.id,
+      played: false,
+      homeGoals: 0,
+      awayGoals: 0,
+      homeShots: 0,
+      awayShots: 0,
+      homeOnTarget: 0,
+      awayOnTarget: 0,
+      homePossession: 50,
+      events: [],
+    },
+    cupHome,
+    cupAway,
+    makeSeededRng(4609),
+    { mustHaveWinner: true }
+  );
+  const careerAfterCup = commitDomesticCupMatch(career, userCupMatch.id, cupLive, rng);
+  const savedCupMatch = careerAfterCup.domesticCups!['premier-league']!.matches.find(
+    (m) => m.id === userCupMatch.id
+  )!;
+  assert.equal(savedCupMatch.played, true);
+  for (const s of savedCupMatch.scorers) {
+    assert.ok(s.assistPlayerId === null || typeof s.assistPlayerId === 'string');
+  }
+});
+
+test('47. Personal Capital Percentage Injection (10%, 25%, 50%) calculates and executes cleanly for large balances', () => {
+  const balance = 84_560_000_000; // €84.56B
+  assert.equal(computePersonalCapitalInjectionAmount(balance, 10), 8_456_000_000);
+  assert.equal(computePersonalCapitalInjectionAmount(balance, 25), 21_140_000_000);
+  assert.equal(computePersonalCapitalInjectionAmount(balance, 50), 42_280_000_000);
+  assert.equal(computePersonalCapitalInjectionAmount(0, 10), 0);
+  assert.equal(computePersonalCapitalInjectionAmount(-500, 25), 0);
+
+  let career = createNewCareer('premier-league', 'ars', makeSeededRng(4701));
+  career = {
+    ...career,
+    stockMarket: {
+      ...career.stockMarket!,
+      personalBalance: balance,
+      stocks: {
+        ...career.stockMarket!.stocks,
+        ars: {
+          ...career.stockMarket!.stocks['ars'],
+          userPct: 60,
+        },
+      },
+    },
+  };
+
+  const budgetBefore = career.clubs['ars'].budget;
+  const inj25 = computePersonalCapitalInjectionAmount(career.stockMarket!.personalBalance, 25);
+  const res = injectPersonalCapitalToOwnedClub(career, 'ars', inj25);
+  assert.equal(res.error, undefined);
+  assert.equal(res.state.clubs['ars'].budget, budgetBefore + inj25);
+  assert.equal(res.state.stockMarket!.personalBalance, balance - inj25);
+  assert.ok(
+    res.state.stockMarket!.transactions[0].note.includes('€21.14B'),
+    'Large injection transaction note should format cleanly in €B'
+  );
+});
+
+test('48. Duplicate player prevention & save healing: Pedri duplicate (#18 and #23) is eliminated across autoPickLineup, migration, and transfer pipeline', () => {
+  const rng = makeSeededRng(4801);
+  let career = createNewCareer('la-liga', 'fcb', rng);
+  const fcb = career.clubs['fcb'];
+  const pedri = fcb.squad.find((p) => p.name === 'Pedri');
+  assert.ok(pedri, 'FC Barcelona squad must contain Pedri');
+
+  // 1. Simulate a corrupted old save with two Pedris (#18 and #23 with distinct IDs)
+  const clonePedri = {
+    ...pedri!,
+    id: 'tr-s1-w4-pedri-dup',
+    shirtNumber: 23,
+  };
+  const corruptedSquad = [
+    ...fcb.squad.slice(0, 5),
+    clonePedri,
+    ...fcb.squad.slice(5),
+  ];
+
+  // deduplicateSquadPlayers collapses to a single Pedri
+  const deduped = deduplicateSquadPlayers(corruptedSquad);
+  assert.equal(
+    deduped.filter((p) => p.name === 'Pedri').length,
+    1,
+    'deduplicateSquadPlayers must keep only one Pedri'
+  );
+
+  // autoPickLineup never places the same player in two XI slots
+  const autoPicked = autoPickLineup(corruptedSquad, '4-4-2');
+  const xiNames = autoPicked.slice(0, 11).map((p) => p.name);
+  assert.equal(
+    new Set(xiNames).size,
+    11,
+    'Starting XI must contain 11 unique players (no duplicate Pedri)'
+  );
+  assert.equal(
+    autoPicked.filter((p) => p.name === 'Pedri').length,
+    1,
+    'Full squad returned by autoPickLineup must contain only one Pedri'
+  );
+
+  // migrateCareerState heals corrupted saves on load
+  const corruptedSave = structuredClone(career);
+  corruptedSave.clubs['fcb'].squad = corruptedSquad;
+  const healed = migrateCareerState(corruptedSave);
+  assert.equal(
+    healed.clubs['fcb'].squad.filter((p) => p.name === 'Pedri').length,
+    1,
+    'migrateCareerState must automatically deduplicate duplicate players in old saves'
+  );
+
+  // 2. Transfer market preserves real club player IDs and removes sold players from seller
+  const market = generateWeeklyMarket(career.clubs, 'fcb', 1, 2, rng);
+  const clubListed = market.find((t) => t.sellerClubId && career.clubs[t.sellerClubId]);
+  assert.ok(clubListed, 'Weekly market should contain at least one club player listing');
+  const sellerSquad = career.clubs[clubListed!.sellerClubId!].squad;
+  assert.ok(
+    sellerSquad.some((p) => p.id === clubListed!.player.id),
+    'Market listing for a club player must preserve real player.id'
+  );
+
+  // Buying a market player removes them from seller and blocks buying a duplicate
+  career.clubs['fcb'].budget = 500_000_000;
+  career = { ...career, transferMarket: market };
+  const buyRes = buyMarketPlayer(career, clubListed!.id);
+  assert.equal(buyRes.error, undefined);
+  assert.equal(
+    buyRes.state.clubs['fcb'].squad.filter((p) => p.name === clubListed!.player.name).length,
+    1,
+    'Bought player must appear exactly once in buyer squad'
+  );
+  assert.equal(
+    buyRes.state.clubs[clubListed!.sellerClubId!].squad.some((p) => p.id === clubListed!.player.id),
+    false,
+    'Bought player must be removed from seller squad'
+  );
+
+  // Attempting to re-buy a player already owned via negotiateMarketTransfer must be rejected
+  const dupTarget = {
+    ...clubListed!,
+    id: 'dup-target-test',
+    player: { ...pedri!, id: 'synthetic-dup-pedri' },
+  };
+  const dupState = {
+    ...buyRes.state,
+    transferMarket: [dupTarget, ...buyRes.state.transferMarket],
+  };
+  const negDup = negotiateMarketTransfer(dupState, dupTarget.id, {
+    transferFee: dupTarget.askingPrice,
+    weeklyWage: pedri!.wage,
+    signingBonus: 0,
+    contractYears: 4,
+    releaseClause: 0,
+  });
+  assert.ok(negDup.error, 'Negotiating a player already in buyer squad must fail with an error');
+  assert.equal(
+    negDup.state.clubs['fcb'].squad.filter((p) => p.name === 'Pedri').length,
+    1,
+    'Buyer squad must still have only one Pedri after rejected duplicate bid'
+  );
+});
+
+test('49. Natural-position role fit, out-of-position detection, and Hungarian autoPickLineup placement', () => {
+  const rng = makeSeededRng(4901);
+  const career = createNewCareer('la-liga', 'fcb', rng);
+  const fcb = career.clubs['fcb'];
+
+  const slots442 = FORMATIONS['4-4-2'];
+  const lbSlot = slots442[1];
+  const cbSlot = slots442[2];
+  const rbSlot = slots442[4];
+  assert.equal(lbSlot.label, 'LB');
+  assert.equal(cbSlot.label, 'CB');
+  assert.equal(rbSlot.label, 'RB');
+
+  const balde = fcb.squad.find((p) => p.role === 'LB')!;
+  const cbPlayer = fcb.squad.find((p) => p.role === 'CB')!;
+  const rbPlayer = fcb.squad.find((p) => p.role === 'RB')!;
+  assert.ok(balde && cbPlayer && rbPlayer, 'FC Barcelona should have natural LB, CB, and RB defenders');
+
+  // Role fit checks: CB at LB and LB at CB must be flagged out-of-position with rating penalty
+  assert.equal(getSlotRoleFit(balde, lbSlot), 'natural');
+  assert.equal(isPlayerOutOfPosition(balde, lbSlot), false);
+  assert.equal(getSlotRoleFit(cbPlayer, lbSlot), 'out-of-position');
+  assert.equal(isPlayerOutOfPosition(cbPlayer, lbSlot), true);
+  assert.equal(getSlotRoleFit(balde, cbSlot), 'out-of-position');
+  assert.equal(isPlayerOutOfPosition(balde, cbSlot), true);
+  assert.equal(getSlotRoleFit(rbPlayer, lbSlot), 'out-of-position');
+  assert.equal(getSlotRoleFit(rbPlayer, rbSlot), 'natural');
+
+  assert.ok(
+    getEffectivePlayerRating(cbPlayer, 'DEF', 'LB') < getEffectivePlayerRating(cbPlayer, 'DEF', 'CB'),
+    'CB effective rating at LB must be penalized relative to CB'
+  );
+  assert.ok(
+    getEffectivePlayerRating(balde, 'DEF', 'CB') < getEffectivePlayerRating(balde, 'DEF', 'LB'),
+    'LB effective rating at CB must be penalized relative to LB'
+  );
+
+  // autoPickLineup on 4-4-2, 4-2-3-1, and 4-3-3 must assign defenders to natural slots (LB at LB, CBs at CB, RB at RB)
+  for (const formation of ['4-4-2', '4-2-3-1', '4-3-3'] as const) {
+    const picked = autoPickLineup(fcb.squad, formation);
+    const slots = FORMATIONS[formation];
+    const pickedLb = picked[1];
+    const pickedLcb = picked[2];
+    const pickedRcb = picked[3];
+    const pickedRb = picked[4];
+
+    assert.equal(pickedLb.role, 'LB', `${formation}: LB slot should receive natural LB (got ${pickedLb.name} ${pickedLb.role})`);
+    assert.equal(pickedLcb.role, 'CB', `${formation}: CB slot 1 should receive natural CB (got ${pickedLcb.name} ${pickedLcb.role})`);
+    assert.equal(pickedRcb.role, 'CB', `${formation}: CB slot 2 should receive natural CB (got ${pickedRcb.name} ${pickedRcb.role})`);
+    assert.equal(pickedRb.role, 'RB', `${formation}: RB slot should receive natural RB (got ${pickedRb.name} ${pickedRb.role})`);
+    assert.equal(isPlayerOutOfPosition(pickedLb, slots[1]), false);
+    assert.equal(isPlayerOutOfPosition(pickedLcb, slots[2]), false);
+    assert.equal(isPlayerOutOfPosition(pickedRcb, slots[3]), false);
+    assert.equal(isPlayerOutOfPosition(pickedRb, slots[4]), false);
+  }
+});
+
 
 

@@ -19,6 +19,7 @@ import type {
   Club,
   Fixture,
   FormationId,
+  GoalOrigin,
   LiveMatchState,
   MatchEvent,
   Player,
@@ -102,6 +103,223 @@ function getClubActiveGk(
   return active[0] ?? club.squad[0];
 }
 
+const PRIMARY_CREATOR_ROLES = new Set([
+  'CAM',
+  'AM',
+  'LW',
+  'RW',
+  'LM',
+  'RM',
+  'LWF',
+  'RWF',
+  'LAM',
+  'RAM',
+]);
+const SECONDARY_CREATOR_ROLES = new Set([
+  'CM',
+  'MEZ',
+  'AP',
+  'DLP',
+  'LWB',
+  'RWB',
+  'LB',
+  'RB',
+  'WB',
+]);
+const FORWARD_LINK_ROLES = new Set(['ST', 'CF', 'SS', 'LS', 'RS']);
+const HOLDING_MID_ROLES = new Set(['CDM', 'DM', 'LDM', 'RDM']);
+const CENTER_BACK_ROLES = new Set(['CB', 'LCB', 'RCB', 'SW']);
+
+export function getAssisterSelectionWeight(
+  player: Player,
+  recentInvolvedIds?: ReadonlySet<string>,
+  veryRecentInvolvedIds?: ReadonlySet<string>
+): number {
+  const role = (player.role ?? '').trim().toUpperCase();
+  let roleWeight: number;
+  if (player.position === 'GK' || role === 'GK') {
+    roleWeight = 0.03;
+  } else if (PRIMARY_CREATOR_ROLES.has(role)) {
+    roleWeight = 5.2;
+  } else if (SECONDARY_CREATOR_ROLES.has(role)) {
+    roleWeight = 3.8;
+  } else if (FORWARD_LINK_ROLES.has(role)) {
+    roleWeight = 2.4;
+  } else if (HOLDING_MID_ROLES.has(role)) {
+    roleWeight = 2.1;
+  } else if (CENTER_BACK_ROLES.has(role)) {
+    roleWeight = 0.65;
+  } else if (player.position === 'MID') {
+    roleWeight = 3.9;
+  } else if (player.position === 'FWD') {
+    roleWeight = 2.6;
+  } else {
+    roleWeight = 1.05;
+  }
+
+  const passing =
+    PRIMARY_CREATOR_ROLES.has(role)
+      ? player.rating + 4
+      : SECONDARY_CREATOR_ROLES.has(role)
+        ? player.rating + 2
+        : player.position === 'MID'
+          ? player.rating + 2
+          : player.position === 'GK'
+            ? player.rating - 18
+            : player.position === 'DEF'
+              ? player.rating - 7
+              : player.rating - 2;
+  const dribbling =
+    PRIMARY_CREATOR_ROLES.has(role) || player.position === 'FWD'
+      ? player.rating + 2
+      : player.position === 'MID'
+        ? player.rating
+        : player.position === 'GK'
+          ? player.rating - 24
+          : player.rating - 6;
+
+  const creativity = passing * 0.65 + dribbling * 0.2 + player.rating * 0.15;
+  const attrMult = Math.max(0.45, Math.min(1.85, 0.55 + (creativity - 64) * 0.038));
+
+  const morale = player.morale ?? 75;
+  const sharpness = player.sharpness ?? 80;
+  const formContribution = Math.min(
+    0.32,
+    (player.assists ?? 0) * 0.03 + (player.goals ?? 0) * 0.015
+  );
+  const formMult = Math.max(
+    0.72,
+    Math.min(1.45, 0.85 + (morale - 65) * 0.004 + (sharpness - 70) * 0.003 + formContribution)
+  );
+
+  const moveMult = veryRecentInvolvedIds?.has(player.id)
+    ? 2.6
+    : recentInvolvedIds?.has(player.id)
+      ? 1.9
+      : 1.0;
+
+  return Math.max(0.01, roleWeight * attrMult * formMult * moveMult);
+}
+
+export interface SelectGoalAssisterInput {
+  activePlayers: Player[];
+  scorer: Player;
+  goalOrigin?: GoalOrigin;
+  recentEvents?: MatchEvent[];
+  teamId?: string;
+  currentMinute?: number;
+  passingCoordBonus?: number;
+  rng?: () => number;
+}
+
+export function selectGoalAssister(input: SelectGoalAssisterInput): {
+  assister: Player | null;
+  goalOrigin: GoalOrigin;
+} {
+  const {
+    activePlayers,
+    scorer,
+    goalOrigin,
+    recentEvents = [],
+    teamId,
+    currentMinute,
+    passingCoordBonus = 0,
+    rng = Math.random,
+  } = input;
+
+  if (
+    goalOrigin === 'penalty' ||
+    goalOrigin === 'direct-freekick' ||
+    goalOrigin === 'solo' ||
+    goalOrigin === 'rebound' ||
+    goalOrigin === 'own-goal'
+  ) {
+    return { assister: null, goalOrigin };
+  }
+
+  const eligible = activePlayers.filter((p) => p.id !== scorer.id);
+  if (eligible.length === 0) {
+    return { assister: null, goalOrigin: 'solo' };
+  }
+
+  const recentInvolvedIds = new Set<string>();
+  const veryRecentInvolvedIds = new Set<string>();
+  let hadRecentFreekick = false;
+  let hadRecentReboundSetup = false;
+
+  const refMinute = currentMinute ?? recentEvents[recentEvents.length - 1]?.minute ?? 0;
+  for (let i = recentEvents.length - 1; i >= 0; i--) {
+    const ev = recentEvents[i];
+    const age = refMinute - ev.minute;
+    if (age > 4) break;
+    if (age < 0) continue;
+    if (teamId && ev.teamId !== teamId) continue;
+
+    if (ev.type === 'freekick' && age <= 2) hadRecentFreekick = true;
+    if ((ev.type === 'save' || ev.type === 'woodwork') && age <= 2) {
+      hadRecentReboundSetup = true;
+    }
+
+    if (
+      ev.playerId &&
+      ev.playerId !== scorer.id &&
+      (ev.type === 'pass' ||
+        ev.type === 'corner' ||
+        ev.type === 'freekick' ||
+        ev.type === 'tackle' ||
+        ev.type === 'save' ||
+        ev.type === 'woodwork' ||
+        ev.type === 'miss')
+    ) {
+      recentInvolvedIds.add(ev.playerId);
+      if (age <= 1) veryRecentInvolvedIds.add(ev.playerId);
+    }
+  }
+
+  const scorerRole = (scorer.role ?? '').trim().toUpperCase();
+  const isDribblerScorer = PRIMARY_CREATOR_ROLES.has(scorerRole) || scorer.rating >= 85;
+  const fkChance = hadRecentFreekick ? 0.16 : 0.045;
+  const reboundChance = hadRecentReboundSetup ? 0.18 : 0.06;
+  const soloChance = 0.075 + (isDribblerScorer ? 0.025 : 0);
+  const ownGoalChance = 0.015;
+
+  const rawUnassistedChance = fkChance + reboundChance + soloChance + ownGoalChance;
+  const adjustedScale = Math.max(0.62, Math.min(1.2, 1 - passingCoordBonus * 0.9));
+  const originRoll = rng();
+
+  const fkCut = fkChance * adjustedScale;
+  const rebCut = fkCut + reboundChance * adjustedScale;
+  const soloCut = rebCut + soloChance * adjustedScale;
+  const ogCut = soloCut + ownGoalChance * adjustedScale;
+
+  if (originRoll < fkCut) return { assister: null, goalOrigin: 'direct-freekick' };
+  if (originRoll < rebCut) return { assister: null, goalOrigin: 'rebound' };
+  if (originRoll < soloCut) return { assister: null, goalOrigin: 'solo' };
+  if (originRoll < ogCut || rawUnassistedChance >= 1) {
+    return { assister: null, goalOrigin: 'own-goal' };
+  }
+
+  let totalWeight = 0;
+  const weights = new Array<number>(eligible.length);
+  for (let i = 0; i < eligible.length; i++) {
+    const w = getAssisterSelectionWeight(eligible[i], recentInvolvedIds, veryRecentInvolvedIds);
+    weights[i] = w;
+    totalWeight += w;
+  }
+
+  let pickRoll = rng() * totalWeight;
+  let picked = eligible[eligible.length - 1];
+  for (let i = 0; i < eligible.length; i++) {
+    pickRoll -= weights[i];
+    if (pickRoll <= 0) {
+      picked = eligible[i];
+      break;
+    }
+  }
+
+  return { assister: picked, goalOrigin: 'open-play' };
+}
+
 function pickWeightedScorer(
   club: Club,
   activeIds: string[] | undefined,
@@ -109,8 +327,10 @@ function pickWeightedScorer(
   injuredIds: Set<string>,
   rng: () => number,
   squadMap?: Map<string, Player>,
-  passingCoordBonus = 0
-): { scorer: Player; assister?: Player } {
+  passingCoordBonus = 0,
+  recentEvents?: MatchEvent[],
+  currentMinute?: number
+): { scorer: Player; assister: Player | null; goalOrigin: GoalOrigin } {
   const starters = getClubActivePlayers(club, activeIds, redSet, injuredIds, squadMap);
   let total = 0;
   const weights = new Array<number>(starters.length);
@@ -134,32 +354,17 @@ function pickWeightedScorer(
     }
   }
 
-  const assistPool: Player[] = [];
-  let aTotal = 0;
-  for (let i = 0; i < starters.length; i++) {
-    const p = starters[i];
-    if (p.id !== scorer.id && p.position !== 'GK') {
-      assistPool.push(p);
-      aTotal += p.position === 'MID' ? 4.2 : p.position === 'FWD' ? 3.1 : 1.3;
-    }
-  }
+  const { assister, goalOrigin } = selectGoalAssister({
+    activePlayers: starters,
+    scorer,
+    recentEvents,
+    teamId: club.id,
+    currentMinute,
+    passingCoordBonus,
+    rng,
+  });
 
-  const assistChance = Math.max(0.48, Math.min(0.88, 0.72 + passingCoordBonus));
-  let assister: Player | undefined;
-  if (assistPool.length > 0 && rng() < assistChance) {
-    let ar = rng() * aTotal;
-    assister = assistPool[0];
-    for (let i = 0; i < assistPool.length; i++) {
-      const p = assistPool[i];
-      ar -= p.position === 'MID' ? 4.2 : p.position === 'FWD' ? 3.1 : 1.3;
-      if (ar <= 0) {
-        assister = p;
-        break;
-      }
-    }
-  }
-
-  return { scorer, assister };
+  return { scorer, assister, goalOrigin };
 }
 
 function pickRandomOutfielder(
@@ -587,7 +792,17 @@ function stepMatchMinuteInPlace(
     const baseGoalTh = (forHome ? 0.11 : 0.105) + passBonus * 0.18;
     const goalThreshold = Math.max(0.05, Math.min(0.24, baseGoalTh + atkEdge * 0.65));
     const roll = rng();
-    const { scorer, assister } = pickWeightedScorer(atkClub, atkActiveIds, redSet, injuredIdSet, rng, atkMap, passBonus);
+    const { scorer, assister, goalOrigin } = pickWeightedScorer(
+      atkClub,
+      atkActiveIds,
+      redSet,
+      injuredIdSet,
+      rng,
+      atkMap,
+      passBonus,
+      events,
+      nextMinute
+    );
 
     if (roll < goalThreshold) {
       const varCheck = evaluateGoalVarCheck(referee, rng);
@@ -618,10 +833,13 @@ function stepMatchMinuteInPlace(
         awayGoals++;
         awayOnTarget++;
       }
+      const assistPlayerId = assister ? assister.id : null;
       goalScorerIds.push({
         teamId: atkClub.id,
         playerId: scorer.id,
         assistId: assister?.id,
+        assistPlayerId,
+        assistName: assister?.name,
       });
       events.push(
         makeEvent(
@@ -631,7 +849,9 @@ function stepMatchMinuteInPlace(
             teamId: atkClub.id,
             playerId: scorer.id,
             playerName: scorer.name,
+            assistPlayerId,
             assistName: assister?.name,
+            goalOrigin,
             scoreHome: homeGoals,
             scoreAway: awayGoals,
             situationTag: computeGoalSituationTag(nextMinute, forHome, homeGoals, awayGoals),
@@ -651,6 +871,7 @@ function stepMatchMinuteInPlace(
             minute: nextMinute,
             type: 'save',
             teamId: atkClub.id,
+            playerId: scorer.id,
             playerName: scorer.name,
             gkName: gk?.name,
             variant: pickVariantAvoidingRepeat(events, 'save', rng),
@@ -666,7 +887,8 @@ function stepMatchMinuteInPlace(
               minute: nextMinute,
               type: 'corner',
               teamId: atkClub.id,
-              playerName: scorer.name,
+              playerId: assister?.id ?? scorer.id,
+              playerName: assister?.name ?? scorer.name,
               variant: pickVariantAvoidingRepeat(events, 'corner', rng),
             },
             homeClub,
@@ -681,6 +903,7 @@ function stepMatchMinuteInPlace(
             minute: nextMinute,
             type: 'woodwork',
             teamId: atkClub.id,
+            playerId: scorer.id,
             playerName: scorer.name,
             variant: pickVariantAvoidingRepeat(events, 'woodwork', rng),
           },
@@ -695,6 +918,7 @@ function stepMatchMinuteInPlace(
             minute: nextMinute,
             type: 'miss',
             teamId: atkClub.id,
+            playerId: scorer.id,
             playerName: scorer.name,
             variant: pickVariantAvoidingRepeat(events, 'miss', rng),
           },
@@ -788,7 +1012,7 @@ function stepMatchMinuteInPlace(
       if (rng() < 0.78) {
         if (forHome) homeGoals++;
         else awayGoals++;
-        goalScorerIds.push({ teamId: atkClub.id, playerId: scorer.id });
+        goalScorerIds.push({ teamId: atkClub.id, playerId: scorer.id, assistPlayerId: null });
         events.push(
           makeEvent(
             {
@@ -797,6 +1021,8 @@ function stepMatchMinuteInPlace(
               teamId: atkClub.id,
               playerId: scorer.id,
               playerName: scorer.name,
+              assistPlayerId: null,
+              goalOrigin: 'penalty',
               scoreHome: homeGoals,
               scoreAway: awayGoals,
               situationTag: 'penalty-goal',
@@ -813,6 +1039,7 @@ function stepMatchMinuteInPlace(
               minute: nextMinute,
               type: 'save',
               teamId: atkClub.id,
+              playerId: scorer.id,
               playerName: scorer.name,
               gkName: getClubActiveGk(defClub, defActiveIds, defMap)?.name,
               situationTag: 'penalty-save',
@@ -841,6 +1068,7 @@ function stepMatchMinuteInPlace(
           minute: nextMinute,
           type,
           teamId: club.id,
+          playerId: player.id,
           playerName: player.name,
           variant: pickVariantAvoidingRepeat(events, type, rng),
         },

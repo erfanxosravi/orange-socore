@@ -78,9 +78,9 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
 
   const enriched = ensurePlayerNationalityProfile(player);
   const ach = ensurePlayerAchievements(enriched);
-  const careerApps = Math.max(enriched.careerAppearances ?? 0, enriched.appearances);
-  const careerGoals = Math.max(enriched.careerGoals ?? 0, enriched.goals);
-  const careerAssists = Math.max(enriched.careerAssists ?? 0, enriched.assists);
+  const careerApps = (enriched.careerAppearances ?? 0) + enriched.appearances;
+  const careerGoals = (enriched.careerGoals ?? 0) + enriched.goals;
+  const careerAssists = (enriched.careerAssists ?? 0) + enriched.assists;
   const avgRating =
     enriched.matchRatingSum && enriched.appearances > 0
       ? (enriched.matchRatingSum / enriched.appearances).toFixed(2)
@@ -405,37 +405,97 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
           </section>
         )}
 
-        {/* Current Season Stats */}
+        {/* Fitness & Condition */}
+        <section className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
+            <span>{t('player.fitnessLabel')}</span>
+            {enriched.injury && (
+              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                {t('tactics.weeksOut', { count: enriched.injury.matchesRemaining })}
+              </span>
+            )}
+            {!enriched.injury && (enriched.suspendedMatches ?? 0) > 0 && (
+              <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                {t('med.suspendedTag', { count: enriched.suspendedMatches ?? 1 })}
+              </span>
+            )}
+          </div>
+          {(() => {
+            const fitnessPct = Math.max(5, Math.min(100, Math.round(100 - (enriched.fatigue ?? 20))));
+            const sharpnessPct = Math.max(0, Math.min(100, Math.round(enriched.sharpness ?? 80)));
+            const moralePct = Math.max(0, Math.min(100, Math.round(enriched.morale ?? 76)));
+            return (
+              <div className="grid grid-cols-3 gap-2 p-2.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 font-mono-num text-center">
+                <div>
+                  <div
+                    className={`text-sm font-bold ltr-nums ${
+                      fitnessPct < 45
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : fitnessPct < 65
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {fitnessPct}%
+                  </div>
+                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                    {t('player.fitnessLabel')}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold ltr-nums">{sharpnessPct}%</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                    {t('player.sharpnessLabel')}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-sm font-bold ltr-nums">{moralePct}%</div>
+                  <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                    {t('player.moraleLabel')}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+
+        {/* Current Season Stats (hide empty 0 G · 0 A grid before any matches are played) */}
         <section className="space-y-1.5">
           <div className="text-[11px] font-semibold text-neutral-500 dark:text-neutral-400">
             {t('player.seasonStatsTitle')}
           </div>
-          <div className="grid grid-cols-4 gap-2 p-2.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-center font-mono-num">
-            <div>
-              <div className="text-base font-bold">{enriched.appearances}</div>
-              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                {t('plAch.careerApps')}
+          {enriched.appearances === 0 && enriched.goals === 0 && enriched.assists === 0 ? (
+            <div className="px-3 py-2.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-xs text-neutral-500 dark:text-neutral-400">
+              {t('player.noMatchesYet')}
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 gap-2 p-2.5 rounded-2xl border border-neutral-200 dark:border-neutral-800 text-center font-mono-num">
+              <div>
+                <div className="text-base font-bold">{enriched.appearances}</div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  {t('plAch.careerApps')}
+                </div>
+              </div>
+              <div>
+                <div className="text-base font-bold">{enriched.goals}</div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  {t('plAch.careerGoals')}
+                </div>
+              </div>
+              <div>
+                <div className="text-base font-bold">{enriched.assists}</div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  {t('plAch.careerAssists')}
+                </div>
+              </div>
+              <div>
+                <div className="text-base font-bold">{avgRating ?? '—'}</div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  {t('plAch.avgRating')}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="text-base font-bold">{enriched.goals}</div>
-              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                {t('plAch.careerGoals')}
-              </div>
-            </div>
-            <div>
-              <div className="text-base font-bold">{enriched.assists}</div>
-              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                {t('plAch.careerAssists')}
-              </div>
-            </div>
-            <div>
-              <div className="text-base font-bold">{avgRating ?? '—'}</div>
-              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                {t('plAch.avgRating')}
-              </div>
-            </div>
-          </div>
+          )}
         </section>
 
         {/* Nationality & International Career Card */}
