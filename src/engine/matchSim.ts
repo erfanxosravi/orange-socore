@@ -30,6 +30,10 @@ export interface MatchSimContext {
   rivalry?: RivalryRecord | null;
   homeChemistryBoost?: number;
   awayChemistryBoost?: number;
+  homePassingCoordBonus?: number;
+  awayPassingCoordBonus?: number;
+  homeDisciplineRiskMod?: number;
+  awayDisciplineRiskMod?: number;
   autoSubMinorInjuries?: boolean;
   mustHaveWinner?: boolean;
   aggregateHomeBase?: number;
@@ -104,7 +108,8 @@ function pickWeightedScorer(
   redSet: Set<string>,
   injuredIds: Set<string>,
   rng: () => number,
-  squadMap?: Map<string, Player>
+  squadMap?: Map<string, Player>,
+  passingCoordBonus = 0
 ): { scorer: Player; assister?: Player } {
   const starters = getClubActivePlayers(club, activeIds, redSet, injuredIds, squadMap);
   let total = 0;
@@ -139,8 +144,9 @@ function pickWeightedScorer(
     }
   }
 
+  const assistChance = Math.max(0.48, Math.min(0.88, 0.72 + passingCoordBonus));
   let assister: Player | undefined;
-  if (assistPool.length > 0 && rng() < 0.72) {
+  if (assistPool.length > 0 && rng() < assistChance) {
     let ar = rng() * aTotal;
     assister = assistPool[0];
     for (let i = 0; i < assistPool.length; i++) {
@@ -577,10 +583,11 @@ function stepMatchMinuteInPlace(
       awayXG = Number((awayXG + 0.05 + rng() * 0.15).toFixed(2));
     }
 
-    const baseGoalTh = forHome ? 0.11 : 0.105;
+    const passBonus = forHome ? (ctx?.homePassingCoordBonus ?? 0) : (ctx?.awayPassingCoordBonus ?? 0);
+    const baseGoalTh = (forHome ? 0.11 : 0.105) + passBonus * 0.18;
     const goalThreshold = Math.max(0.05, Math.min(0.24, baseGoalTh + atkEdge * 0.65));
     const roll = rng();
-    const { scorer, assister } = pickWeightedScorer(atkClub, atkActiveIds, redSet, injuredIdSet, rng, atkMap);
+    const { scorer, assister } = pickWeightedScorer(atkClub, atkActiveIds, redSet, injuredIdSet, rng, atkMap, passBonus);
 
     if (roll < goalThreshold) {
       const varCheck = evaluateGoalVarCheck(referee, rng);
@@ -962,9 +969,11 @@ function stepMatchMinuteInPlace(
     runSmartHalfSub(false);
   }
 
-  const foulCheckProb = (0.024 + referee.strictness * 0.015) * (isDerby ? 1.32 : 1.0);
+  const homeDis = ctx?.homeDisciplineRiskMod ?? 0;
+  const awayDis = ctx?.awayDisciplineRiskMod ?? 0;
+  const foulCheckProb = (0.024 + referee.strictness * 0.015 + (homeDis + awayDis) * 0.035) * (isDerby ? 1.32 : 1.0);
   if (rng() < foulCheckProb && nextMinute > 6 && nextMinute < 119 && nextMinute !== 90 && nextMinute !== 105) {
-    const bookedHome = rng() < 0.48;
+    const bookedHome = rng() < Math.max(0.25, Math.min(0.75, 0.48 + (homeDis - awayDis) * 0.5));
     const club = bookedHome ? homeClub : awayClub;
     const map = bookedHome ? homeSquadMap : awaySquadMap;
     const activeIds = bookedHome ? homeActiveIds : awayActiveIds;

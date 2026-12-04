@@ -152,6 +152,16 @@ const DERBY_PAIRS: [string, string][] = [
   ['gs', 'bjk'],
   ['fb', 'bjk'],
   ['ts', 'gs'],
+  ['prs', 'est'],
+  ['prs', 'sep'],
+  ['sep', 'zob'],
+  ['tra', 'prs'],
+  ['tra', 'est'],
+  ['lafc', 'lag'],
+  ['mia', 'clb'],
+  ['mia', 'atl'],
+  ['sea', 'por'],
+  ['clb', 'cin'],
 ];
 
 export function isClubDerby(clubA: string, clubB: string): boolean {
@@ -173,7 +183,10 @@ export function getChantStyleForLeague(leagueId: LeagueId): ChantStyle {
     case 'liga-portugal':
       return 'portuguese-cauldron';
     case 'super-lig':
+    case 'persian-gulf-pro-league':
       return 'turkish-cauldron';
+    case 'mls':
+      return 'english-terrace';
   }
 }
 

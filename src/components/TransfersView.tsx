@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { getClubHarmony, getPlayerChemistryInfo } from '../engine/harmony';
 import { translateChemShort, translatePosFilter } from '../engine/i18n';
+import { MLS_WEEKLY_SALARY_CAP, getMlsRosterCompliance } from '../engine/mlsAndCups';
 import { ALL_COUNTRY_CODES, getCountryName } from '../engine/nationality';
 import { formatMoney } from '../engine/season';
 import {
@@ -89,6 +90,7 @@ interface TransfersViewProps {
     desiredYears: number
   ) => { accepted: boolean; messageEn: string; messageFa: string };
   onRejectManagerOffer?: (offerId: string) => void;
+  onToggleDesignatedPlayer?: (playerId: string) => string | undefined;
 }
 
 type MarketTab =
@@ -124,6 +126,7 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   onAcceptManagerOffer,
   onNegotiateManagerOffer,
   onRejectManagerOffer,
+  onToggleDesignatedPlayer,
 }) => {
   const { lang, t } = useLanguage();
   const [tab, setTab] = useState<MarketTab>('search');
@@ -166,6 +169,8 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   }, [deferredQuery, natFilter, posFilter, clubFilter, minOvrFilter, availFilter, initialSearchBatchSize]);
 
   const userClub = career.clubs[career.userClubId];
+  const mlsCompliance = useMemo(() => getMlsRosterCompliance(userClub), [userClub]);
+  const dpIdSet = useMemo(() => new Set(mlsCompliance.dpIds), [mlsCompliance.dpIds]);
   const harmony = useMemo(() => getClubHarmony(userClub), [userClub]);
   const loans = career.activeLoans ?? [];
   const userActiveLoans = useMemo(
@@ -615,6 +620,46 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
           })}
         </div>
       </div>
+
+      {mlsCompliance.isMls && (
+        <div className="rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-3 space-y-1.5">
+          <div className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-200">
+            {t('mls.rulesTitle')}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono-num">
+            <span
+              className={`px-2 py-0.5 rounded-lg font-semibold ltr-nums ${
+                mlsCompliance.salaryCapExceeded
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {t('mls.salaryCap', {
+                used: formatMoney(mlsCompliance.nonDpWeeklyWage),
+                cap: formatMoney(MLS_WEEKLY_SALARY_CAP),
+              })}
+            </span>
+            <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold ltr-nums">
+              {t('mls.dpSlots', {
+                count: mlsCompliance.dpCount,
+                max: mlsCompliance.maxDps,
+              })}
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-lg font-semibold ltr-nums ${
+                mlsCompliance.intlExceeded
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                  : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+              }`}
+            >
+              {t('mls.intlSlots', {
+                count: mlsCompliance.intlCount,
+                max: mlsCompliance.maxIntlSlots,
+              })}
+            </span>
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -1305,6 +1350,11 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                             {t('player.onLoanBadge')}
                           </span>
                         )}
+                        {mlsCompliance.isMls && dpIdSet.has(player.id) && (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-700 dark:text-amber-300 text-[10px] font-bold shrink-0">
+                            {t('mls.dpActive')}
+                          </span>
+                        )}
                         <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
                           {player.rating} {t('setup.ovr')}
                         </span>
@@ -1319,6 +1369,22 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                           : translateChemShort(player.monthsAtClub, chem.bonus, lang)}
                       </div>
                     </div>
+                    {mlsCompliance.isMls && !isLoanedIn && onToggleDesignatedPlayer && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const err = onToggleDesignatedPlayer(player.id);
+                          if (err) setFeedback({ type: 'err', text: err });
+                        }}
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border shrink-0 cursor-pointer ${
+                          dpIdSet.has(player.id)
+                            ? 'bg-amber-500 text-white border-amber-500'
+                            : 'border-neutral-200 dark:border-neutral-700 text-neutral-600 dark:text-neutral-300'
+                        }`}
+                      >
+                        {t('mls.dpToggle')}
+                      </button>
+                    )}
                   </div>
 
                   {/* Availability Selector & Asking Price */}

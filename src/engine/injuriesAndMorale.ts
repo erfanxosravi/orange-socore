@@ -1,3 +1,8 @@
+import {
+  buildPersistentDressingRoom,
+  ensurePlayerTraits,
+  pickCaptainId,
+} from './relationshipsEngine';
 import { TACTICAL_STYLES } from './tacticsEngine';
 import type {
   CareerState,
@@ -7,7 +12,6 @@ import type {
   InjuryType,
   Player,
   PlayerInjury,
-  PlayerRelationship,
   RehabPlan,
   TacticalStyle,
   TrainingIntensity,
@@ -26,6 +30,7 @@ export function ensurePlayerCondition(p: Player): Player {
     injuryHistory: p.injuryHistory ?? [],
     redCards: p.redCards ?? 0,
     suspendedMatches: p.suspendedMatches ?? 0,
+    traits: ensurePlayerTraits(p),
   };
 }
 
@@ -307,143 +312,16 @@ export function setPlayerRehabPlan(
 // ---------- SYSTEM 10: PLAYER RELATIONSHIPS & DRESSING ROOM ----------
 
 export function pickDefaultCaptainId(club: Club): string | undefined {
-  const candidates = [...club.squad].sort((a, b) => {
-    const scoreA = a.monthsAtClub * 0.9 + a.rating * 1.4 + (a.age >= 26 ? 10 : 0);
-    const scoreB = b.monthsAtClub * 0.9 + b.rating * 1.4 + (b.age >= 26 ? 10 : 0);
-    return scoreB - scoreA;
-  });
-  return candidates[0]?.id;
+  return pickCaptainId(club);
 }
 
 export function buildDressingRoom(
   club: Club,
-  prev?: DressingRoomState
+  prev?: DressingRoomState,
+  season = 1,
+  matchday = 1
 ): DressingRoomState {
-  const squad = club.squad.map(ensurePlayerCondition);
-  const captainStillHere = prev?.captainId && squad.some((p) => p.id === prev.captainId);
-  const captainId = captainStillHere ? prev.captainId : pickDefaultCaptainId(club);
-
-  const relationships: PlayerRelationship[] = [];
-  const seenPairs = new Set<string>();
-  const addRel = (
-    a: Player,
-    b: Player,
-    kind: PlayerRelationship['kind'],
-    strength: number,
-    note: string,
-    noteFa: string
-  ) => {
-    const key = [a.id, b.id].sort().join(':');
-    if (seenPairs.has(key)) return;
-    seenPairs.add(key);
-    relationships.push({
-      id: `rel-${key}`,
-      playerAId: a.id,
-      playerBId: b.id,
-      playerAName: a.name,
-      playerBName: b.name,
-      kind,
-      strength,
-      note,
-      noteFa,
-    });
-  };
-
-  // 1. Veteran Mentorships (age >= 29 mentoring age <= 22 in same positional unit)
-  const veterans = squad.filter((p) => p.age >= 29 && p.rating >= 74);
-  const youngsters = squad.filter((p) => p.age <= 22);
-  for (const vet of veterans) {
-    const mentee = youngsters.find(
-      (y) => y.position === vet.position && !seenPairs.has([vet.id, y.id].sort().join(':'))
-    );
-    if (mentee && relationships.filter((r) => r.kind === 'mentorship').length < 3) {
-      addRel(
-        vet,
-        mentee,
-        'mentorship',
-        Math.min(96, 70 + Math.round((vet.rating - 70) * 1.2)),
-        `${vet.name} mentors young ${mentee.name} in training.`,
-        `${vet.name} به بازیکن جوان ${mentee.name} در تمرینات مشاوره می‌دهد.`
-      );
-    }
-  }
-
-  // 2. Friendships (shared nationality or long-serving starting XI partners)
-  for (let i = 0; i < Math.min(14, squad.length); i++) {
-    for (let j = i + 1; j < Math.min(16, squad.length); j++) {
-      if (relationships.filter((r) => r.kind === 'friendship').length >= 4) break;
-      const a = squad[i];
-      const b = squad[j];
-      const sameNat = a.nationality === b.nationality;
-      const sharedUnit = a.position === b.position && a.monthsAtClub >= 18 && b.monthsAtClub >= 18;
-      if (sameNat || sharedUnit) {
-        addRel(
-          a,
-          b,
-          'friendship',
-          sameNat ? 84 : 76,
-          sameNat
-            ? `Close bond sharing ${a.nationality} roots and strong on-pitch chemistry.`
-            : `Long-standing partnership inside the ${a.position} unit.`,
-          sameNat
-            ? `دوستی نزدیک و هماهنگی بالا بین دو هم‌وطن (${a.nationality}).`
-            : `همکاری طولانی‌مدت و درک متقابل در خط ${a.position}.`
-        );
-      }
-    }
-  }
-
-  // 3. Conflicts (bench frustration / competing for same spot with low morale)
-  const frustratedBench = squad
-    .slice(11)
-    .filter((p) => (p.morale ?? 74) < 55 || p.transferRequested || (p.rating >= 77 && p.appearances <= 1));
-  for (const unhappy of frustratedBench.slice(0, 2)) {
-    const rivalStarter = squad
-      .slice(0, 11)
-      .find((s) => s.position === unhappy.position && s.id !== unhappy.id);
-    if (rivalStarter) {
-      addRel(
-        unhappy,
-        rivalStarter,
-        'conflict',
-        68,
-        `${unhappy.name} is frustrated fighting ${rivalStarter.name} for starting minutes.`,
-        `تنش بین ${unhappy.name} و ${rivalStarter.name} بر سر جایگاه ترکیب اصلی.`
-      );
-    }
-  }
-
-  const avgMorale =
-    squad.reduce((sum, p) => sum + (p.morale ?? 74), 0) / Math.max(1, squad.length);
-  const friendships = relationships.filter((r) => r.kind === 'friendship').length;
-  const mentorships = relationships.filter((r) => r.kind === 'mentorship').length;
-  const conflicts = relationships.filter((r) => r.kind === 'conflict').length;
-  const captain = squad.find((p) => p.id === captainId);
-  const captainLeadership = captain ? (captain.monthsAtClub >= 24 ? 5 : 2) + (captain.rating >= 80 ? 3 : 1) : 0;
-
-  const atmosphereScore = Math.max(
-    18,
-    Math.min(100, Math.round(avgMorale * 0.78 + friendships * 4 + mentorships * 3.5 + captainLeadership - conflicts * 9))
-  );
-
-  // Chemistry boost fed directly into match simulation (-2 .. +3)
-  const chemistryBoost =
-    atmosphereScore >= 86
-      ? 2.8
-      : atmosphereScore >= 74
-        ? 1.6
-        : atmosphereScore >= 60
-          ? 0.5
-          : atmosphereScore >= 45
-            ? -0.6
-            : -1.8;
-
-  return {
-    captainId,
-    atmosphereScore,
-    relationships,
-    chemistryBoost,
-  };
+  return buildPersistentDressingRoom(club, prev, season, matchday);
 }
 
 export function updateSquadMoraleAfterMatch(
@@ -502,8 +380,8 @@ export function applyDepartureMoraleImpact(
 export function setTeamCaptain(state: CareerState, playerId: string): CareerState {
   const club = state.clubs[state.userClubId];
   if (!club.squad.some((p) => p.id === playerId)) return state;
-  const prev = state.dressingRoom ?? buildDressingRoom(club);
-  const updated = buildDressingRoom(club, { ...prev, captainId: playerId });
+  const prev = state.dressingRoom ?? buildDressingRoom(club, undefined, state.season, state.matchday);
+  const updated = buildDressingRoom(club, { ...prev, captainId: playerId }, state.season, state.matchday);
   return {
     ...state,
     dressingRoom: updated,

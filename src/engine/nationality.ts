@@ -329,6 +329,8 @@ const LEAGUE_HOME_NATIONS: Record<LeagueId, string> = {
   'ligue-1': 'FRA',
   'liga-portugal': 'POR',
   'super-lig': 'TUR',
+  'persian-gulf-pro-league': 'IRN',
+  mls: 'USA',
 };
 
 export function getNationalityScoutingAffinity(

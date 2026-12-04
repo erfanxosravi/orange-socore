@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getClubsForLeague } from '../engine/data';
 import { formatFormLetter } from '../engine/i18n';
 import { computeStandings, computeTopScorers } from '../engine/season';
-import type { CareerState } from '../engine/types';
+import { computeMlsConferenceTables } from '../engine/mlsAndCups';
+import type { CareerState, StandingsRow } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 import { NationalityBadge } from './NationalityBadge';
@@ -24,80 +25,81 @@ export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career,
     () => (mode === 'table' ? computeStandings(leagueClubs, career.fixtures) : []),
     [mode, leagueClubs, career.fixtures]
   );
+  const mlsTables = useMemo(
+    () =>
+      mode === 'table' && career.leagueId === 'mls'
+        ? computeMlsConferenceTables(career.clubs, career.fixtures, standings)
+        : null,
+    [mode, career.leagueId, career.clubs, career.fixtures, standings]
+  );
   const scorers = useMemo(
     () => (mode === 'scorers' ? computeTopScorers(leagueClubs, 20) : []),
     [mode, leagueClubs]
   );
   const ChevronEnd = isRtl ? ChevronLeft : ChevronRight;
 
-  if (mode === 'table') {
-    return (
-      <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="text-xs text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-neutral-800">
-              <th className="py-3 ps-3.5 pe-1.5 text-start font-medium w-8">#</th>
-              <th className="py-3 px-1.5 text-start font-medium">{t('dash.colClub')}</th>
-              <th className="py-3 px-1.5 text-end font-medium">{t('dash.colP')}</th>
-              <th className="py-3 px-1.5 text-end font-medium">{t('dash.colGD')}</th>
-              <th className="py-3 px-1.5 text-end font-medium">{t('dash.colPts')}</th>
-              <th className="py-3 ps-1.5 pe-3.5 text-end font-medium">{t('dash.colForm')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-            {standings.map((row) => {
-              const isUser = row.clubId === career.userClubId;
-              return (
-                <tr
-                  key={row.clubId}
-                  onClick={() => onSelectClub?.(row.clubId)}
-                  className={`transition-colors ${
-                    onSelectClub
-                      ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800'
-                      : ''
-                  } ${isUser ? 'bg-orange-50/80 dark:bg-orange-950/35 font-semibold' : ''}`}
-                >
-                  <td className="py-2.5 ps-3.5 pe-1.5 font-mono-num text-xs">
-                    <span
-                      className={
-                        row.rank === 1
-                          ? 'text-orange-600 dark:text-orange-400 font-bold'
-                          : row.rank <= 3
-                            ? 'text-sky-600 dark:text-sky-400 font-semibold'
-                            : row.rank >= 9
-                              ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                              : 'text-neutral-500 dark:text-neutral-400'
-                      }
+  const renderTableCard = (
+    rows: StandingsRow[],
+    title?: string,
+    highlightCutoff = 3,
+    showRelegation = true
+  ) => (
+    <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+      {title && (
+        <div className="px-3.5 py-2.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-50/70 dark:bg-neutral-800/40 font-display text-sm font-bold">
+          {title}
+        </div>
+      )}
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-xs text-neutral-500 dark:text-neutral-400 border-b border-neutral-200 dark:border-neutral-800">
+            <th className="py-3 ps-3.5 pe-1.5 text-start font-medium w-8">#</th>
+            <th className="py-3 px-1.5 text-start font-medium">{t('dash.colClub')}</th>
+            <th className="py-3 px-1.5 text-end font-medium">{t('dash.colP')}</th>
+            <th className="py-3 px-1.5 text-end font-medium">{t('dash.colGD')}</th>
+            <th className="py-3 px-1.5 text-end font-medium">{t('dash.colPts')}</th>
+            <th className="py-3 ps-1.5 pe-3.5 text-end font-medium">{t('dash.colForm')}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+          {rows.map((row) => {
+            const isUser = row.clubId === career.userClubId;
+            return (
+              <tr
+                key={row.clubId}
+                onClick={() => onSelectClub?.(row.clubId)}
+                className={`transition-colors ${
+                  onSelectClub
+                    ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800'
+                    : ''
+                } ${isUser ? 'bg-orange-50/80 dark:bg-orange-950/35 font-semibold' : ''}`}
+              >
+                <td className="py-2.5 ps-3.5 pe-1.5 font-mono-num text-xs">
+                  <span
+                    className={
+                      row.rank === 1
+                        ? 'text-orange-600 dark:text-orange-400 font-bold'
+                        : row.rank <= highlightCutoff
+                          ? 'text-sky-600 dark:text-sky-400 font-semibold'
+                          : showRelegation && row.rank >= 9
+                            ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                            : 'text-neutral-500 dark:text-neutral-400'
+                    }
+                  >
+                    {row.rank}
+                  </span>
+                </td>
+                <td className="py-1.5 px-1.5">
+                  {onSelectClub ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectClub(row.clubId);
+                      }}
+                      aria-label={t('standings.viewProfileAria', { club: row.clubName })}
+                      className="min-h-[44px] w-full flex items-center justify-between gap-1.5 text-start cursor-pointer"
                     >
-                      {row.rank}
-                    </span>
-                  </td>
-                  <td className="py-1.5 px-1.5">
-                    {onSelectClub ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectClub(row.clubId);
-                        }}
-                        aria-label={t('standings.viewProfileAria', { club: row.clubName })}
-                        className="min-h-[44px] w-full flex items-center justify-between gap-1.5 text-start cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <ClubCrest
-                            shortName={row.shortName}
-                            primaryColor={row.primaryColor}
-                            secondaryColor={row.secondaryColor}
-                            size="sm"
-                          />
-                          <span className="truncate max-w-[116px]">{row.clubName}</span>
-                        </div>
-                        <ChevronEnd
-                          className="w-3.5 h-3.5 text-neutral-400 shrink-0"
-                          aria-hidden="true"
-                        />
-                      </button>
-                    ) : (
                       <div className="flex items-center gap-2 min-w-0">
                         <ClubCrest
                           shortName={row.shortName}
@@ -105,44 +107,60 @@ export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career,
                           secondaryColor={row.secondaryColor}
                           size="sm"
                         />
-                        <span className="truncate max-w-[130px]">{row.clubName}</span>
+                        <span className="truncate max-w-[116px]">{row.clubName}</span>
                       </div>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-1.5 text-end font-mono-num text-xs">{row.played}</td>
-                  <td className="py-2.5 px-1.5 text-end font-mono-num ltr-nums text-xs">
-                    {row.gd > 0 ? `+${row.gd}` : row.gd}
-                  </td>
-                  <td className="py-2.5 px-1.5 text-end font-mono-num font-bold text-sm">
-                    {row.points}
-                  </td>
-                  <td className="py-2.5 ps-1.5 pe-3.5">
-                    <div className="flex items-center justify-end gap-0.5">
-                      {row.form.length === 0 ? (
-                        <span className="text-xs text-neutral-400">-</span>
-                      ) : (
-                        row.form.slice(-3).map((res, idx) => (
-                          <span
-                            key={idx}
-                            className={`w-4 h-4 rounded text-[9px] font-bold font-mono-num flex items-center justify-center ${
-                              res === 'W'
-                                ? 'bg-orange-500 text-white'
-                                : res === 'D'
-                                  ? 'bg-amber-500 text-neutral-950'
-                                  : 'bg-rose-600 text-white'
-                            }`}
-                          >
-                            {formatFormLetter(res, lang)}
-                          </span>
-                        ))
-                      )}
+                      <ChevronEnd
+                        className="w-3.5 h-3.5 text-neutral-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ClubCrest
+                        shortName={row.shortName}
+                        primaryColor={row.primaryColor}
+                        secondaryColor={row.secondaryColor}
+                        size="sm"
+                      />
+                      <span className="truncate max-w-[130px]">{row.clubName}</span>
                     </div>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                  )}
+                </td>
+                <td className="py-2.5 px-1.5 text-end font-mono-num text-xs">{row.played}</td>
+                <td className="py-2.5 px-1.5 text-end font-mono-num ltr-nums text-xs">
+                  {row.gd > 0 ? `+${row.gd}` : row.gd}
+                </td>
+                <td className="py-2.5 px-1.5 text-end font-mono-num font-bold text-sm">
+                  {row.points}
+                </td>
+                <td className="py-2.5 ps-1.5 pe-3.5">
+                  <div className="flex items-center justify-end gap-0.5">
+                    {row.form.length === 0 ? (
+                      <span className="text-xs text-neutral-400">-</span>
+                    ) : (
+                      row.form.slice(-3).map((res, idx) => (
+                        <span
+                          key={idx}
+                          className={`w-4 h-4 rounded text-[9px] font-bold font-mono-num flex items-center justify-center ${
+                            res === 'W'
+                              ? 'bg-orange-500 text-white'
+                              : res === 'D'
+                                ? 'bg-amber-500 text-neutral-950'
+                                : 'bg-rose-600 text-white'
+                          }`}
+                        >
+                          {formatFormLetter(res, lang)}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {!title && (
         <div className="px-3.5 py-2.5 border-t border-neutral-200 dark:border-neutral-800 text-[11px] text-neutral-500 dark:text-neutral-400 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <div className="flex flex-wrap gap-x-3 gap-y-1">
             <span>{t('standings.legendChamp')}</span>
@@ -155,8 +173,21 @@ export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career,
             </span>
           )}
         </div>
-      </section>
-    );
+      )}
+    </section>
+  );
+
+  if (mode === 'table') {
+    if (mlsTables) {
+      return (
+        <div className="space-y-4">
+          {renderTableCard(mlsTables.east, t('cup.mlsEastConf'), 4, false)}
+          {renderTableCard(mlsTables.west, t('cup.mlsWestConf'), 4, false)}
+          {renderTableCard(mlsTables.supportersShield, t('cup.supportersShield'), 3, false)}
+        </div>
+      );
+    }
+    return renderTableCard(standings);
   }
 
   return (

@@ -4,6 +4,7 @@ import { autoPickLineup } from './formations';
 import { assignAvailableShirtNumber } from './hallOfFame';
 import { applyDepartureMoraleImpact, buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import { getCountryName } from './nationality';
+import { checkMlsIncomingSigningCompliance } from './mlsAndCups';
 import { buildLoanAgreement } from './transfersEngine';
 import type {
   AppLanguage,
@@ -58,6 +59,8 @@ const LEAGUE_HOME_NATIONS: Record<LeagueId, string> = {
   'ligue-1': 'FRA',
   'liga-portugal': 'POR',
   'super-lig': 'TUR',
+  'persian-gulf-pro-league': 'IRN',
+  mls: 'USA',
 };
 
 export function getPlayerAvailabilityStatus(player: Player): TransferAvailabilityStatus {
@@ -217,6 +220,43 @@ export function searchAllWorldPlayers(
         marketTargetId: t.id,
       });
     }
+
+    for (const p of state.abroadPlayers ?? []) {
+      if (seenPlayerIds.has(p.id)) continue;
+      seenPlayerIds.add(p.id);
+      if (p.rating < minR || p.rating > maxR) continue;
+      if (pos !== 'ALL' && p.position !== pos) continue;
+      if (nat && p.nationality.toUpperCase() !== nat && (p.secondaryNationality?.toUpperCase() !== nat)) continue;
+
+      const isShort = shortlist.has(p.id);
+      if (availFilter === 'shortlist' && !isShort) continue;
+      if (availFilter === 'available-loan') continue;
+
+      if (q) {
+        const directMatch =
+          p.name.toLowerCase().includes(q) ||
+          p.role.toLowerCase().includes(q) ||
+          p.nationality.toLowerCase().includes(q);
+        if (!directMatch && !getCountryName(p.nationality, lang).toLowerCase().includes(q)) {
+          continue;
+        }
+      }
+
+      const ask = estimateClubAskingPrice(p, undefined, 75);
+      results.push({
+        id: p.id,
+        player: p,
+        clubName: 'Abroad / Free Agent Pool',
+        clubShortName: 'ABRD',
+        leagueName: 'Global Pool',
+        askingPrice: ask,
+        loanFee: Math.max(300_000, Math.round((ask * 0.14) / 100_000) * 100_000),
+        buyOptionFee: Math.round((ask * 0.95) / 100_000) * 100_000,
+        availabilityStatus: 'available-transfer',
+        isShortlisted: isShort,
+        isUserClub: false,
+      });
+    }
   }
 
   results.sort((a, b) => {
@@ -318,6 +358,10 @@ function findPlayerAndClub(
       club: mkt.sellerClubId ? state.clubs[mkt.sellerClubId] : undefined,
       marketTargetId: mkt.id,
     };
+  }
+  const abroad = (state.abroadPlayers ?? []).find((p) => p.id === playerId);
+  if (abroad) {
+    return { player: abroad };
   }
   return {};
 }
@@ -544,10 +588,16 @@ function finalizePermanentOrLoanTransfer(
       : req
   );
 
+  const nextAbroadPlayers =
+    offer.dealType === 'permanent'
+      ? (state.abroadPlayers ?? []).filter((p) => p.id !== offer.playerId)
+      : state.abroadPlayers;
+
   return {
     ...state,
     clubs: nextClubs,
     transferMarket: nextMarket,
+    abroadPlayers: nextAbroadPlayers,
     activeLoans: nextLoans,
     finances: [...financesToAdd, ...state.finances],
     transferNews: [newsItem, ...(state.transferNews ?? [])].slice(0, 24),
@@ -569,6 +619,7 @@ export interface SubmitOutgoingOfferParams {
   loanDurationSeasons?: number;
   buyOptionFee?: number;
   exchangePlayerId?: string;
+  registerAsMlsDp?: boolean;
 }
 
 export function submitOutgoingTransferOffer(
@@ -615,6 +666,17 @@ export function submitOutgoingTransferOffer(
   }
   if (params.fee > userClub.budget) {
     return { state, error: 'Insufficient transfer budget for the offered fee.' };
+  }
+
+  const mlsCheck = checkMlsIncomingSigningCompliance(
+    userClub,
+    found.player,
+    params.proposedWage,
+    exchangePlayer,
+    Boolean(params.registerAsMlsDp)
+  );
+  if (!mlsCheck.ok) {
+    return { state, error: mlsCheck.errorEn };
   }
 
   const sellerClub = found.club;
@@ -798,6 +860,20 @@ export function respondToOutgoingCounteroffer(
     if (userClub.budget < finalFee) {
       return { state, error: 'Insufficient transfer budget to accept counteroffer.' };
     }
+    const foundTarget = findPlayerAndClub(state, existing.playerId);
+    if (foundTarget?.player && userClub.leagueId === 'mls') {
+      const mlsCheck = checkMlsIncomingSigningCompliance(
+        userClub,
+        foundTarget.player,
+        existing.counterWage ?? existing.proposedWage,
+        existing.exchangePlayerId
+          ? userClub.squad.find((p) => p.id === existing.exchangePlayerId)
+          : undefined
+      );
+      if (!mlsCheck.ok) {
+        return { state, error: mlsCheck.errorEn };
+      }
+    }
     const finalOffer: TransferOffer = {
       ...existing,
       fee: finalFee,
@@ -853,6 +929,20 @@ export function respondToOutgoingCounteroffer(
   };
 
   if (accepted) {
+    const foundTarget = findPlayerAndClub(state, existing.playerId);
+    if (foundTarget?.player && userClub.leagueId === 'mls') {
+      const mlsCheck = checkMlsIncomingSigningCompliance(
+        userClub,
+        foundTarget.player,
+        existing.proposedWage,
+        existing.exchangePlayerId
+          ? userClub.squad.find((p) => p.id === existing.exchangePlayerId)
+          : undefined
+      );
+      if (!mlsCheck.ok) {
+        return { state, error: mlsCheck.errorEn };
+      }
+    }
     const finalOffer: TransferOffer = {
       ...existing,
       fee: proposedFee,

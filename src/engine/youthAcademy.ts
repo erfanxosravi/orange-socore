@@ -86,6 +86,10 @@ function leagueDefaultNat(leagueId: LeagueId): string {
       return 'POR';
     case 'super-lig':
       return 'TUR';
+    case 'persian-gulf-pro-league':
+      return 'IRN';
+    case 'mls':
+      return 'USA';
   }
 }
 

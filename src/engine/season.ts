@@ -16,7 +16,7 @@ import {
   estimateMatchdayTicketForecast,
   getWeeklyCommercialBreakdown,
 } from './clubOps';
-import { buildAllClubs, calculatePlayerValue, calculatePlayerWage, getClubsForLeague, getLeagueDef, LEAGUES } from './data';
+import { buildAllClubs, buildInitialAbroadPlayers, calculatePlayerValue, calculatePlayerWage, getClubsForLeague, getLeagueDef, LEAGUES } from './data';
 import {
   applyFanActionReaction,
   buildInitialFanStates,
@@ -36,7 +36,25 @@ import {
   ensurePlayerCondition,
   updateSquadMoraleAfterMatch,
 } from './injuriesAndMorale';
+import { advanceRelationshipsAfterMatch } from './relationshipsEngine';
 import { simulateFullFixture } from './matchSim';
+import {
+  advanceDomesticCupsForMatchday,
+  applyUserDomesticCupMatchResult,
+  applyUserMlsPlayoffMatchResult,
+  checkMlsIncomingSigningCompliance,
+  createInitialDomesticCups,
+  createMlsPlayoffsBracket,
+  ensureAllMlsClubsHaveConferencesAndDps,
+  getNextPlayableMlsPlayoffMatch,
+} from './mlsAndCups';
+import {
+  advanceAiNationalMatchesForMatchday,
+  buildNationalTournamentEdition,
+  commitNationalTeamMatch,
+  createInitialNationalTeamState,
+  generateNationalTeamJobOffers,
+} from './nationalTeamEngine';
 import {
   ensurePlayerCareerProfile,
   processEndOfSeasonRetirements,
@@ -44,6 +62,12 @@ import {
 } from './retirement';
 import { generateDoubleRoundRobin } from './schedule';
 import { createStarterSponsorContract } from './sponsors';
+import {
+  accrueManagerSalaryToPersonalBalance,
+  createInitialStockMarket,
+  ensureStockMarketState,
+  recalculateStockMarketPrices,
+} from './stockMarketEngine';
 import { createDefaultClubTactics, ensureClubTactics } from './tacticsEngine';
 import { processMatchdayTransferRequestsAndOffers } from './transferRequests';
 import {
@@ -312,13 +336,19 @@ export function createNewCareer(
     internationalCompetitions
   );
 
-  return {
+  const initializedClubs = ensureAllMlsClubsHaveConferencesAndDps(clubs);
+  const abroadPlayers = buildInitialAbroadPlayers();
+  const domesticCups = createInitialDomesticCups(initializedClubs, 1, userClubId, rng);
+  const stockMarket = createInitialStockMarket(initializedClubs, clubReputations, 1);
+  const nationalTeam = createInitialNationalTeamState();
+
+  const baseCareer: CareerState = {
     version: 1,
     season: 1,
     matchday: 1,
     leagueId,
     userClubId,
-    clubs,
+    clubs: initializedClubs,
     fixtures,
     transferMarket,
     finances: [],
@@ -353,7 +383,14 @@ export function createNewCareer(
     autoLineupEnabled: false,
     squadRotationEnabled: false,
     autoSubMinorInjuries: true,
+    domesticCups,
+    mlsPlayoffs: undefined,
+    abroadPlayers,
+    stockMarket,
+    nationalTeam,
   };
+
+  return generateNationalTeamJobOffers(baseCareer, rng).state;
 }
 
 export function computeStandings(clubs: Club[], fixtures: Fixture[]): StandingsRow[] {
@@ -872,10 +909,10 @@ export function commitMatchday(
   nextClubs = updateSquadTransferRequests(nextClubs, md);
 
   // System 10: Rebuild user club dressing room relationships & chemistry
-  const nextDressingRoom = buildDressingRoom(nextClubs[state.userClubId], state.dressingRoom);
+  const nextDressingRoom = buildDressingRoom(nextClubs[state.userClubId], state.dressingRoom, state.season, md);
 
   const maxMatchday = Math.max(...state.fixtures.map((f) => f.matchday));
-  const seasonComplete = md >= maxMatchday;
+  const regularSeasonEnded = md >= maxMatchday;
   const nextMatchday = md + 1;
 
   // Periodic mid-season & late-season retirement consideration / announcements
@@ -892,13 +929,13 @@ export function commitMatchday(
   nextClubs = retirementCheck.clubs;
 
   // International Break Windows (MD 5, 11, 16) updating national team caps, goals & call-ups
-  if (!seasonComplete && (md === 5 || md === 11 || md === 16)) {
+  if (!regularSeasonEnded && (md === 5 || md === 11 || md === 16)) {
     const intlWin = simulateInternationalWindow(nextClubs, state.season, md, false, rng);
     nextClubs = intlWin.clubs;
   }
 
   // Automatically pick best fit Starting XI for user club if Auto-Lineup automation is enabled
-  if (!seasonComplete && state.autoLineupEnabled && nextClubs[state.userClubId]) {
+  if (!regularSeasonEnded && state.autoLineupEnabled && nextClubs[state.userClubId]) {
     const uc = nextClubs[state.userClubId];
     nextClubs[state.userClubId] = {
       ...uc,
@@ -909,7 +946,7 @@ export function commitMatchday(
   }
 
   const retiredNames = new Set((state.retiredPlayers ?? []).map((r) => r.playerName));
-  const nextMarket = seasonComplete
+  const nextMarket = regularSeasonEnded
     ? state.transferMarket
     : generateWeeklyMarket(
         nextClubs,
@@ -959,6 +996,36 @@ export function commitMatchday(
           nextHistories[state.userClubId].internationalTitles +
           intlAdvance.userInternationalTrophiesWon.length,
       };
+    }
+  }
+
+  // Advance playable domestic cups (Hazfi Cup, U.S. Open Cup, FA Cup, etc.)
+  const nextDomesticCups = advanceDomesticCupsForMatchday(
+    state.domesticCups,
+    nextClubs,
+    state.leagueId,
+    state.userClubId,
+    md,
+    state.season,
+    rng
+  );
+
+  // MLS Cup Playoffs launch at MD 18 for MLS careers; seasonComplete pauses only while user is actively in playoffs
+  let nextMlsPlayoffs = state.mlsPlayoffs;
+  let seasonComplete = regularSeasonEnded;
+  if (regularSeasonEnded && state.leagueId === 'mls') {
+    nextMlsPlayoffs = createMlsPlayoffsBracket(
+      { ...state, clubs: nextClubs, fixtures: nextFixtures },
+      postRoundStandings,
+      rng
+    );
+    const hasPlayablePo =
+      !nextMlsPlayoffs.userEliminated &&
+      nextMlsPlayoffs.matches.some(
+        (m) => !m.played && (m.homeClubId === state.userClubId || m.awayClubId === state.userClubId)
+      );
+    if (hasPlayablePo) {
+      seasonComplete = false;
     }
   }
 
@@ -1013,7 +1080,76 @@ export function commitMatchday(
     manager: nextManager,
     internationalCompetitions: intlAdvance.internationalCompetitions,
     globalAwards: nextGlobalAwards,
+    domesticCups: nextDomesticCups,
+    mlsPlayoffs: nextMlsPlayoffs,
   };
+
+  // Accrue weekly salary into personal investor capital (strictly separate from club budget)
+  nextState = accrueManagerSalaryToPersonalBalance(nextState);
+
+  // Build standings map across all leagues for half-season (MD 9) and season-end dynamic share pricing
+  if (md === 9 || seasonComplete) {
+    const standingsByLeague = new Map<string, StandingsRow[]>();
+    for (const l of LEAGUES) {
+      const lid = l.id as LeagueId;
+      const lClubs = getClubsForLeague(nextClubs, lid);
+      const lFx = nextLeagueFixtures[lid] ?? (lid === state.leagueId ? nextFixtures : []);
+      if (lClubs.length > 0 && lFx.length > 0) {
+        standingsByLeague.set(lid, computeStandings(lClubs, lFx));
+      }
+    }
+    if (md === 9) {
+      nextState = recalculateStockMarketPrices(nextState, 'half-season', {
+        standingsByLeague,
+        rng,
+      });
+    }
+    if (seasonComplete) {
+      nextState = recalculateStockMarketPrices(nextState, 'season-end', {
+        standingsByLeague,
+        rng,
+      });
+    }
+  }
+
+  // Major international trophy event stock boost
+  if (intlAdvance.userInternationalTrophiesWon.length > 0) {
+    nextState = recalculateStockMarketPrices(nextState, 'event', {
+      focusClubId: state.userClubId,
+      eventBoost: 0.11,
+      reasonEn: 'Continental Trophy Triumph Surge',
+      reasonFa: 'جهش سهام پس از قهرمانی قاره‌ای',
+      rng,
+    });
+  }
+
+  // System 10: Progress pairwise player relationships based on match outcome, goals, assists & pair training
+  const userGoalsList = userLiveResult.goalScorerIds.filter((g) => g.teamId === state.userClubId);
+  const userStarterSet = new Set(
+    (wasHome ? userLiveResult.homeActiveIds : userLiveResult.awayActiveIds) ??
+      nextClubs[state.userClubId].squad.slice(0, 11).map((p) => p.id)
+  );
+  for (const sid of (wasHome ? userLiveResult.homeSubInIds : userLiveResult.awaySubInIds) ?? []) {
+    userStarterSet.add(sid);
+  }
+  const userClubIdSet = new Set(nextClubs[state.userClubId].squad.map((p) => p.id));
+  nextState = advanceRelationshipsAfterMatch(nextState, {
+    starterIds: userStarterSet,
+    goalLinks: userGoalsList.map((g) => ({ scorerId: g.playerId, assistId: g.assistId })),
+    redCardIds: new Set((userLiveResult.redCardIds ?? []).filter((id) => userClubIdSet.has(id))),
+    newlyInjuredIds: (userLiveResult.injuredPlayers ?? [])
+      .filter((inj) => inj.teamId === state.userClubId)
+      .map((inj) => inj.playerId),
+    outcome: won ? 'W' : drew ? 'D' : 'L',
+    isDerby: userMatchIsDerby,
+    rng,
+  });
+
+  // Advance AI National Team matches on international windows & periodically refresh NT offers
+  nextState = advanceAiNationalMatchesForMatchday(nextState, md, rng);
+  if (md === 4 || md === 9 || md === 14 || md === 18) {
+    nextState = generateNationalTeamJobOffers(nextState, rng).state;
+  }
 
   // Run the Annual Global Awards Ceremony automatically at Season End (after MD 18)
   if (seasonComplete) {
@@ -1030,7 +1166,7 @@ export function commitMatchday(
   }
 
   // Advance Transfer Requests, Incoming Offers, Shortlist Alerts, AI Transfers, Manager Job Offers & AI Manager Carousel
-  if (!seasonComplete) {
+  if (!regularSeasonEnded) {
     nextState = simulateAiTransferActivity(nextState, rng);
     nextState = processMatchdayTransferRequestsAndOffers(nextState, userPostRank, rng);
     nextState = simulateAiManagerMovements(nextState, rng);
@@ -1038,6 +1174,108 @@ export function commitMatchday(
   }
   nextState = generateManagerJobOffers(nextState, rng);
 
+  return nextState;
+}
+
+export function commitMlsPlayoffMatch(
+  state: CareerState,
+  matchId: string,
+  liveResult: LiveMatchState,
+  rng: () => number = Math.random
+): CareerState {
+  let nextState = applyUserMlsPlayoffMatchResult(state, matchId, liveResult, rng);
+  const wonMlsCup =
+    nextState.mlsPlayoffs?.phase === 'completed' &&
+    nextState.mlsPlayoffs.championClubId === state.userClubId;
+
+  if (wonMlsCup) {
+    const mgr = ensureManagerProfile(nextState);
+    nextState = {
+      ...nextState,
+      manager: {
+        ...mgr,
+        reputation: Math.min(99, mgr.reputation + 5),
+        stats: {
+          ...mgr.stats,
+          trophies: mgr.stats.trophies + 1,
+        },
+      },
+    };
+    nextState = recalculateStockMarketPrices(nextState, 'event', {
+      focusClubId: state.userClubId,
+      eventBoost: 0.1,
+      reasonEn: 'Won MLS Cup Championship',
+      reasonFa: 'جهش سهام پس از قهرمانی در MLS Cup',
+      rng,
+    });
+  }
+
+  const finishedPlayoffs = Boolean(
+    nextState.mlsPlayoffs &&
+      (nextState.mlsPlayoffs.userEliminated || nextState.mlsPlayoffs.phase === 'completed')
+  );
+  if (finishedPlayoffs && !nextState.seasonComplete) {
+    const leagueClubs = getClubsForLeague(nextState.clubs, nextState.leagueId);
+    const standings = computeStandings(leagueClubs, nextState.fixtures);
+    const standingsByLeague = new Map<string, StandingsRow[]>();
+    for (const l of LEAGUES) {
+      const lid = l.id as LeagueId;
+      const lClubs = getClubsForLeague(nextState.clubs, lid);
+      const lFx = nextState.leagueFixtures?.[lid] ?? (lid === nextState.leagueId ? nextState.fixtures : []);
+      if (lClubs.length > 0 && lFx.length > 0) {
+        standingsByLeague.set(lid, computeStandings(lClubs, lFx));
+      }
+    }
+    const ceremonyOutcome = runAnnualAwardsCeremony(
+      nextState,
+      standings[0]?.clubId ?? state.userClubId,
+      ensureManagerProfile(nextState)
+    );
+    nextState = {
+      ...nextState,
+      seasonComplete: true,
+      clubs: ceremonyOutcome.clubs,
+      globalAwards: ceremonyOutcome.globalAwards,
+    };
+    nextState = recalculateStockMarketPrices(nextState, 'season-end', {
+      standingsByLeague,
+      rng,
+    });
+  }
+
+  return nextState;
+}
+
+export function commitDomesticCupMatch(
+  state: CareerState,
+  matchId: string,
+  liveResult: LiveMatchState,
+  rng: () => number = Math.random
+): CareerState {
+  let nextState = applyUserDomesticCupMatchResult(state, matchId, liveResult, rng);
+  const ed = nextState.domesticCups?.[nextState.leagueId];
+  const wonCup = ed?.phase === 'completed' && ed.championClubId === state.userClubId;
+  if (wonCup) {
+    const mgr = ensureManagerProfile(nextState);
+    nextState = {
+      ...nextState,
+      manager: {
+        ...mgr,
+        reputation: Math.min(99, mgr.reputation + 4),
+        stats: {
+          ...mgr.stats,
+          trophies: mgr.stats.trophies + 1,
+        },
+      },
+    };
+    nextState = recalculateStockMarketPrices(nextState, 'event', {
+      focusClubId: state.userClubId,
+      eventBoost: 0.08,
+      reasonEn: `Won ${ed.cupNameEn}`,
+      reasonFa: `جهش ارزش سهام پس از قهرمانی ${ed.cupNameFa}`,
+      rng,
+    });
+  }
   return nextState;
 }
 
@@ -1130,7 +1368,7 @@ export function commitInternationalMatch(
     };
   }
 
-  const nextDressingRoom = buildDressingRoom(userClub, state.dressingRoom);
+  const nextDressingRoom = buildDressingRoom(userClub, state.dressingRoom, state.season, state.matchday);
   const nextReps = {
     ...(state.clubReputations ??
       buildInitialClubReputations(
@@ -1168,7 +1406,7 @@ export function commitInternationalMatch(
     currentRankings: liveRankings,
   };
 
-  return {
+  const baseIntlState: CareerState = {
     ...state,
     clubs: nextClubs,
     finances: [...financeEntries, ...state.finances],
@@ -1180,6 +1418,29 @@ export function commitInternationalMatch(
     internationalCompetitions: nextIntl,
     globalAwards: nextGlobalAwards,
   };
+
+  const userWasHome = liveResult.homeClubId === state.userClubId;
+  const intlStarterSet = new Set(
+    (userWasHome ? liveResult.homeActiveIds : liveResult.awayActiveIds) ??
+      userClub.squad.slice(0, 11).map((p) => p.id)
+  );
+  for (const sid of (userWasHome ? liveResult.homeSubInIds : liveResult.awaySubInIds) ?? []) {
+    intlStarterSet.add(sid);
+  }
+  const intlGoalList = liveResult.goalScorerIds.filter((g) => g.teamId === state.userClubId);
+  const intlSquadIds = new Set(userClub.squad.map((p) => p.id));
+
+  return advanceRelationshipsAfterMatch(baseIntlState, {
+    starterIds: intlStarterSet,
+    goalLinks: intlGoalList.map((g) => ({ scorerId: g.playerId, assistId: g.assistId })),
+    redCardIds: new Set((liveResult.redCardIds ?? []).filter((id) => intlSquadIds.has(id))),
+    newlyInjuredIds: (liveResult.injuredPlayers ?? [])
+      .filter((inj) => inj.teamId === state.userClubId)
+      .map((inj) => inj.playerId),
+    outcome: outcome.userGoals > outcome.oppGoals ? 'W' : outcome.userGoals < outcome.oppGoals ? 'L' : 'D',
+    isDerby: Boolean(liveResult.isDerby),
+    rng,
+  });
 }
 
 export function simulateUserInternationalMatch(
@@ -1238,6 +1499,12 @@ export function buyMarketPlayer(
   if (userClub.squad.length >= 28) {
     return { state, error: 'Squad limit reached (28 players max). Sell a player first.' };
   }
+  if (userClub.leagueId === 'mls') {
+    const mlsCheck = checkMlsIncomingSigningCompliance(userClub, target.player, target.player.wage);
+    if (!mlsCheck.ok) {
+      return { state, error: mlsCheck.errorEn };
+    }
+  }
 
   const usedNumbers = userClub.squad.map((p) => p.shirtNumber);
   const retired = state.retiredNumbers?.[userClub.id] ?? [];
@@ -1295,7 +1562,7 @@ export function buyMarketPlayer(
       transferMarket: state.transferMarket.filter((t) => t.id !== targetId),
       finances: [financeRecord, ...state.finances],
       fans: nextFans,
-      dressingRoom: buildDressingRoom(nextClub, state.dressingRoom),
+      dressingRoom: buildDressingRoom(nextClub, state.dressingRoom, state.season, state.matchday),
     },
   };
 }
@@ -1362,7 +1629,7 @@ export function sellSquadPlayer(
       clubs: { ...state.clubs, [userClub.id]: nextClub },
       finances: [financeRecord, ...state.finances],
       fans: nextFans,
-      dressingRoom: buildDressingRoom(nextClub, state.dressingRoom),
+      dressingRoom: buildDressingRoom(nextClub, state.dressingRoom, state.season, state.matchday),
     },
   };
 }
@@ -1716,11 +1983,45 @@ export function advanceToNewSeason(
     ),
   };
 
+  const agedAbroadPlayers = (state.abroadPlayers ?? []).map((p) => {
+    const nextAge = p.age + 1;
+    const delta = nextAge <= 25 ? (rng() < 0.4 ? 1 : 0) : nextAge >= 32 ? (rng() < 0.4 ? -1 : 0) : 0;
+    const nextRating = Math.max(66, Math.min(92, p.rating + delta));
+    return {
+      ...p,
+      age: nextAge,
+      rating: nextRating,
+      value: calculatePlayerValue(nextRating, nextAge),
+      wage: calculatePlayerWage(nextRating),
+      goals: 0,
+      assists: 0,
+      appearances: 0,
+    };
+  });
+
+  const prevNt = state.nationalTeam;
+  let nextNationalTeam = prevNt;
+  if (prevNt?.activeNationCode) {
+    const mode = nextSeason % 2 === 0 ? 'world-cup' : 'continental';
+    const primaryT = buildNationalTournamentEdition(prevNt.activeNationCode, nextSeason, mode);
+    const qualT =
+      mode === 'continental'
+        ? buildNationalTournamentEdition(prevNt.activeNationCode, nextSeason, 'qualifiers')
+        : null;
+    nextNationalTeam = {
+      ...prevNt,
+      contractYearsRemaining: Math.max(1, prevNt.contractYearsRemaining - 1),
+      lastCampMatchday: 0,
+      activeTournaments: qualT ? [primaryT, qualT] : [primaryT],
+      friendlies: [],
+    };
+  }
+
   let nextSeasonState: CareerState = {
     ...state,
     season: nextSeason,
     matchday: 1,
-    clubs: agedClubs,
+    clubs: ensureAllMlsClubsHaveConferencesAndDps(agedClubs),
     fixtures: nextFixtures,
     leagueFixtures: nextLeagueFixtures,
     transferMarket: [
@@ -1746,7 +2047,25 @@ export function advanceToNewSeason(
     notifications: afterLoans.notifications ?? state.notifications ?? [],
     clubReputations: nextReputations,
     youthAcademy: nextYouthAcademy,
-    dressingRoom: buildDressingRoom(agedClubs[state.userClubId], state.dressingRoom),
+    dressingRoom: buildDressingRoom(
+      agedClubs[state.userClubId],
+      state.dressingRoom
+        ? {
+            ...state.dressingRoom,
+            relationships: state.dressingRoom.relationships.map((r) => ({
+              ...r,
+              lastActionMatchday: undefined,
+              refusedUntilMatchday: undefined,
+            })),
+            actionsMatchday: 1,
+            actionsUsedThisMatchday: 0,
+            lastTeamBuildingMatchday: undefined,
+            lastSupportedInjuredMatchday: undefined,
+          }
+        : undefined,
+      nextSeason,
+      1
+    ),
     manager: nextManager,
     internationalCompetitions: nextIntl,
     globalAwards: refreshedGlobalAwards,
@@ -1761,9 +2080,15 @@ export function advanceToNewSeason(
         seasonsRemaining: nextSponsorRemaining,
       },
     },
+    abroadPlayers: agedAbroadPlayers,
+    domesticCups: createInitialDomesticCups(agedClubs, nextSeason, state.userClubId, rng),
+    mlsPlayoffs: undefined,
+    stockMarket: ensureStockMarketState(state),
+    nationalTeam: nextNationalTeam,
   };
 
   nextSeasonState = generateManagerJobOffers(nextSeasonState, rng);
+  nextSeasonState = generateNationalTeamJobOffers(nextSeasonState, rng).state;
   return nextSeasonState;
 }
 
@@ -1828,17 +2153,32 @@ export interface PostMatchFlowResolution {
 
 export function resolvePostMatchTransition(
   prevState: CareerState,
-  target: { kind: 'domestic' } | { kind: 'international'; matchId: string },
+  target:
+    | { kind: 'domestic' }
+    | { kind: 'international'; matchId: string }
+    | { kind: 'mls-playoff'; matchId: string }
+    | { kind: 'domestic-cup'; matchId: string }
+    | { kind: 'national-team'; matchId: string },
   result: LiveMatchState,
   rng: () => number = Math.random
 ): PostMatchFlowResolution {
-  const nextState =
-    target.kind === 'international'
-      ? commitInternationalMatch(prevState, target.matchId, result, rng)
-      : commitMatchday(prevState, result, rng);
+  let nextState: CareerState;
+  if (target.kind === 'international') {
+    nextState = commitInternationalMatch(prevState, target.matchId, result, rng);
+  } else if (target.kind === 'mls-playoff') {
+    nextState = commitMlsPlayoffMatch(prevState, target.matchId, result, rng);
+  } else if (target.kind === 'domestic-cup') {
+    nextState = commitDomesticCupMatch(prevState, target.matchId, result, rng);
+  } else if (target.kind === 'national-team') {
+    nextState = commitNationalTeamMatch(prevState, target.matchId, result, rng);
+  } else {
+    nextState = commitMatchday(prevState, result, rng);
+  }
 
   const openSeasonEnd = Boolean(
-    nextState.seasonComplete && !getNextPlayableUserInternationalMatch(nextState)
+    nextState.seasonComplete &&
+      !getNextPlayableUserInternationalMatch(nextState) &&
+      !getNextPlayableMlsPlayoffMatch(nextState)
   );
 
   return {

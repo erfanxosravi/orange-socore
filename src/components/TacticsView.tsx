@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Award,
-  Crown,
   Dumbbell,
   HeartPulse,
   Shield,
@@ -34,6 +33,11 @@ import {
 import { buildDressingRoom, getInjuryMeta } from '../engine/injuriesAndMorale';
 import { formatMoney } from '../engine/season';
 import { ensureClubTactics, TACTICAL_STYLE_LIST } from '../engine/tacticsEngine';
+import {
+  getPairwiseMatchEffects,
+  getRelationshipLevel,
+  type RelationshipActionResult,
+} from '../engine/relationshipsEngine';
 import type {
   Club,
   DefensiveLineLevel,
@@ -46,17 +50,20 @@ import type {
   PressingIntensityLevel,
   RehabPlan,
   TacticalStyle,
+  TeamBuildingActivityId,
   TeamWidthOption,
   TrainingIntensity,
 } from '../engine/types';
 import { useLanguage } from './LanguageContext';
 import { NationalityBadge } from './NationalityBadge';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
+import { RelationshipsHub } from './RelationshipsHub';
 
 type SquadSubTab = 'lineup' | 'tactics' | 'medical' | 'dressing-room';
 
 interface TacticsViewProps {
   club: Club;
+  season?: number;
   matchday?: number;
   dressingRoom?: DressingRoomState;
   onUpdateClub: (nextClub: Club) => void;
@@ -81,6 +88,25 @@ interface TacticsViewProps {
   onRunTacticalTraining?: () => { gain?: number; error?: string };
   onSetRehabPlan?: (playerId: string, plan: RehabPlan) => string | undefined;
   onSetCaptain?: (playerId: string) => void;
+  onTalkToPlayerInPair?: (
+    targetId: string,
+    partnerId: string,
+    tone: 'encourage' | 'advice' | 'firm'
+  ) => RelationshipActionResult;
+  onArrangePairMeeting?: (
+    playerAId: string,
+    playerBId: string,
+    approach: 'mediate' | 'clear-air' | 'compromise'
+  ) => RelationshipActionResult;
+  onOrganizeTeamBuilding?: (activityId: TeamBuildingActivityId) => RelationshipActionResult;
+  onAssignPairTraining?: (playerAId: string, playerBId: string) => RelationshipActionResult;
+  onRequestLeadershipIntervention?: (
+    playerAId: string,
+    playerBId: string,
+    leaderId?: string
+  ) => RelationshipActionResult;
+  onResolveRelationshipEvent?: (eventId: string, choiceId: string) => RelationshipActionResult;
+  onSupportInjuredPlayer?: (playerId: string) => RelationshipActionResult;
   autoLineupEnabled?: boolean;
   squadRotationEnabled?: boolean;
   autoSubMinorInjuries?: boolean;
@@ -101,6 +127,7 @@ const INTENSITIES: TrainingIntensity[] = ['light', 'normal', 'intense'];
 
 export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   club,
+  season = 1,
   matchday = 1,
   dressingRoom,
   onUpdateClub,
@@ -110,6 +137,13 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   onRunTacticalTraining,
   onSetRehabPlan,
   onSetCaptain,
+  onTalkToPlayerInPair,
+  onArrangePairMeeting,
+  onOrganizeTeamBuilding,
+  onAssignPairTraining,
+  onRequestLeadershipIntervention,
+  onResolveRelationshipEvent,
+  onSupportInjuredPlayer,
   autoLineupEnabled = false,
   squadRotationEnabled = false,
   autoSubMinorInjuries = true,
@@ -129,7 +163,17 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   const harmony = useMemo(() => getClubHarmony(club), [club]);
   const tactics = useMemo(() => ensureClubTactics(club), [club]);
   const venueSetup = tactics[venueMode];
-  const room = useMemo(() => dressingRoom ?? buildDressingRoom(club), [dressingRoom, club]);
+  const room = useMemo(
+    () => dressingRoom ?? buildDressingRoom(club, undefined, season, matchday),
+    [dressingRoom, club, season, matchday]
+  );
+  const relAlertsCount = useMemo(() => {
+    const eventsCount = room.activeEvents?.length ?? 0;
+    const conflictsCount = room.relationships.filter((r) => getRelationshipLevel(r) <= 29).length;
+    return eventsCount + conflictsCount;
+  }, [room]);
+
+  const xiEffects = useMemo(() => getPairwiseMatchEffects(club, room), [club, room]);
 
   const injuredPlayers = useMemo(() => club.squad.filter((p) => Boolean(p.injury)), [club.squad]);
   const sortedByFatigue = useMemo(
@@ -402,7 +446,13 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
                   ? `${t('squad.tabMedical')} (${injuredPlayers.length})`
                   : t('squad.tabMedical'),
             },
-            { id: 'dressing-room', label: t('squad.tabRoom') },
+            {
+              id: 'dressing-room',
+              label:
+                relAlertsCount > 0
+                  ? `${t('squad.tabRoom')} (${relAlertsCount})`
+                  : t('squad.tabRoom'),
+            },
           ] as const
         ).map((tab) => (
           <button
@@ -546,6 +596,23 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
                   className="h-full w-full bg-orange-500 gpu-bar gpu-bar-dir"
                   style={{ transform: `scaleX(${Math.max(0, Math.min(1, harmony.harmonyScore / 100))})` }}
                 />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px]">
+                <span className="text-neutral-600 dark:text-neutral-300 font-medium ltr-nums">
+                  {t('room.xiEffectsSummary', {
+                    pos: xiEffects.positivePairsOnPitch,
+                    con: xiEffects.conflictPairsOnPitch,
+                    mod: `${xiEffects.chemistryMod >= 0 ? '+' : ''}${xiEffects.chemistryMod.toFixed(1)}`,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('dressing-room')}
+                  className="font-semibold text-orange-600 dark:text-orange-400 hover:underline cursor-pointer shrink-0"
+                >
+                  {t('room.xiManageLink')}
+                </button>
               </div>
             </div>
 
@@ -1015,6 +1082,11 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-1.5">
                 {t('tac.intensityHint')}
               </p>
+              <p className="text-[11px] font-medium text-orange-600 dark:text-orange-400 mt-1 ltr-nums">
+                {t('room.xiPassingBonus', {
+                  pct: `${xiEffects.passingCoordBonus >= 0 ? '+' : ''}${(xiEffects.passingCoordBonus * 100).toFixed(1)}`,
+                })}
+              </p>
             </div>
 
             <button
@@ -1139,6 +1211,25 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
                           </button>
                         ))}
                       </div>
+
+                      {onSupportInjuredPlayer && (
+                        <button
+                          type="button"
+                          disabled={room.lastSupportedInjuredMatchday?.[p.id] === matchday}
+                          onClick={() => {
+                            const res = onSupportInjuredPlayer(p.id);
+                            setNotice({
+                              type: res.success && !res.error ? 'ok' : 'err',
+                              text: lang === 'fa' ? res.messageFa : res.messageEn,
+                            });
+                          }}
+                          className="w-full min-h-[38px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 disabled:opacity-45 text-xs font-semibold cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          {room.lastSupportedInjuredMatchday?.[p.id] === matchday
+                            ? t('room.supportSentThisWeek')
+                            : t('room.sendTeammateSupport')}
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -1226,112 +1317,21 @@ export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
         </div>
       )}
 
-      {/* TAB 4: DRESSING ROOM & RELATIONSHIPS (SYSTEM 10) */}
+      {/* TAB 4: DRESSING ROOM & INTERACTIVE RELATIONSHIPS (SYSTEM 10) */}
       {subTab === 'dressing-room' && (
-        <div className="space-y-4">
-          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0 flex items-center gap-2 font-semibold text-sm">
-                <Users className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t('room.atmosphereTitle')}</span>
-              </div>
-              <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 ltr-nums whitespace-nowrap shrink-0">
-                {room.atmosphereScore}/100 ({room.chemistryBoost >= 0 ? '+' : ''}
-                {room.chemistryBoost.toFixed(1)} {t('setup.ovr')})
-              </span>
-            </div>
-
-            <div className="h-2.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
-              <div
-                className={`h-full w-full gpu-bar gpu-bar-dir ${
-                  room.atmosphereScore >= 70
-                    ? 'bg-orange-500'
-                    : room.atmosphereScore >= 48
-                      ? 'bg-amber-500'
-                      : 'bg-rose-600'
-                }`}
-                style={{ transform: `scaleX(${Math.max(0, Math.min(1, room.atmosphereScore / 100))})` }}
-              />
-            </div>
-
-            {/* Captain Selector */}
-            <div className="pt-2 border-t border-neutral-100 dark:border-neutral-800 space-y-1.5">
-              <label
-                htmlFor="captain-select"
-                className="text-xs font-semibold flex items-center gap-1.5 text-neutral-700 dark:text-neutral-200"
-              >
-                <Crown className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-                <span>{t('room.clubCaptain')}</span>
-              </label>
-              <select
-                id="captain-select"
-                value={room.captainId ?? club.squad[0]?.id ?? ''}
-                onChange={(e) => onSetCaptain?.(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs font-semibold cursor-pointer"
-              >
-                {club.squad.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    #{p.shirtNumber} {p.name} ({p.role} · {p.rating} {t('setup.ovr')} · {t('setup.ageUnit', { age: p.age })})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </section>
-
-          {/* Squad Relationships (Mentorships, Friendships, Conflicts) */}
-          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
-              <div className="font-semibold text-sm">{t('room.relationshipsTitle')}</div>
-              <span className="text-xs font-mono-num text-neutral-500 dark:text-neutral-400">
-                {room.relationships.length}
-              </span>
-            </div>
-
-            {room.relationships.length === 0 ? (
-              <div className="p-5 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                {t('room.noRelations')}
-              </div>
-            ) : (
-              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {room.relationships.map((rel) => {
-                  const badgeClass =
-                    rel.kind === 'mentorship'
-                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-                      : rel.kind === 'friendship'
-                        ? 'bg-orange-500/15 text-orange-700 dark:text-orange-300'
-                        : 'bg-rose-500/15 text-rose-700 dark:text-rose-300';
-                  const kindLabel =
-                    rel.kind === 'mentorship'
-                      ? t('room.kindMentorship')
-                      : rel.kind === 'friendship'
-                        ? t('room.kindFriendship')
-                        : t('room.kindConflict');
-
-                  return (
-                    <div key={rel.id} className="p-3.5 space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="font-semibold text-xs truncate">
-                          {rel.playerAName} &amp; {rel.playerBName}
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 inline-flex items-center gap-1 ${badgeClass}`}
-                        >
-                          {rel.kind === 'conflict' && (
-                            <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                          )}
-                          {kindLabel}
-                        </span>
-                      </div>
-                      <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug">
-                        {lang === 'fa' ? rel.noteFa : rel.note}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        </div>
+        <RelationshipsHub
+          club={club}
+          season={season}
+          matchday={matchday}
+          room={room}
+          onSetCaptain={onSetCaptain}
+          onTalkToPlayerInPair={onTalkToPlayerInPair}
+          onArrangePairMeeting={onArrangePairMeeting}
+          onOrganizeTeamBuilding={onOrganizeTeamBuilding}
+          onAssignPairTraining={onAssignPairTraining}
+          onRequestLeadershipIntervention={onRequestLeadershipIntervention}
+          onResolveRelationshipEvent={onResolveRelationshipEvent}
+        />
       )}
 
       <PlayerProfileSheet

@@ -698,6 +698,228 @@ const CLUB_META: Record<string, ClubHistoricalMeta> = {
       'Black Sea tea-country competitors tough to beat in front of lively home crowds along the eastern coast.',
     achievements: ['Established Top-Flight Black Sea Challenger'],
   },
+  // Persian Gulf Pro League
+  prs: {
+    founded: 1963,
+    city: 'Tehran, Iran',
+    manager: 'Ismail Kartal',
+    leagueTitles: 16,
+    domesticCups: 7,
+    continentalTitles: 1,
+    historySummary:
+      'Iran’s most decorated domestic powerhouse, boasting record Pro League championships and passionate Azadi support.',
+    achievements: ['Record 16 Iranian League Titles', '7x Hazfi Cup Winners', '1991 Asian Cup Winners’ Cup'],
+  },
+  tra: {
+    founded: 1970,
+    city: 'Tabriz, Iran',
+    manager: 'Dragan Skočić',
+    leagueTitles: 1,
+    domesticCups: 2,
+    continentalTitles: 0,
+    historySummary:
+      'Backed by towering crowds in Tabriz, combining fierce regional pride with elite Iranian national stars.',
+    achievements: ['2x Hazfi Cup Champions', 'PGPL Contenders', 'Historic Yadegar-e Emam Crowds'],
+  },
+  sep: {
+    founded: 1953,
+    city: 'Isfahan, Iran',
+    manager: 'Patrice Carteron',
+    leagueTitles: 5,
+    domesticCups: 5,
+    continentalTitles: 0,
+    historySummary:
+      'Isfahan’s golden standard of consistency with five Pro League crowns and an AFC Champions League final run.',
+    achievements: ['5x Persian Gulf Pro League', '5x Hazfi Cup', '2007 AFC Champions League Finalist'],
+  },
+  est: {
+    founded: 1945,
+    city: 'Tehran, Iran',
+    manager: 'Javad Nekounam',
+    leagueTitles: 9,
+    domesticCups: 7,
+    continentalTitles: 2,
+    historySummary:
+      'Two-time Asian champions (1970, 1991) and one of Asia’s most storied clubs at Tehran’s iconic Azadi Stadium.',
+    achievements: ['2x Asian Club Champions', '9x Iranian Top-Flight Titles', '7x Hazfi Cup'],
+  },
+  fol: {
+    founded: 1971,
+    city: 'Ahvaz, Iran',
+    manager: 'Yahya Golmohammadi',
+    leagueTitles: 2,
+    domesticCups: 1,
+    continentalTitles: 0,
+    historySummary:
+      'Khuzestan’s two-time Iranian champions renowned for discipline, youth development, and strong continental runs.',
+    achievements: ['2x PGPL Champions', 'Hazfi Cup Winners', 'Super Cup Champions'],
+  },
+  gol: {
+    founded: 1988,
+    city: 'Sirjan, Iran',
+    manager: 'Mehdi Tartar',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Disciplined Kerman Province club established in the upper half of Iranian top-flight football.',
+    achievements: ['Consistent PGPL Top-Half Contender'],
+  },
+  mal: {
+    founded: 1969,
+    city: 'Bandar-e Anzali, Iran',
+    manager: 'Maziar Zare',
+    leagueTitles: 0,
+    domesticCups: 3,
+    continentalTitles: 0,
+    historySummary:
+      'Caspian coastal institution famous for three Hazfi Cup triumphs and fierce loyalty at Takhti Anzali.',
+    achievements: ['3x Hazfi Cup Champions', 'Historic Caspian Coastal Club'],
+  },
+  zob: {
+    founded: 1969,
+    city: 'Fooladshahr, Iran',
+    manager: 'Mohammad Rabiei',
+    leagueTitles: 0,
+    domesticCups: 4,
+    continentalTitles: 0,
+    historySummary:
+      'Four-time Hazfi Cup winners and 2010 AFC Champions League finalists known for sharp organization.',
+    achievements: ['4x Hazfi Cup Champions', '2010 AFC Champions League Finalist'],
+  },
+  alu: {
+    founded: 2001,
+    city: 'Arak, Iran',
+    manager: 'Mojtaba Hosseini',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Well-drilled Markazi Province side that reached the Hazfi Cup final and regularly frustrates title favorites.',
+    achievements: ['Hazfi Cup Finalist', 'Organized Defensive Unit'],
+  },
+  nas: {
+    founded: 1959,
+    city: 'Qaem Shahr, Iran',
+    manager: 'Savo Milošević',
+    leagueTitles: 0,
+    domesticCups: 1,
+    continentalTitles: 0,
+    historySummary:
+      'Northern Iran’s beloved red-shirted club lifted the 2022 Hazfi Cup in front of devoted Mazandaran supporters.',
+    achievements: ['2022 Hazfi Cup Champions', 'Historic Northern Football Club'],
+  },
+  // Major League Soccer
+  mia: {
+    founded: 2018,
+    city: 'Fort Lauderdale, USA',
+    manager: 'Javier Mascherano',
+    leagueTitles: 0,
+    domesticCups: 1,
+    continentalTitles: 1,
+    historySummary:
+      'Global soccer spectacle captained by Lionel Messi, winners of the Leagues Cup and record-setting Supporters’ Shield.',
+    achievements: ['2024 Supporters’ Shield Record', '2023 Leagues Cup Champions'],
+  },
+  clb: {
+    founded: 1994,
+    city: 'Columbus, USA',
+    manager: 'Wilfried Nancy',
+    leagueTitles: 3,
+    domesticCups: 1,
+    continentalTitles: 1,
+    historySummary:
+      'MLS original club celebrated for progressive possession football and three MLS Cup titles.',
+    achievements: ['3x MLS Cup Champions', '3x Supporters’ Shield', '2024 Leagues Cup'],
+  },
+  cin: {
+    founded: 2015,
+    city: 'Cincinnati, USA',
+    manager: 'Pat Noonan',
+    leagueTitles: 0,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      'Supporters’ Shield winners backed by one of North America’s loudest matchday atmospheres at TQL Stadium.',
+    achievements: ['2023 Supporters’ Shield', 'Eastern Conference Power'],
+  },
+  nycfc: {
+    founded: 2013,
+    city: 'New York City, USA',
+    manager: 'Pascal Jansen',
+    leagueTitles: 1,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      '2021 MLS Cup champions combining technical youth and international flair in the heart of New York.',
+    achievements: ['2021 MLS Cup Champions', 'Campeones Cup Winners'],
+  },
+  atl: {
+    founded: 2014,
+    city: 'Atlanta, USA',
+    manager: 'Ronny Deila',
+    leagueTitles: 1,
+    domesticCups: 1,
+    continentalTitles: 0,
+    historySummary:
+      '2018 MLS Cup champions drawing massive 45,000+ crowds inside Mercedes-Benz Stadium.',
+    achievements: ['2018 MLS Cup Champions', '2019 U.S. Open Cup Winners'],
+  },
+  lafc: {
+    founded: 2014,
+    city: 'Los Angeles, USA',
+    manager: 'Steve Cherundolo',
+    leagueTitles: 1,
+    domesticCups: 1,
+    continentalTitles: 0,
+    historySummary:
+      'Explosive West Coast powerhouse with two Supporters’ Shields, the 2022 MLS Cup, and 2024 U.S. Open Cup.',
+    achievements: ['2022 MLS Cup Champions', '2x Supporters’ Shield', '2024 U.S. Open Cup'],
+  },
+  lag: {
+    founded: 1994,
+    city: 'Los Angeles, USA',
+    manager: 'Greg Vanney',
+    leagueTitles: 6,
+    domesticCups: 2,
+    continentalTitles: 1,
+    historySummary:
+      'MLS’s all-time most decorated franchise with six MLS Cups and a tradition of marquee superstars.',
+    achievements: ['Record 6x MLS Cup Champions', '4x Supporters’ Shield', '2000 CONCACAF Champions'],
+  },
+  sea: {
+    founded: 1974,
+    city: 'Seattle, USA',
+    manager: 'Brian Schmetzer',
+    leagueTitles: 2,
+    domesticCups: 4,
+    continentalTitles: 1,
+    historySummary:
+      'First MLS team in the modern era to win the CONCACAF Champions League alongside two MLS Cups.',
+    achievements: ['2022 CONCACAF Champions League', '2x MLS Cup', '4x U.S. Open Cup'],
+  },
+  rsl: {
+    founded: 2004,
+    city: 'Sandy, Utah, USA',
+    manager: 'Pablo Mastroeni',
+    leagueTitles: 1,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      '2009 MLS Cup winners thriving at altitude with dynamic homegrown and South American attackers.',
+    achievements: ['2009 MLS Cup Champions', '2011 CONCACAF Finalists'],
+  },
+  por: {
+    founded: 1975,
+    city: 'Portland, USA',
+    manager: 'Phil Neville',
+    leagueTitles: 1,
+    domesticCups: 0,
+    continentalTitles: 0,
+    historySummary:
+      '2015 MLS Cup winners fueled by the iconic Timbers Army inside historic Providence Park.',
+    achievements: ['2015 MLS Cup Champions', 'MLS is Back Winners'],
+  },
 };
 
 export interface ClubRecentMatch {

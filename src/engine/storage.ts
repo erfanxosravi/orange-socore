@@ -6,7 +6,7 @@ import {
   DEFAULT_MATCH_SPEED_SETTINGS,
   normalizeMatchSpeedSettings,
 } from './commentarySync';
-import { LEAGUES, getClubsForLeague } from './data';
+import { LEAGUES, buildAllClubs, buildInitialAbroadPlayers, getClubsForLeague } from './data';
 import { buildInitialFanStates, buildInitialRivalries } from './fansAndRivals';
 import { assignAvailableShirtNumber, assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
@@ -16,11 +16,20 @@ import {
   createInitialInternationalCompetitions,
 } from './internationalCompetitions';
 import { ensureManagerContract, ensureManagerProfile } from './managerEngine';
+import {
+  createInitialDomesticCups,
+  ensureAllMlsClubsHaveConferencesAndDps,
+} from './mlsAndCups';
 import { ensurePlayerNationalityProfile } from './nationality';
+import {
+  createInitialNationalTeamState,
+  generateNationalTeamJobOffers,
+} from './nationalTeamEngine';
 import { ensurePlayerCareerProfile } from './retirement';
 import { generateDoubleRoundRobin } from './schedule';
 import { createStarterSponsorContract } from './sponsors';
 import { DEFAULT_AUDIO_SETTINGS, normalizeAudioSettings } from './stadiumAudioLogic';
+import { ensureStockMarketState } from './stockMarketEngine';
 import { createDefaultClubTactics } from './tacticsEngine';
 import { createInitialYouthAcademy } from './youthAcademy';
 import type { AppLanguage, AudioSettings, CareerState, LeagueId, MatchSpeedSettings } from './types';
@@ -117,6 +126,15 @@ export function registerLifecycleSaveFlush(): () => void {
 }
 
 export function migrateCareerState(parsed: CareerState): CareerState {
+  // Backfill any newly added league clubs (e.g. PGPL & MLS) onto older saves
+  const allFreshClubs = buildAllClubs();
+  for (const [cid, freshClub] of Object.entries(allFreshClubs)) {
+    if (!parsed.clubs[cid]) {
+      parsed.clubs[cid] = freshClub;
+    }
+  }
+  parsed.clubs = ensureAllMlsClubsHaveConferencesAndDps(parsed.clubs);
+
   if (!parsed.hallOfFame || !parsed.retiredNumbers) {
     const seeded = buildInitialHallOfFameAndRetired(parsed.clubs);
     parsed.hallOfFame = parsed.hallOfFame ?? seeded.hallOfFame;
@@ -286,8 +304,13 @@ export function migrateCareerState(parsed: CareerState): CareerState {
       parsed.youthAcademy?.facilityLevel ?? 1
     );
   }
-  if (!parsed.dressingRoom && userClub) {
-    parsed.dressingRoom = buildDressingRoom(userClub);
+  if (userClub) {
+    parsed.dressingRoom = buildDressingRoom(
+      userClub,
+      parsed.dressingRoom,
+      parsed.season ?? 1,
+      parsed.matchday ?? 1
+    );
   }
 
   // Migrate Manager Identity, Contract, International Competitions & Global Awards seamlessly
@@ -345,6 +368,24 @@ export function migrateCareerState(parsed: CareerState): CareerState {
         parsed.leagueFixtures[lid] = generateDoubleRoundRobin(lClubs);
       }
     }
+  }
+
+  // Backfill 4 new expansion systems onto legacy saves
+  if (!Array.isArray(parsed.abroadPlayers) || parsed.abroadPlayers.length === 0) {
+    parsed.abroadPlayers = buildInitialAbroadPlayers();
+  }
+  if (!parsed.domesticCups || Object.keys(parsed.domesticCups).length < LEAGUES.length) {
+    parsed.domesticCups = {
+      ...createInitialDomesticCups(parsed.clubs, parsed.season ?? 1, parsed.userClubId),
+      ...(parsed.domesticCups ?? {}),
+    };
+  }
+  parsed.stockMarket = ensureStockMarketState(parsed);
+  if (!parsed.nationalTeam) {
+    parsed.nationalTeam = createInitialNationalTeamState();
+    const withNtOffers = generateNationalTeamJobOffers(parsed).state;
+    parsed.nationalTeam = withNtOffers.nationalTeam;
+    parsed.notifications = withNtOffers.notifications;
   }
 
   return parsed;

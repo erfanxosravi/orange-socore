@@ -2,10 +2,13 @@ import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
+  BarChart3,
   Briefcase,
   Building,
   Calendar,
   ChevronRight,
+  Crown,
+  Flag,
   GraduationCap,
   Heart,
   Ticket,
@@ -46,6 +49,8 @@ import {
 } from '../engine/managerEngine';
 import { computeStandings, formatMoney } from '../engine/season';
 import { createStarterSponsorContract, getSponsorBrand } from '../engine/sponsors';
+import { ensureStockMarketState, getOwnedMajorityClubs } from '../engine/stockMarketEngine';
+import { getNationalTeamDef } from '../engine/nationalTeamEngine';
 import { createInitialYouthAcademy } from '../engine/youthAcademy';
 import type {
   CareerState,
@@ -54,6 +59,7 @@ import type {
   TicketPriceTier,
 } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
+import type { NavTab } from './DashboardView';
 import { useLanguage } from './LanguageContext';
 
 const ClubGrowthView = lazy(() =>
@@ -128,6 +134,7 @@ interface ClubViewProps {
     desiredYears: number
   ) => { accepted: boolean; messageEn: string; messageFa: string };
   onRejectManagerOffer?: (offerId: string) => void;
+  onNavigateTab?: (tab: NavTab) => void;
 }
 
 const SECTION_TITLE_KEYS: Record<Exclude<ClubSection, 'hub'>, TranslationKey> = {
@@ -161,6 +168,7 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
   onAcceptManagerOffer,
   onNegotiateManagerOffer,
   onRejectManagerOffer,
+  onNavigateTab,
 }) => {
   const { lang, isRtl, t } = useLanguage();
   const [section, setSection] = useState<ClubSection>('hub');
@@ -255,6 +263,19 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
       ).length,
     [career.managerOffers]
   );
+  const market = useMemo(() => ensureStockMarketState(career), [career]);
+  const ownedClubsCount = useMemo(() => getOwnedMajorityClubs(career).length, [career]);
+  const holdingsCount = useMemo(
+    () => Object.values(market.stocks).filter((s) => s.userPct > 0).length,
+    [market.stocks]
+  );
+  const ntState = career.nationalTeam;
+  const activeNationDef = ntState?.activeNationCode
+    ? getNationalTeamDef(ntState.activeNationCode)
+    : null;
+  const pendingNtOffersCount = (ntState?.jobOffers ?? []).filter(
+    (o) => o.status === 'pending' || o.status === 'negotiated'
+  ).length;
   const chevronClass = `w-4 h-4 text-neutral-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`;
 
   const openSection = (next: ClubSection) => {
@@ -486,6 +507,95 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
               </span>
             </div>
           </section>
+
+          {/* Group 0: Ownership & National Team */}
+          {onNavigateTab && (
+            <section className="space-y-1.5">
+              <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                {t('club.groupExecutive')}
+              </h3>
+              <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('stock-market')}
+                  className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <BarChart3 className="w-4.5 h-4.5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm">{t('club.secStockMarket')}</div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                        {t('club.stockSummary', {
+                          capital: formatMoney(market.personalBalance),
+                          holdings: holdingsCount,
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className={chevronClass} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('owner-hub')}
+                  className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                      <Crown className="w-4.5 h-4.5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm flex items-center gap-2">
+                        <span>{t('club.secOwnerHub')}</span>
+                        {ownedClubsCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white font-mono-num text-[10px] font-bold">
+                            {ownedClubsCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                        {t('club.ownerSummary', { owned: ownedClubsCount })}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className={chevronClass} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab('national-team')}
+                  className="w-full min-h-[60px] px-4 py-3 flex items-center justify-between gap-3 text-start active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-9 h-9 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+                      <Flag className="w-4.5 h-4.5" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm flex items-center gap-2">
+                        <span>{t('club.secNationalTeam')}</span>
+                        {pendingNtOffersCount > 0 && !activeNationDef && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-sky-500 text-white font-mono-num text-[10px] font-bold">
+                            {pendingNtOffersCount}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                        {activeNationDef
+                          ? t('club.ntSummaryActive', {
+                              nation: lang === 'fa' ? activeNationDef.nameFa : activeNationDef.nameEn,
+                              conf: activeNationDef.confederation,
+                            })
+                          : t('club.ntSummaryOffers', { offers: pendingNtOffersCount })}
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className={chevronClass} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+          )}
 
           {/* Group 1: Commercial & Operations */}
           <section className="space-y-1.5">

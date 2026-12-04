@@ -22,7 +22,7 @@ import {
   type ManagerProfileInput,
 } from '../engine/managerEngine';
 import { formatMoney } from '../engine/season';
-import type { CareerState, ManagerAvatarId, ManagerJobOffer } from '../engine/types';
+import type { CareerState, ManagerJobOffer } from '../engine/types';
 import { useLanguage } from './LanguageContext';
 
 interface ManagerProfileViewProps {
@@ -55,7 +55,6 @@ export const ManagerProfileView: React.FC<ManagerProfileViewProps> = ({
   const [lastName, setLastName] = useState(manager.lastName);
   const [nationality, setNationality] = useState(manager.nationality);
   const [dateOfBirth, setDateOfBirth] = useState(manager.dateOfBirth ?? '');
-  const [avatarId, setAvatarId] = useState<ManagerAvatarId>(manager.avatarId);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
   const [contractFeedback, setContractFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -92,7 +91,6 @@ export const ManagerProfileView: React.FC<ManagerProfileViewProps> = ({
       lastName,
       nationality,
       dateOfBirth,
-      avatarId,
     });
     if (!res.ok) {
       setErrorMsg(res.error ?? t('mgr.nameRequired'));
@@ -147,8 +145,6 @@ export const ManagerProfileView: React.FC<ManagerProfileViewProps> = ({
                   <Globe className="w-3 h-3 text-orange-500" aria-hidden="true" />
                   {getManagerNationalityLabel(manager.nationality, lang)}
                 </span>
-                <span>·</span>
-                <span>{lang === 'fa' ? activeAvatar.labelFa : activeAvatar.labelEn}</span>
                 {manager.dateOfBirth && (
                   <>
                     <span>·</span>
@@ -166,7 +162,6 @@ export const ManagerProfileView: React.FC<ManagerProfileViewProps> = ({
               setLastName(manager.lastName);
               setNationality(manager.nationality);
               setDateOfBirth(manager.dateOfBirth ?? '');
-              setAvatarId(manager.avatarId);
               setErrorMsg(null);
               setEditing((prev) => !prev);
             }}
@@ -266,36 +261,6 @@ export const ManagerProfileView: React.FC<ManagerProfileViewProps> = ({
                 className="w-full h-11 px-3 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-sm focus:outline-none focus:ring-2 focus:ring-orange-500"
               />
             </label>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 block">
-              {t('mgr.appearance')}
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {MANAGER_AVATARS.map((av) => {
-                const active = avatarId === av.id;
-                return (
-                  <button
-                    key={av.id}
-                    type="button"
-                    onClick={() => setAvatarId(av.id)}
-                    className={`min-h-[46px] p-2.5 rounded-xl border text-start cursor-pointer transition-colors ${
-                      active
-                        ? 'border-orange-500 bg-orange-500/15'
-                        : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/50'
-                    }`}
-                  >
-                    <div className="text-xs font-semibold">
-                      {lang === 'fa' ? av.labelFa : av.labelEn}
-                    </div>
-                    <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-                      {lang === 'fa' ? av.descFa : av.descEn}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           <button

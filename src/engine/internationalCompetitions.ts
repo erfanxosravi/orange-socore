@@ -1179,6 +1179,12 @@ const SEEDED_COMPETITION_HISTORY: CompetitionHistoryRecord[] = [
   },
 ];
 
+function leagueConfederation(leagueId: LeagueId): ConfederationId {
+  if (leagueId === 'persian-gulf-pro-league') return 'AFC';
+  if (leagueId === 'mls') return 'CONCACAF';
+  return 'UEFA';
+}
+
 function clubToInternationalSummary(club: Club): InternationalClubSummary {
   const leagueDef = getLeagueDef(club.leagueId);
   const star =
@@ -1193,7 +1199,7 @@ function clubToInternationalSummary(club: Club): InternationalClubSummary {
     name: club.name,
     shortName: club.shortName,
     country: leagueDef.country,
-    confederation: 'UEFA',
+    confederation: leagueConfederation(club.leagueId),
     primaryColor: club.primaryColor,
     secondaryColor: club.secondaryColor,
     ovr: club.baseOvr,
@@ -1778,8 +1784,12 @@ function selectEuropeanQualifiers(
   uel: InternationalClubSummary[];
   uecl: InternationalClubSummary[];
 } {
+  const euroLeagues = LEAGUES.filter((l) => leagueConfederation(l.id) === 'UEFA');
+  const effectiveUserEuroLeague =
+    leagueConfederation(userLeagueId) === 'UEFA' ? userLeagueId : 'premier-league';
+
   const rankedByLeague = new Map<LeagueId, Club[]>();
-  for (const league of LEAGUES) {
+  for (const league of euroLeagues) {
     const lClubs = getClubsForLeague(clubs, league.id);
     if (league.id === userLeagueId && priorUserLeagueStandings && priorUserLeagueStandings.length > 0) {
       const rankMap = new Map(priorUserLeagueStandings.map((r) => [r.clubId, r.rank]));
@@ -1802,39 +1812,70 @@ function selectEuropeanQualifiers(
   };
 
   const used = new Set<string>();
-  const userLeagueOrdered = rankedByLeague.get(userLeagueId) ?? [];
+  const userLeagueOrdered = rankedByLeague.get(effectiveUserEuroLeague) ?? [];
 
-  // UCL: Top 2 from user's league + league champions & elite runners-up from the other 5 leagues (total 8)
+  // UCL: Top 2 from user's European league + champions & runners-up from the other 5 European leagues (total 8)
   const uclCandidates: Club[] = [
     ...userLeagueOrdered.slice(0, 2),
-    ...LEAGUES.filter((l) => l.id !== userLeagueId).flatMap((l) =>
+    ...euroLeagues.filter((l) => l.id !== effectiveUserEuroLeague).flatMap((l) =>
       (rankedByLeague.get(l.id) ?? []).slice(0, 1)
     ),
-    ...LEAGUES.filter((l) => l.id !== userLeagueId).flatMap((l) =>
+    ...euroLeagues.filter((l) => l.id !== effectiveUserEuroLeague).flatMap((l) =>
       (rankedByLeague.get(l.id) ?? []).slice(1, 2)
     ),
   ];
   const ucl = pickUnique(uclCandidates, used, 8);
 
-  // UEL: 3rd & 4th from user's league + 2nd/3rd from other leagues (total 8)
+  // UEL: 3rd & 4th from user's European league + 2nd/3rd from other European leagues (total 8)
   const uelCandidates: Club[] = [
     ...userLeagueOrdered.slice(2, 4),
-    ...LEAGUES.filter((l) => l.id !== userLeagueId).flatMap((l) =>
+    ...euroLeagues.filter((l) => l.id !== effectiveUserEuroLeague).flatMap((l) =>
       (rankedByLeague.get(l.id) ?? []).slice(1, 3)
     ),
   ];
   const uel = pickUnique(uelCandidates, used, 8);
 
-  // UECL: 5th & 6th from user's league + 4th/5th from other leagues (total 8)
+  // UECL: 5th & 6th from user's European league + 4th/5th from other European leagues (total 8)
   const ueclCandidates: Club[] = [
     ...userLeagueOrdered.slice(4, 6),
-    ...LEAGUES.filter((l) => l.id !== userLeagueId).flatMap((l) =>
+    ...euroLeagues.filter((l) => l.id !== effectiveUserEuroLeague).flatMap((l) =>
       (rankedByLeague.get(l.id) ?? []).slice(3, 5)
     ),
   ];
   const uecl = pickUnique(ueclCandidates, used, 8);
 
   return { ucl, uel, uecl };
+}
+
+function selectRegionalLeagueParticipants(
+  clubs: Record<string, Club>,
+  leagueId: LeagueId,
+  userLeagueId: LeagueId,
+  priorUserLeagueStandings: { clubId: string; rank: number }[] | undefined,
+  fallbackPool: InternationalClubSummary[],
+  excludedNames: Set<string>,
+  primarySlots: number,
+  secondarySlots: number
+): { primary: InternationalClubSummary[]; secondary: InternationalClubSummary[] } {
+  const domesticClubs = getClubsForLeague(clubs, leagueId);
+  if (leagueId === userLeagueId && priorUserLeagueStandings && priorUserLeagueStandings.length > 0) {
+    const rankMap = new Map(priorUserLeagueStandings.map((r) => [r.clubId, r.rank]));
+    domesticClubs.sort((a, b) => (rankMap.get(a.id) ?? 99) - (rankMap.get(b.id) ?? 99));
+  } else {
+    domesticClubs.sort((a, b) => b.baseOvr - a.baseOvr || b.budget - a.budget);
+  }
+
+  const domSummaries = domesticClubs.map(clubToInternationalSummary);
+  const domPrimary = domSummaries.slice(0, primarySlots);
+  const domSecondary = domSummaries.slice(primarySlots, primarySlots + secondarySlots);
+
+  const filteredFallback = fallbackPool.filter((c) => !excludedNames.has(c.name));
+  const primary = [...domPrimary, ...filteredFallback].slice(0, 8);
+  const usedInPrimary = new Set(primary.map((c) => c.id));
+  const remainingFallback = filteredFallback.filter((c) => !usedInPrimary.has(c.id));
+  const secondary = [...domSecondary, ...remainingFallback].slice(0, 8);
+
+  return { primary, secondary };
 }
 
 export function createInitialInternationalCompetitions(
@@ -1863,12 +1904,34 @@ export function createInitialInternationalCompetitions(
       ? uel[0]
       : clubToInternationalSummary(uelHolderClub);
 
-  const afcElite = GLOBAL_NON_UEFA_CLUBS.AFC.slice(0, 8);
-  const afcTwo = GLOBAL_NON_UEFA_CLUBS.AFC.slice(8, 16);
+  const afcSelection = selectRegionalLeagueParticipants(
+    clubs,
+    'persian-gulf-pro-league',
+    userLeagueId,
+    priorUserLeagueStandings,
+    GLOBAL_NON_UEFA_CLUBS.AFC,
+    new Set(['Persepolis FC', 'Sepahan SC', 'Esteghlal FC', 'Tractor SC']),
+    3,
+    2
+  );
+  const afcElite = afcSelection.primary;
+  const afcTwo = afcSelection.secondary;
+
   const libTeams = GLOBAL_NON_UEFA_CLUBS.CONMEBOL.slice(0, 8);
   const sudTeams = GLOBAL_NON_UEFA_CLUBS.CONMEBOL.slice(8, 16);
   const cafTeams = GLOBAL_NON_UEFA_CLUBS.CAF.slice(0, 8);
-  const cccTeams = GLOBAL_NON_UEFA_CLUBS.CONCACAF.slice(0, 8);
+
+  const concacafSelection = selectRegionalLeagueParticipants(
+    clubs,
+    'mls',
+    userLeagueId,
+    priorUserLeagueStandings,
+    GLOBAL_NON_UEFA_CLUBS.CONCACAF,
+    new Set(['Inter Miami CF', 'Columbus Crew', 'Los Angeles FC', 'LA Galaxy', 'Seattle Sounders FC']),
+    4,
+    0
+  );
+  const cccTeams = concacafSelection.primary;
 
   const editions: Record<InternationalCompetitionId, CompetitionEdition> = {
     ucl: buildStandardEdition('ucl', season, ucl, userClubId),

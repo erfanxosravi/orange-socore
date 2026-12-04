@@ -234,6 +234,20 @@ const HISTORICAL_RIVALRIES: HistoricalRivalrySeed[] = [
   { clubAId: 'fb', clubBId: 'bjk', name: 'Bosphorus Derby', nameFa: 'دربی بسفر', intensity: 95, clubAWins: 135, clubBWins: 128, draws: 97 },
   { clubAId: 'ts', clubBId: 'fb', name: 'Black Sea vs Istanbul', nameFa: 'نبرد ترابزون و فنرباغچه', intensity: 88, clubAWins: 44, clubBWins: 53, draws: 39 },
   { clubAId: 'ts', clubBId: 'riz', name: 'Black Sea Derby', nameFa: 'دربی دریای سیاه', intensity: 80, clubAWins: 30, clubBWins: 9, draws: 9 },
+
+  // Persian Gulf Pro League
+  { clubAId: 'prs', clubBId: 'est', name: 'Tehran Derby (Sorkhabi)', nameFa: 'دربی سرخابی پایتخت', intensity: 100, clubAWins: 29, clubBWins: 26, draws: 49 },
+  { clubAId: 'prs', clubBId: 'sep', name: 'El Clásico of Iran', nameFa: 'ال‌کلاسیکو فوتبال ایران', intensity: 93, clubAWins: 28, clubBWins: 25, draws: 30 },
+  { clubAId: 'sep', clubBId: 'zob', name: 'Isfahan Derby', nameFa: 'دربی اصفهان', intensity: 89, clubAWins: 32, clubBWins: 21, draws: 24 },
+  { clubAId: 'tra', clubBId: 'prs', name: 'Tabriz vs Tehran', nameFa: 'نبرد بزرگ تراکتور و پرسپولیس', intensity: 91, clubAWins: 16, clubBWins: 22, draws: 14 },
+  { clubAId: 'tra', clubBId: 'est', name: 'Red vs Blue Clash', nameFa: 'تقابل تراکتور و استقلال', intensity: 88, clubAWins: 18, clubBWins: 20, draws: 15 },
+
+  // Major League Soccer
+  { clubAId: 'lafc', clubBId: 'lag', name: 'El Tráfico (LA Derby)', nameFa: 'ال‌ترافیکو (دربی لس‌آنجلس)', intensity: 96, clubAWins: 10, clubBWins: 11, draws: 5 },
+  { clubAId: 'sea', clubBId: 'por', name: 'Cascadia Cup', nameFa: 'دربی کاسکیدیا', intensity: 94, clubAWins: 21, clubBWins: 20, draws: 11 },
+  { clubAId: 'clb', clubBId: 'cin', name: 'Hell Is Real Derby', nameFa: 'دربی اوهایو', intensity: 92, clubAWins: 10, clubBWins: 5, draws: 4 },
+  { clubAId: 'mia', clubBId: 'clb', name: 'Eastern Contenders', nameFa: 'نبرد مدعیان شرق MLS', intensity: 85, clubAWins: 4, clubBWins: 4, draws: 2 },
+  { clubAId: 'mia', clubBId: 'atl', name: 'Southern Showcase', nameFa: 'رقابت جنوب شرق آمریکا', intensity: 83, clubAWins: 6, clubBWins: 5, draws: 4 },
 ];
 
 export function buildInitialRivalries(clubs: Record<string, Club>): RivalryRecord[] {

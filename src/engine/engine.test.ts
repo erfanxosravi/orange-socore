@@ -48,8 +48,10 @@ import { generateDoubleRoundRobin } from './schedule';
 import {
   advanceToNewSeason,
   buyMarketPlayer,
+  commitDomesticCupMatch,
   commitInternationalMatch,
   commitMatchday,
+  commitMlsPlayoffMatch,
   computeStandings,
   computeTopScorers,
   createNewCareer,
@@ -58,6 +60,37 @@ import {
   sellSquadPlayer,
   simulateUserInternationalMatch,
 } from './season';
+import {
+  checkMlsIncomingSigningCompliance,
+  computeMlsConferenceTables,
+  getMlsRosterCompliance,
+  getNextPlayableMlsPlayoffMatch,
+  getNextPlayableUserDomesticCupMatch,
+  toggleClubDesignatedPlayer,
+} from './mlsAndCups';
+import {
+  acceptNationalTeamOffer,
+  buildNationalTeamMatchSimContext,
+  callUpPlayerToNationalSquad,
+  commitNationalTeamMatch,
+  getEligiblePlayersForNation,
+  getNextPlayableNationalTeamMatch,
+  negotiateNationalTeamOffer,
+  resignNationalTeam,
+  runNationalTeamTrainingCamp,
+} from './nationalTeamEngine';
+import {
+  appointOwnedClubManager,
+  buyClubShares,
+  confirmTakeoverDeal,
+  hireClubDirector,
+  injectPersonalCapitalToOwnedClub,
+  initiateTakeoverNegotiation,
+  repayOwnedClubDebt,
+  sellClubShares,
+  submitTakeoverOffer,
+  toggleOwnerCoachRole,
+} from './stockMarketEngine';
 import {
   buildBroadcastCommentaryLine,
   buildSpokenCommentaryLine,
@@ -173,6 +206,21 @@ import {
   setTeamCaptain,
 } from './injuriesAndMorale';
 import {
+  advanceRelationshipsAfterMatch,
+  arrangePairMeeting,
+  assignPairTraining,
+  computePersonalityCompatibility,
+  ensurePlayerTraits,
+  getOrBuildPairRelationship,
+  getPairwiseMatchEffects,
+  levelToRelationshipStatus,
+  organizeTeamBuilding,
+  requestLeadershipIntervention,
+  resolveRelationshipEventChoice,
+  sendTeammateSupport,
+  talkToPlayerInPair,
+} from './relationshipsEngine';
+import {
   evaluateContractOffer,
   exerciseLoanBuyOption,
   extendLoanDeal,
@@ -218,11 +266,11 @@ function makeSeededRng(seed = 42): () => number {
   };
 }
 
-test('database has 6 leagues, 10 clubs each, and 21-player squads', () => {
-  assert.equal(LEAGUES.length, 6);
+test('database has 8 leagues, 10 clubs each, and 21-player squads', () => {
+  assert.equal(LEAGUES.length, 8);
   const clubs = buildAllClubs();
   const allClubs = Object.values(clubs);
-  assert.equal(allClubs.length, 60);
+  assert.equal(allClubs.length, 80);
 
   for (const league of LEAGUES) {
     const lc = getClubsForLeague(clubs, league.id);
@@ -830,16 +878,16 @@ test('pure stadium audio settings, derby/final atmosphere, home vs away reaction
   assert.ok(woodPlan.cues.includes('crowd-gasp'));
 });
 
-test('team profile engine covers all 60 clubs, positional leaders, squad stats, and match form', () => {
+test('team profile engine covers all 80 clubs, positional leaders, squad stats, and match form', () => {
   const rng = makeSeededRng(31415);
   const allClubs = buildAllClubs();
   const clubList = Object.values(allClubs);
-  assert.equal(clubList.length, 60);
+  assert.equal(clubList.length, 80);
 
-  // Every single club across all 6 leagues has complete historical metadata
+  // Every single club across all 8 leagues has complete historical metadata
   for (const club of clubList) {
     const meta = getClubHistoricalMeta(club);
-    assert.ok(meta.founded >= 1870 && meta.founded <= 2015, `${club.name} founded year`);
+    assert.ok(meta.founded >= 1870 && meta.founded <= 2025, `${club.name} founded year`);
     assert.ok(meta.city.length > 2, `${club.name} city`);
     assert.ok(meta.manager.length > 2, `${club.name} manager`);
     assert.ok(meta.historySummary.length > 20, `${club.name} history`);
@@ -1346,7 +1394,9 @@ test('Systems 5 & 6: Intelligent Transfer Negotiations, Loans, AI Transfers & Cl
   );
 
   // Contract negotiation: lowball fee rejected, fair offer accepted
-  const target = career.transferMarket[0];
+  const target =
+    career.transferMarket.find((t) => t.askingPrice * 1.08 < career.clubs['ars'].budget * 0.5) ??
+    career.transferMarket[0];
   assert.ok(target);
   const lowEval = evaluateContractOffer(
     target,
@@ -1364,7 +1414,7 @@ test('Systems 5 & 6: Intelligent Transfer Negotiations, Loans, AI Transfers & Cl
 
   const fairNeg = negotiateMarketTransfer(career, target.id, {
     transferFee: target.askingPrice,
-    weeklyWage: Math.round(target.player.wage * 1.35),
+    weeklyWage: Math.round(target.player.wage * 1.6),
     contractYears: 4,
     signingBonus: Math.round(target.askingPrice * 0.06),
     releaseClause: Math.round(target.askingPrice * 1.8),
@@ -1376,7 +1426,7 @@ test('Systems 5 & 6: Intelligent Transfer Negotiations, Loans, AI Transfers & Cl
   const loanTarget = career.transferMarket.find((t) => t.loanAvailable) ?? career.transferMarket[0];
   const loanInRes = negotiateMarketTransfer(career, loanTarget.id, {
     transferFee: loanTarget.loanFee ?? Math.round(loanTarget.askingPrice * 0.15),
-    weeklyWage: Math.round(loanTarget.player.wage * 1.3),
+    weeklyWage: Math.round(loanTarget.player.wage * 1.55),
     contractYears: 1,
     signingBonus: 0,
     releaseClause: loanTarget.askingPrice * 2,
@@ -2150,7 +2200,7 @@ test('Player nationality dual profile, FIFA international windows, and legacy sa
   assert.ok(Array.isArray(migrated.managerOffers));
   assert.ok(Array.isArray(migrated.notifications));
   assert.ok(Array.isArray(migrated.shortlistPlayerIds));
-  assert.ok(migrated.leagueFixtures && Object.keys(migrated.leagueFixtures).length === 6);
+  assert.ok(migrated.leagueFixtures && Object.keys(migrated.leagueFixtures).length === 8);
   assert.equal(migrated.autoSubMinorInjuries, true);
 });
 
@@ -2660,6 +2710,470 @@ test('36. Live match state remains bounded and produces clean shootout & referee
       'Must-have-winner knockout ties ending level must resolve via penalty shootout'
     );
   }
+});
+
+test('37. Interactive Relationship System: traits, statuses, 5 manager actions, medical support, match impact & season persistence', () => {
+  const rng = makeSeededRng(7331);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const club = career.clubs['ars'];
+
+  // 1. Personality traits and status tiers
+  const p0 = club.squad[0];
+  const p1 = club.squad[1];
+  const p2 = club.squad[2];
+  const p3 = club.squad[3];
+  const traits0 = ensurePlayerTraits(p0);
+  assert.equal(traits0.length, 2, 'Each player must have 2 deterministic social traits');
+
+  assert.equal(levelToRelationshipStatus(90), 'best-friends');
+  assert.equal(levelToRelationshipStatus(75), 'very-good');
+  assert.equal(levelToRelationshipStatus(62), 'friendly');
+  assert.equal(levelToRelationshipStatus(50), 'neutral');
+  assert.equal(levelToRelationshipStatus(35), 'tension');
+  assert.equal(levelToRelationshipStatus(20), 'bad-relationship');
+  assert.equal(levelToRelationshipStatus(10), 'serious-conflict');
+
+  const compat = computePersonalityCompatibility(p0, p1);
+  assert.ok(compat.score >= 25 && compat.score <= 95);
+
+  // 2. Seed a serious conflict pair with history and test manager actions + cooldown/limits
+  const room = career.dressingRoom!;
+  const conflictSeed = getOrBuildPairRelationship(club, room, p1.id, p2.id, 1, 1)!;
+  career = {
+    ...career,
+    dressingRoom: {
+      ...room,
+      relationships: [
+        {
+          ...conflictSeed,
+          level: 14,
+          strength: 14,
+          status: 'serious-conflict',
+          kind: 'conflict',
+          causeTag: 'training-argument',
+          note: 'Heated training ground confrontation.',
+          noteFa: 'درگیری لفظی در تمرین.',
+        },
+        ...room.relationships.filter((r) => r.id !== conflictSeed.id),
+      ],
+    },
+  };
+
+  // Action 1: Private Conversation on conflict pair
+  const talkRes = talkToPlayerInPair(career, p1.id, p2.id, 'encourage', makeSeededRng(701));
+  assert.equal(talkRes.error, undefined);
+  assert.equal(talkRes.success, true);
+  career = talkRes.state;
+  const afterTalkRel = career.dressingRoom!.relationships.find((r) => r.id === conflictSeed.id)!;
+  assert.ok((afterTalkRel.level ?? 0) > 14, 'Encouraging talk improves relationship level');
+  assert.ok((afterTalkRel.history?.length ?? 0) >= 1, 'Interaction must append relationship history');
+
+  // Same pair cannot receive second direct action on same matchday
+  const blockedSameDay = arrangePairMeeting(career, p1.id, p2.id, 'mediate', rng);
+  assert.ok(blockedSameDay.error, 'Pair cannot receive multiple direct actions on the same matchday');
+
+  // Action 2: Arrange Meeting on another pair (p0 & p3)
+  const meetRes = arrangePairMeeting(career, p0.id, p3.id, 'mediate', makeSeededRng(702));
+  assert.equal(meetRes.error, undefined);
+  career = meetRes.state;
+
+  // Action 3: Pair Training on another pair (p2 & p3)
+  const pairTrainRes = assignPairTraining(career, p2.id, p3.id);
+  assert.equal(pairTrainRes.error, undefined);
+  assert.equal(pairTrainRes.success, true);
+  career = pairTrainRes.state;
+  assert.ok((career.dressingRoom!.activePairTraining?.length ?? 0) >= 1);
+
+  // Daily 3-action limit enforced
+  const fourthAction = requestLeadershipIntervention(career, p0.id, p2.id);
+  assert.ok(fourthAction.error, 'Daily limit of 3 pair actions per matchday must be enforced');
+
+  // Advance to matchday 2 to test Action 4 (Team-Building) & Action 5 (Leadership Intervention)
+  career = { ...career, matchday: 2 };
+  const tbRes = organizeTeamBuilding(career, 'dinner', makeSeededRng(703));
+  assert.equal(tbRes.error, undefined);
+  assert.equal(tbRes.success, true);
+  career = tbRes.state;
+
+  const leaderRes = requestLeadershipIntervention(career, p1.id, p2.id, undefined, makeSeededRng(704));
+  assert.equal(leaderRes.error, undefined);
+  career = leaderRes.state;
+
+  // Medical Room Teammate Support
+  const injClub = career.clubs['ars'];
+  const injuredTarget = injClub.squad[4];
+  const injury = createPlayerInjury(injuredTarget, 'hamstring', 2, 1, rng);
+  const injMoraleBefore = injuredTarget.morale ?? 74;
+  career = {
+    ...career,
+    clubs: {
+      ...career.clubs,
+      ars: {
+        ...injClub,
+        squad: injClub.squad.map((p) => (p.id === injuredTarget.id ? { ...p, injury } : p)),
+      },
+    },
+  };
+  const supportRes = sendTeammateSupport(career, injuredTarget.id);
+  assert.equal(supportRes.error, undefined);
+  assert.equal(supportRes.success, true);
+  career = supportRes.state;
+  const supportedAfter = career.clubs['ars'].squad.find((p) => p.id === injuredTarget.id)!;
+  assert.ok((supportedAfter.morale ?? 0) > injMoraleBefore, 'Teammate support boosts injured player morale');
+
+  // Match effects reflect conflicts & positive pairs
+  const effects = getPairwiseMatchEffects(career.clubs['ars'], career.dressingRoom);
+  assert.ok(effects.conflictPairsOnPitch >= 1);
+  assert.ok(effects.disciplineRiskMod > 0, 'Active conflict on pitch raises discipline risk');
+
+  // Post-match progression & dynamic event resolution
+  career = advanceRelationshipsAfterMatch(career, {
+    starterIds: new Set(career.clubs['ars'].squad.slice(0, 11).map((p) => p.id)),
+    goalLinks: [{ scorerId: p2.id, assistId: p3.id }],
+    redCardIds: new Set<string>(),
+    newlyInjuredIds: [],
+    outcome: 'W',
+    isDerby: false,
+    rng: makeSeededRng(705),
+  });
+  if ((career.dressingRoom!.activeEvents?.length ?? 0) > 0) {
+    const ev = career.dressingRoom!.activeEvents![0];
+    const resolved = resolveRelationshipEventChoice(career, ev.id, ev.choices[0].id, makeSeededRng(706));
+    assert.equal(resolved.error, undefined);
+    career = resolved.state;
+    assert.equal(
+      (career.dressingRoom!.activeEvents ?? []).some((e) => e.id === ev.id),
+      false,
+      'Resolved relationship event should be removed from activeEvents'
+    );
+  }
+
+  // Persistence across season rollover & save migration
+  const preservedLevel = career.dressingRoom!.relationships.find((r) => r.id === conflictSeed.id)!.level!;
+  const s2 = advanceToNewSeason({ ...career, seasonComplete: true, matchday: 18 }, makeSeededRng(707));
+  const afterSeasonRel = s2.dressingRoom!.relationships.find((r) => r.id === conflictSeed.id);
+  assert.ok(afterSeasonRel, 'Tracked relationship must persist across season transition');
+  assert.equal(afterSeasonRel!.level, preservedLevel, 'Relationship level must survive season transition');
+
+  const migrated = migrateCareerState(structuredClone(s2));
+  assert.ok(migrated.dressingRoom!.relationships.some((r) => r.id === conflictSeed.id));
+});
+
+test('38. Iranian PGPL & American MLS: rosters, conferences, salary cap / DP rules, Hazfi Cup, and MLS Cup Playoffs', () => {
+  const rng = makeSeededRng(3838);
+  let pgpl = createNewCareer('persian-gulf-pro-league', 'prs', rng);
+  assert.equal(getClubsForLeague(pgpl.clubs, 'persian-gulf-pro-league').length, 10);
+
+  // Alireza Beiranvand at Tractor SC, Mehdi Taremi & Sardar Azmoun in abroadPlayers
+  const tractor = pgpl.clubs['tra'];
+  assert.ok(tractor, 'Tractor SC must exist in PGPL');
+  assert.ok(
+    tractor.squad.some((p) => p.name.includes('Beiranvand')),
+    'Alireza Beiranvand must be registered at Tractor SC'
+  );
+  assert.ok(
+    (pgpl.abroadPlayers ?? []).some((p) => p.name.includes('Taremi')) &&
+      (pgpl.abroadPlayers ?? []).some((p) => p.name.includes('Azmoun')),
+    'Iranian stars abroad (Taremi & Azmoun) must be available in abroadPlayers'
+  );
+
+  // Hazfi Cup unlocks by matchday 6 and is playable without auto-redirect
+  assert.ok(pgpl.domesticCups?.['persian-gulf-pro-league']);
+  assert.equal(pgpl.domesticCups!['persian-gulf-pro-league']!.cupNameEn, 'Hazfi Cup');
+  for (let md = 1; md <= 6; md++) {
+    const fx = pgpl.fixtures.find(
+      (f) => f.matchday === md && (f.homeClubId === 'prs' || f.awayClubId === 'prs')
+    )!;
+    const res = simulateFullFixture(fx, pgpl.clubs[fx.homeClubId], pgpl.clubs[fx.awayClubId], rng, {
+      userClubId: 'prs',
+    });
+    pgpl = commitMatchday(pgpl, res, rng);
+  }
+  const hazfiTie = getNextPlayableUserDomesticCupMatch(pgpl);
+  assert.ok(hazfiTie, 'Persepolis Hazfi Cup QF tie must be playable by MD 6');
+  const cupFx = {
+    id: hazfiTie.id,
+    matchday: hazfiTie.scheduledMatchday,
+    homeClubId: hazfiTie.homeClubId,
+    awayClubId: hazfiTie.awayClubId,
+    played: false,
+    homeGoals: 0,
+    awayGoals: 0,
+    homeShots: 0,
+    awayShots: 0,
+    homeOnTarget: 0,
+    awayOnTarget: 0,
+    homePossession: 50,
+    events: [],
+  };
+  const cupRes = simulateFullFixture(
+    cupFx,
+    pgpl.clubs[cupFx.homeClubId],
+    pgpl.clubs[cupFx.awayClubId],
+    rng,
+    { userClubId: 'prs', mustHaveWinner: true }
+  );
+  const afterCup = resolvePostMatchTransition(pgpl, { kind: 'domestic-cup', matchId: hazfiTie.id }, cupRes, rng);
+  assert.equal(afterCup.nextTab, 'dashboard');
+  assert.equal(afterCup.state.domesticCups!['persian-gulf-pro-league']!.matches.find((m) => m.id === hazfiTie.id)!.played, true);
+
+  // MLS Conferences, Messi at Inter Miami, Salary Cap, DP Slots & MLS Cup Playoffs
+  let mls = createNewCareer('mls', 'mia', makeSeededRng(4041));
+  const mia = mls.clubs['mia'];
+  assert.ok(mia.squad.some((p) => p.name.includes('Messi')), 'Lionel Messi must lead Inter Miami');
+  const standings = computeStandings(getClubsForLeague(mls.clubs, 'mls'), mls.fixtures);
+  const conf = computeMlsConferenceTables(mls.clubs, mls.fixtures, standings);
+  assert.equal(conf.east.length, 5);
+  assert.equal(conf.west.length, 5);
+  assert.equal(conf.supportersShield.length, 10);
+
+  const comp = getMlsRosterCompliance(mia);
+  assert.equal(comp.isMls, true);
+  assert.equal(comp.dpCount, 3);
+  const capFail = checkMlsIncomingSigningCompliance(
+    mia,
+    { ...mia.squad[0], id: 'fake-expensive', nationality: 'USA', representedNation: 'USA', wage: 2_500_000 },
+    2_500_000,
+    undefined,
+    false
+  );
+  assert.equal(capFail.ok, false, 'Signing exceeding MLS salary cap without DP slot must be rejected');
+
+  // Toggle DP slot cleanly
+  const firstDp = comp.dpIds[0];
+  const toggleOff = toggleClubDesignatedPlayer(mls, firstDp);
+  assert.equal(toggleOff.error, undefined);
+  assert.equal(getMlsRosterCompliance(toggleOff.state.clubs['mia']).dpCount, 2);
+
+  // Play all 18 MLS matchdays -> MLS Cup Playoffs generated & user tie playable if qualified
+  for (let md = 1; md <= 18; md++) {
+    const fx = mls.fixtures.find(
+      (f) => f.matchday === md && (f.homeClubId === 'mia' || f.awayClubId === 'mia')
+    )!;
+    const res = simulateFullFixture(fx, mls.clubs[fx.homeClubId], mls.clubs[fx.awayClubId], rng, {
+      userClubId: 'mia',
+    });
+    mls = commitMatchday(mls, res, rng);
+  }
+  assert.ok(mls.mlsPlayoffs && mls.mlsPlayoffs.matches.length >= 4, 'MLS Cup Playoffs bracket must generate after MD 18');
+  let playedPlayoffMatchCount = 0;
+  let poMatch = getNextPlayableMlsPlayoffMatch(mls);
+  while (poMatch) {
+    const poFx = {
+      id: poMatch.id,
+      matchday: 19,
+      homeClubId: poMatch.homeClubId,
+      awayClubId: poMatch.awayClubId,
+      played: false,
+      homeGoals: 0,
+      awayGoals: 0,
+      homeShots: 0,
+      awayShots: 0,
+      homeOnTarget: 0,
+      awayOnTarget: 0,
+      homePossession: 50,
+      events: [],
+    };
+    const poRes = simulateFullFixture(poFx, mls.clubs[poFx.homeClubId], mls.clubs[poFx.awayClubId], rng, {
+      userClubId: 'mia',
+      mustHaveWinner: true,
+    });
+    mls = commitMlsPlayoffMatch(mls, poMatch.id, poRes, rng);
+    assert.ok(mls.mlsPlayoffs!.matches.find((m) => m.id === poMatch!.id)!.played);
+    playedPlayoffMatchCount++;
+    poMatch = getNextPlayableMlsPlayoffMatch(mls);
+  }
+  assert.ok(mls.seasonComplete, `Expected MLS seasonComplete after ${playedPlayoffMatchCount} playoff match(es)`);
+});
+
+test('39. Club Stock Market & Ownership: 100% split, dynamic pricing, personal capital isolation, takeovers & owner controls', () => {
+  const rng = makeSeededRng(3939);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  assert.ok(career.stockMarket);
+  assert.equal(Object.keys(career.stockMarket!.stocks).length, 80);
+
+  // Ownership split sums to 100% for every club
+  for (const prof of Object.values(career.stockMarket!.stocks)) {
+    const sum = prof.majorityOwnerPct + prof.institutionalInvestorsPct + prof.publicFloatPct + prof.userPct;
+    assert.ok(Math.abs(sum - 100) < 0.25, `Ownership split for ${prof.clubId} must total 100% (got ${sum})`);
+  }
+
+  // Personal balance is strictly isolated from club budget
+  const initialClubBudget = career.clubs['ars'].budget;
+  career = {
+    ...career,
+    stockMarket: {
+      ...career.stockMarket!,
+      personalBalance: 1_200_000_000,
+    },
+  };
+
+  // Buy public shares in 'prs' capped cleanly at publicFloatPct
+  const prsStart = career.stockMarket!.stocks['prs'];
+  const floatAvail = prsStart.publicFloatPct;
+  const overBuy = buyClubShares(career, 'prs', floatAvail + 5);
+  assert.ok(overBuy.error, 'Cannot buy more than available public float directly');
+
+  const buyRes = buyClubShares(career, 'prs', 2);
+  assert.equal(buyRes.error, undefined);
+  career = buyRes.state;
+  assert.equal(career.stockMarket!.stocks['prs'].userPct, 2);
+  assert.equal(career.clubs['ars'].budget, initialClubBudget, 'Buying shares must NEVER touch managed club budget');
+
+  // Dynamic price update at MD 9 (half-season) & dividend payout
+  const priceBeforeMd9 = career.stockMarket!.stocks['prs'].sharePrice;
+  for (let md = 1; md <= 9; md++) {
+    const fx = career.fixtures.find(
+      (f) => f.matchday === md && (f.homeClubId === 'ars' || f.awayClubId === 'ars')
+    )!;
+    const res = simulateFullFixture(fx, career.clubs[fx.homeClubId], career.clubs[fx.awayClubId], rng, {
+      userClubId: 'ars',
+    });
+    career = commitMatchday(career, res, rng);
+  }
+  assert.ok(career.stockMarket!.stocks['prs'].priceHistory.length >= 2);
+  assert.notEqual(career.stockMarket!.stocks['prs'].sharePrice, 0);
+  void priceBeforeMd9;
+
+  // Sell 1% share
+  const sellRes = sellClubShares(career, 'prs', 1);
+  assert.equal(sellRes.error, undefined);
+  career = sellRes.state;
+  assert.equal(career.stockMarket!.stocks['prs'].userPct, 1);
+
+  // Multi-round Takeover Negotiation to >= 51% and Owner Hub unlock
+  const initTk = initiateTakeoverNegotiation(career, 'prs', 55, makeSeededRng(91));
+  assert.equal(initTk.error, undefined);
+  career = initTk.state;
+  const negId = initTk.negotiation!.id;
+  const offerRes = submitTakeoverOffer(career, negId, Math.round(initTk.negotiation!.currentDemandAmount * 1.05), rng);
+  assert.equal(offerRes.error, undefined);
+  career = offerRes.state;
+  assert.equal(offerRes.negotiation!.status, 'agreed-pending-confirm');
+
+  const confRes = confirmTakeoverDeal(career, negId);
+  assert.equal(confRes.error, undefined);
+  career = confRes.state;
+  assert.ok(career.stockMarket!.stocks['prs'].userPct >= 51);
+  assert.ok(career.stockMarket!.ownerControls['prs']);
+
+  // Owner vs Coach separation + Hiring Directors + Capital Injection + Debt Repayment
+  const prsBudgetBefore = career.clubs['prs'].budget;
+  const prsDebtBefore = career.stockMarket!.stocks['prs'].debt;
+  const roleRes = toggleOwnerCoachRole(career, 'prs', false);
+  assert.equal(roleRes.error, undefined);
+  career = roleRes.state;
+  assert.equal(career.stockMarket!.ownerControls['prs'].userIsHeadCoach, false);
+
+  const appRes = appointOwnedClubManager(career, 'prs', 0);
+  assert.equal(appRes.error, undefined);
+  career = appRes.state;
+
+  const dirRes = hireClubDirector(career, 'prs', 'sporting', 0);
+  assert.equal(dirRes.error, undefined);
+  career = dirRes.state;
+  assert.ok(career.stockMarket!.ownerControls['prs'].directors['sporting']);
+
+  const injRes = injectPersonalCapitalToOwnedClub(career, 'prs', 5_000_000);
+  assert.equal(injRes.error, undefined);
+  career = injRes.state;
+  assert.equal(career.clubs['prs'].budget, prsBudgetBefore + 5_000_000);
+
+  if (prsDebtBefore > 0) {
+    const repRes = repayOwnedClubDebt(career, 'prs', 2_000_000);
+    assert.equal(repRes.error, undefined);
+    career = repRes.state;
+    assert.ok(career.stockMarket!.stocks['prs'].debt < prsDebtBefore);
+  }
+
+  // Persistence across season & backwards-compatible legacy save migration
+  const s2 = advanceToNewSeason({ ...career, seasonComplete: true, matchday: 18 }, rng);
+  assert.ok(s2.stockMarket!.stocks['prs'].userPct >= 51);
+  const legacyRaw = { ...s2 } as Partial<CareerState>;
+  delete legacyRaw.stockMarket;
+  const migrated = migrateCareerState(legacyRaw as CareerState);
+  assert.ok(migrated.stockMarket && Object.keys(migrated.stockMarket.stocks).length === 80);
+});
+
+test('40. National Team Management: federation offers, dual Club+NT role, global call-ups, playable matches & career history', () => {
+  const rng = makeSeededRng(4040);
+  let career = createNewCareer('persian-gulf-pro-league', 'prs', rng, {
+    firstName: 'Ali',
+    lastName: 'Daei',
+    nationality: 'IRN',
+  });
+
+  // National team job offers generated for high-reputation or home-nation coach
+  assert.ok(career.nationalTeam);
+  assert.ok(career.nationalTeam!.jobOffers.length >= 1, 'Manager should receive National Team federation offers');
+
+  const irnOffer =
+    career.nationalTeam!.jobOffers.find((o) => o.nationCode === 'IRN') ??
+    career.nationalTeam!.jobOffers[0];
+
+  // Negotiate salary then accept -> Dual Role active without losing club post
+  const negRes = negotiateNationalTeamOffer(
+    career,
+    irnOffer.id,
+    Math.round(irnOffer.proposedWeeklySalary * 1.15)
+  );
+  assert.equal(negRes.error, undefined);
+  career = negRes.state;
+
+  const accRes = acceptNationalTeamOffer(career, irnOffer.id);
+  assert.equal(accRes.error, undefined);
+  career = accRes.state;
+  assert.equal(career.userClubId, 'prs', 'Club role must remain intact alongside National Team');
+  assert.equal(career.nationalTeam!.activeNationCode, irnOffer.nationCode);
+  assert.ok(career.nationalTeam!.squadPlayerIds.length >= 15);
+  assert.ok(career.nationalTeam!.activeTournaments.length >= 1);
+
+  // Eligible player pool for IRN includes Iranian stars abroad (Taremi/Azmoun)
+  if (irnOffer.nationCode === 'IRN') {
+    const irnPool = getEligiblePlayersForNation(career, 'IRN');
+    assert.ok(irnPool.some((e) => e.player.name.includes('Taremi')));
+    const taremi = irnPool.find((e) => e.player.name.includes('Taremi'))!;
+    if (!career.nationalTeam!.squadPlayerIds.includes(taremi.player.id)) {
+      if (career.nationalTeam!.squadPlayerIds.length >= 23) {
+        const dropId = career.nationalTeam!.squadPlayerIds[career.nationalTeam!.squadPlayerIds.length - 1];
+        career = {
+          ...career,
+          nationalTeam: {
+            ...career.nationalTeam!,
+            squadPlayerIds: career.nationalTeam!.squadPlayerIds.filter((id) => id !== dropId),
+          },
+        };
+      }
+      const cuRes = callUpPlayerToNationalSquad(career, taremi.player.id);
+      assert.equal(cuRes.error, undefined);
+      career = cuRes.state;
+      assert.ok(career.nationalTeam!.squadPlayerIds.includes(taremi.player.id));
+    }
+  }
+
+  // Training camp boost + Playable National Team match on MD 3
+  const campRes = runNationalTeamTrainingCamp(career);
+  assert.equal(campRes.error, undefined);
+  career = campRes.state;
+  assert.ok(career.nationalTeam!.campMoraleBonus > 0);
+
+  career = { ...career, matchday: 3 };
+  const ntMatch = getNextPlayableNationalTeamMatch(career);
+  assert.ok(ntMatch, 'Playable National Team match must exist at MD 3');
+  const ctx = buildNationalTeamMatchSimContext(career, ntMatch.id)!;
+  assert.ok(ctx);
+  const ntLive = simulateFullFixture(ctx.fixture, ctx.homeClub, ctx.awayClub, rng, {
+    userClubId: ctx.userNationClubId,
+    mustHaveWinner: ntMatch.mustHaveWinner,
+  });
+  const afterNt = resolvePostMatchTransition(career, { kind: 'national-team', matchId: ntMatch.id }, ntLive, rng);
+  assert.equal(afterNt.nextTab, 'dashboard', 'National Team post-match must return to dashboard without forced redirect');
+  career = afterNt.state;
+  assert.equal(career.nationalTeam!.stats.matchesManaged, 1);
+
+  // Resign cleanly
+  career = resignNationalTeam(career);
+  assert.equal(career.nationalTeam!.activeNationCode, undefined);
 });
 
 

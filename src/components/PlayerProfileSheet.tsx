@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Award, Bookmark, Crown, Flag, Globe, Medal, Star, Trophy, X } from 'lucide-react';
 import { ensurePlayerAchievements } from '../engine/awardsEngine';
 import { ensurePlayerNationalityProfile, getCountryName } from '../engine/nationality';
+import { ensurePlayerTraits, SOCIAL_TRAIT_META } from '../engine/relationshipsEngine';
 import { formatMoney } from '../engine/season';
 import { getPlayerAvailabilityStatus } from '../engine/transferRequests';
 import type { Player } from '../engine/types';
@@ -126,6 +127,17 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
                 {t('player.availabilityStatus')}: {availLabel}
               </span>
             )}
+            {ensurePlayerTraits(enriched).map((traitId) => {
+              const tm = SOCIAL_TRAIT_META[traitId];
+              return (
+                <span
+                  key={traitId}
+                  className="px-2 py-1 rounded-lg bg-orange-500/10 text-[11px] font-semibold text-orange-700 dark:text-orange-300"
+                >
+                  {lang === 'fa' ? tm.labelFa : tm.labelEn}
+                </span>
+              );
+            })}
           </div>
           {onToggleShortlist && (
             <button

@@ -69,6 +69,10 @@ interface LiveMatchViewProps {
   rivalry?: RivalryRecord | null;
   homeChemistryBoost?: number;
   awayChemistryBoost?: number;
+  homePassingCoordBonus?: number;
+  awayPassingCoordBonus?: number;
+  homeDisciplineRiskMod?: number;
+  awayDisciplineRiskMod?: number;
   autoSubMinorInjuries?: boolean;
   mustHaveWinner?: boolean;
   aggregateHomeBase?: number;
@@ -103,6 +107,10 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
   rivalry = null,
   homeChemistryBoost = 0,
   awayChemistryBoost = 0,
+  homePassingCoordBonus = 0,
+  awayPassingCoordBonus = 0,
+  homeDisciplineRiskMod = 0,
+  awayDisciplineRiskMod = 0,
   autoSubMinorInjuries = false,
   mustHaveWinner = false,
   aggregateHomeBase,
@@ -144,6 +152,10 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
       rivalry,
       homeChemistryBoost,
       awayChemistryBoost,
+      homePassingCoordBonus,
+      awayPassingCoordBonus,
+      homeDisciplineRiskMod,
+      awayDisciplineRiskMod,
       autoSubMinorInjuries: autoSubMinor,
       mustHaveWinner,
       aggregateHomeBase,
@@ -155,6 +167,10 @@ const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
       rivalry,
       homeChemistryBoost,
       awayChemistryBoost,
+      homePassingCoordBonus,
+      awayPassingCoordBonus,
+      homeDisciplineRiskMod,
+      awayDisciplineRiskMod,
       autoSubMinor,
       mustHaveWinner,
       aggregateHomeBase,

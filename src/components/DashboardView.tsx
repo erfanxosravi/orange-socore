@@ -3,7 +3,10 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Building2,
   Calendar,
+  Crown,
+  Flag,
   Flame,
   Globe,
   Heart,
@@ -39,20 +42,41 @@ import {
   getManagerInitials,
   MANAGER_AVATARS,
 } from '../engine/managerEngine';
+import {
+  DOMESTIC_CUP_META,
+  getNextPlayableMlsPlayoffMatch,
+  getNextPlayableUserDomesticCupMatch,
+} from '../engine/mlsAndCups';
+import {
+  getNationalTeamDef,
+  getNextPlayableNationalTeamMatch,
+} from '../engine/nationalTeamEngine';
 import { computeStandings, computeTopScorers, formatMoney } from '../engine/season';
+import { ensureStockMarketState, getOwnedMajorityClubs } from '../engine/stockMarketEngine';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 import { NationalityBadge } from './NationalityBadge';
 
-export type NavTab = 'dashboard' | 'tactics' | 'league' | 'transfers' | 'club';
-export type LeagueSubTab = 'table' | 'fixtures' | 'scorers' | 'international' | 'awards';
+export type NavTab =
+  | 'dashboard'
+  | 'tactics'
+  | 'league'
+  | 'transfers'
+  | 'club'
+  | 'stock-market'
+  | 'owner-hub'
+  | 'national-team';
+export type LeagueSubTab = 'table' | 'fixtures' | 'cup' | 'scorers' | 'international' | 'awards';
 
 interface DashboardViewProps {
   career: CareerState;
   onNavigate: (tab: NavTab, leagueSub?: LeagueSubTab) => void;
   onPlayNextMatch: () => void;
   onPlayInternationalMatch?: (matchId: string) => void;
+  onPlayMlsPlayoffMatch?: (matchId: string) => void;
+  onPlayDomesticCupMatch?: (matchId: string) => void;
+  onPlayNationalMatch?: (matchId: string) => void;
   onOpenSeasonEnd: () => void;
 }
 
@@ -71,6 +95,9 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
   onNavigate,
   onPlayNextMatch,
   onPlayInternationalMatch,
+  onPlayMlsPlayoffMatch,
+  onPlayDomesticCupMatch,
+  onPlayNationalMatch,
   onOpenSeasonEnd,
 }) => {
   const { lang, isRtl, t } = useLanguage();
@@ -163,7 +190,9 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
     lang
   );
 
-  const userEuroEdition = (['ucl', 'uel', 'uecl'] as const)
+  const userEuroEdition = (
+    ['ucl', 'uel', 'uecl', 'acle', 'acl2', 'concacaf-cc', 'libertadores', 'sudamericana', 'caf-cl'] as const
+  )
     .map((id) => career.internationalCompetitions?.editions[id])
     .find((ed) => ed?.userParticipating);
   const userEuroDef = userEuroEdition
@@ -176,6 +205,35 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
   const nextScheduledIntl = useMemo(
     () => getUpcomingUserInternationalMatches(career)[0] ?? null,
     [career]
+  );
+  const nextPlayablePlayoff = useMemo(
+    () => getNextPlayableMlsPlayoffMatch(career),
+    [career]
+  );
+  const nextPlayableCup = useMemo(
+    () => getNextPlayableUserDomesticCupMatch(career),
+    [career]
+  );
+  const nextPlayableNt = useMemo(
+    () => getNextPlayableNationalTeamMatch(career),
+    [career]
+  );
+  const stockMarket = useMemo(() => ensureStockMarketState(career), [career]);
+  const ownedClubs = useMemo(() => getOwnedMajorityClubs(career), [career]);
+  const userOwnerCtrl = stockMarket.ownerControls[userClub.id];
+  const holdingsCount = useMemo(
+    () => Object.values(stockMarket.stocks).filter((s) => s.userPct > 0).length,
+    [stockMarket.stocks]
+  );
+  const ntState = career.nationalTeam;
+  const activeNationDef = ntState?.activeNationCode
+    ? getNationalTeamDef(ntState.activeNationCode)
+    : null;
+  const ntOfferCount = useMemo(
+    () =>
+      (ntState?.jobOffers ?? []).filter((o) => o.status === 'pending' || o.status === 'negotiated')
+        .length,
+    [ntState?.jobOffers]
   );
   const latestAwardNews = career.globalAwards?.news?.[0] ?? null;
 
@@ -238,8 +296,40 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
     onNavigate,
   ]);
 
-  // Unified single Next Match Hero resolution (international tie takes priority when playable now)
+  // Unified single Next Match Hero resolution
   const heroMatch = useMemo(() => {
+    if (nextPlayablePlayoff && onPlayMlsPlayoffMatch) {
+      const hClub = career.clubs[nextPlayablePlayoff.homeClubId];
+      const aClub = career.clubs[nextPlayablePlayoff.awayClubId];
+      if (hClub && aClub) {
+        const stageLabel =
+          nextPlayablePlayoff.stage === 'mls-cup-final'
+            ? t('cup.stageFinal')
+            : nextPlayablePlayoff.stage === 'conference-finals'
+              ? t('cup.stageSf')
+              : t('cup.stageQf');
+        return {
+          kind: 'playoff' as const,
+          kicker: `MLS Cup Playoffs · ${stageLabel}`,
+          chipLabel: stageLabel,
+          isHighlightChip: true,
+          stadium: hClub.stadium,
+          homeName: hClub.name,
+          homeShort: hClub.shortName,
+          homePrimary: hClub.primaryColor,
+          homeSecondary: hClub.secondaryColor,
+          homeStrength: getTeamLineRatings(hClub).overall,
+          awayName: aClub.name,
+          awayShort: aClub.shortName,
+          awayPrimary: aClub.primaryColor,
+          awaySecondary: aClub.secondaryColor,
+          awayStrength: getTeamLineRatings(aClub).overall,
+          ctaLabel: t('cup.playPlayoff'),
+          onKickOff: () => onPlayMlsPlayoffMatch(nextPlayablePlayoff.id),
+        };
+      }
+    }
+
     if (nextPlayableIntl && onPlayInternationalMatch) {
       const m = nextPlayableIntl.match;
       const hClub = career.clubs[m.homeClubId];
@@ -308,14 +398,76 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
       };
     }
 
+    if (nextPlayableCup && onPlayDomesticCupMatch) {
+      const hClub = career.clubs[nextPlayableCup.homeClubId];
+      const aClub = career.clubs[nextPlayableCup.awayClubId];
+      if (hClub && aClub) {
+        const cupMeta = DOMESTIC_CUP_META[career.leagueId];
+        const cupName = lang === 'fa' ? cupMeta.nameFa : cupMeta.nameEn;
+        const stageLabel =
+          nextPlayableCup.stage === 'final'
+            ? t('cup.stageFinal')
+            : nextPlayableCup.stage === 'semi-finals'
+              ? t('cup.stageSf')
+              : t('cup.stageQf');
+        return {
+          kind: 'cup' as const,
+          kicker: `${cupName} · ${stageLabel}`,
+          chipLabel: cupName,
+          isHighlightChip: true,
+          stadium: hClub.stadium,
+          homeName: hClub.name,
+          homeShort: hClub.shortName,
+          homePrimary: hClub.primaryColor,
+          homeSecondary: hClub.secondaryColor,
+          homeStrength: getTeamLineRatings(hClub).overall,
+          awayName: aClub.name,
+          awayShort: aClub.shortName,
+          awayPrimary: aClub.primaryColor,
+          awaySecondary: aClub.secondaryColor,
+          awayStrength: getTeamLineRatings(aClub).overall,
+          ctaLabel: t('cup.playMatch'),
+          onKickOff: () => onPlayDomesticCupMatch(nextPlayableCup.id),
+        };
+      }
+    }
+
+    if (nextPlayableNt && onPlayNationalMatch) {
+      const hNat = getNationalTeamDef(nextPlayableNt.homeCode);
+      const aNat = getNationalTeamDef(nextPlayableNt.awayCode);
+      const compName = lang === 'fa' ? nextPlayableNt.competitionNameFa : nextPlayableNt.competitionNameEn;
+      return {
+        kind: 'national' as const,
+        kicker: compName,
+        chipLabel: nextPlayableNt.stage,
+        isHighlightChip: true,
+        stadium: `${hNat.nameEn} National Stadium`,
+        homeName: lang === 'fa' ? hNat.nameFa : hNat.nameEn,
+        homeShort: hNat.code,
+        homePrimary: hNat.primaryColor,
+        homeSecondary: hNat.secondaryColor,
+        homeStrength: hNat.baseStrength,
+        awayName: lang === 'fa' ? aNat.nameFa : aNat.nameEn,
+        awayShort: aNat.code,
+        awayPrimary: aNat.primaryColor,
+        awaySecondary: aNat.secondaryColor,
+        awayStrength: aNat.baseStrength,
+        ctaLabel: t('dash.kickOffShort'),
+        onKickOff: () => onPlayNationalMatch(nextPlayableNt.id),
+      };
+    }
+
     return null;
   }, [
+    nextPlayablePlayoff,
+    onPlayMlsPlayoffMatch,
     nextPlayableIntl,
     onPlayInternationalMatch,
     career.clubs,
     career.seasonComplete,
     career.season,
     career.matchday,
+    career.leagueId,
     nextFixture,
     domHomeClub,
     domAwayClub,
@@ -325,6 +477,10 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
     lang,
     t,
     onPlayNextMatch,
+    nextPlayableCup,
+    onPlayDomesticCupMatch,
+    nextPlayableNt,
+    onPlayNationalMatch,
   ]);
 
   const strengthHomePct = heroMatch
@@ -502,10 +658,74 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                 <span>{heroMatch.ctaLabel}</span>
               </button>
+
+              {userOwnerCtrl && !userOwnerCtrl.userIsHeadCoach && (
+                <div className="pt-0.5 flex items-center justify-center gap-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                  <Crown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('dash.ownerModeBadge', { coach: userOwnerCtrl.aiManagerName })}</span>
+                </div>
+              )}
             </div>
           </>
         ) : null}
       </section>
+
+      {/* Secondary Playable Fixtures (Domestic Cup / National Team) */}
+      {((nextPlayableCup && onPlayDomesticCupMatch && heroMatch?.kind !== 'cup') ||
+        (nextPlayableNt && onPlayNationalMatch && heroMatch?.kind !== 'national')) && (
+        <div className="space-y-2">
+          {nextPlayableCup && onPlayDomesticCupMatch && heroMatch?.kind !== 'cup' && (
+            <div className="px-3.5 py-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/8 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Trophy className="w-4 h-4 text-amber-500 shrink-0" aria-hidden="true" />
+                <span className="text-xs font-semibold truncate">
+                  {t('dash.secondaryCupAlert', {
+                    comp:
+                      lang === 'fa'
+                        ? DOMESTIC_CUP_META[career.leagueId].nameFa
+                        : DOMESTIC_CUP_META[career.leagueId].nameEn,
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPlayDomesticCupMatch(nextPlayableCup.id)}
+                className="min-h-[34px] px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                {t('cup.playMatch')}
+              </button>
+            </div>
+          )}
+
+          {nextPlayableNt && onPlayNationalMatch && heroMatch?.kind !== 'national' && (
+            <div className="px-3.5 py-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/8 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Flag className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
+                <span className="text-xs font-semibold truncate">
+                  {t('dash.secondaryNtAlert', {
+                    comp:
+                      lang === 'fa'
+                        ? nextPlayableNt.competitionNameFa
+                        : nextPlayableNt.competitionNameEn,
+                    nation: activeNationDef
+                      ? lang === 'fa'
+                        ? activeNationDef.nameFa
+                        : activeNationDef.nameEn
+                      : nextPlayableNt.homeCode,
+                  })}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPlayNationalMatch(nextPlayableNt.id)}
+                className="min-h-[34px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 cursor-pointer"
+              >
+                {t('dash.kickOffShort')}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 2. Compact 3-Column Club Statistics Bar */}
       <section
@@ -929,6 +1149,51 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
                   ? latestAwardNews.headlineFa
                   : latestAwardNews.headline
                 : t('dash.awardsRaceLive')}
+            </div>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={() => onNavigate('stock-market')}
+            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 text-start hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer space-y-1"
+          >
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center justify-between gap-1">
+              <span className="truncate">{t('dash.investorHub')}</span>
+              <Building2 className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+            </div>
+            <div className="font-semibold text-xs text-neutral-900 dark:text-white truncate ltr-nums">
+              {t('dash.personalCapital', { amount: formatMoney(stockMarket.personalBalance) })}
+            </div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+              {t('dash.holdingsSummary', { count: holdingsCount, owned: ownedClubs.length })}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('national-team')}
+            className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 text-start hover:bg-neutral-50 dark:hover:bg-neutral-800/50 transition-colors cursor-pointer space-y-1"
+          >
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center justify-between gap-1">
+              <span className="truncate">{t('dash.ntCardTitle')}</span>
+              <Flag className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+            </div>
+            <div className="font-semibold text-xs text-neutral-900 dark:text-white truncate">
+              {activeNationDef
+                ? lang === 'fa'
+                  ? activeNationDef.nameFa
+                  : activeNationDef.nameEn
+                : t('dash.ntOpenHub')}
+            </div>
+            <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+              {activeNationDef
+                ? t('dash.ntActiveSummary', {
+                    nation: activeNationDef.code,
+                    rank: activeNationDef.worldRanking,
+                  })
+                : t('dash.ntOffersSummary', { count: ntOfferCount })}
             </div>
           </button>
         </div>

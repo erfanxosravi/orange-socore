@@ -51,6 +51,15 @@ const TacticsView = lazy(() =>
 const TransfersView = lazy(() =>
   import('./components/TransfersView').then((m) => ({ default: m.TransfersView }))
 );
+const StockMarketView = lazy(() =>
+  import('./components/StockMarketView').then((m) => ({ default: m.StockMarketView }))
+);
+const ClubOwnerView = lazy(() =>
+  import('./components/ClubOwnerView').then((m) => ({ default: m.ClubOwnerView }))
+);
+const NationalTeamView = lazy(() =>
+  import('./components/NationalTeamView').then((m) => ({ default: m.NationalTeamView }))
+);
 import { stadiumAudio } from './engine/audioEngine';
 import { upgradeTrainingFacility } from './engine/clubGrowth';
 import {
@@ -69,6 +78,17 @@ import {
   buildInternationalMatchSimContext,
   getNextPlayableUserInternationalMatch,
 } from './engine/internationalCompetitions';
+import {
+  arrangePairMeeting,
+  assignPairTraining,
+  getPairwiseMatchEffects,
+  organizeTeamBuilding,
+  requestLeadershipIntervention,
+  resolveRelationshipEventChoice,
+  sendTeammateSupport,
+  talkToPlayerInPair,
+  type RelationshipActionResult,
+} from './engine/relationshipsEngine';
 import {
   acceptManagerJobOffer,
   extendManagerContract,
@@ -128,13 +148,48 @@ import {
   scoutYouthRegion,
   upgradeYouthAcademy,
 } from './engine/youthAcademy';
+import {
+  toggleClubDesignatedPlayer,
+} from './engine/mlsAndCups';
+import {
+  acceptNationalTeamOffer,
+  buildNationalTeamMatchSimContext,
+  callUpPlayerToNationalSquad,
+  negotiateNationalTeamOffer,
+  rejectNationalTeamOffer,
+  removePlayerFromNationalSquad,
+  resignNationalTeam,
+  runNationalTeamTrainingCamp,
+  scheduleNationalTeamFriendly,
+  swapNationalSquadPlayers,
+  updateNationalTeamTactics,
+} from './engine/nationalTeamEngine';
+import {
+  appointOwnedClubManager,
+  buyClubShares,
+  confirmTakeoverDeal,
+  dismissClubDirector,
+  dismissOwnedClubManager,
+  hireClubDirector,
+  injectPersonalCapitalToOwnedClub,
+  initiateTakeoverNegotiation,
+  repayOwnedClubDebt,
+  sellClubShares,
+  setOwnedClubDirectionAndBudget,
+  submitTakeoverOffer,
+  toggleOwnerCoachRole,
+  withdrawTakeoverNegotiation,
+} from './engine/stockMarketEngine';
 import type {
   AppLanguage,
   AudioSettings,
   CareerState,
   Club,
+  ClubDirectorRole,
+  ClubStrategicDirection,
   ContractOffer,
   DefensiveLineLevel,
+  Fixture,
   FormationId,
   LeagueId,
   LiveMatchState,
@@ -146,6 +201,7 @@ import type {
   ScoutingRegion,
   SponsorId,
   TacticalStyle,
+  TeamBuildingActivityId,
   TeamWidthOption,
   TicketPriceTier,
   TrainingIntensity,
@@ -154,7 +210,10 @@ import type {
 
 type ActiveLiveMatchTarget =
   | { kind: 'domestic' }
-  | { kind: 'international'; matchId: string };
+  | { kind: 'international'; matchId: string }
+  | { kind: 'mls-playoff'; matchId: string }
+  | { kind: 'domestic-cup'; matchId: string }
+  | { kind: 'national-team'; matchId: string };
 
 const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ className?: string }> }[] = [
   { id: 'dashboard', labelKey: 'nav.home', icon: Home },
@@ -305,6 +364,9 @@ export default function App() {
       void import('./components/TransfersView');
       void import('./components/ClubView');
       void import('./components/LiveMatchView');
+      void import('./components/StockMarketView');
+      void import('./components/ClubOwnerView');
+      void import('./components/NationalTeamView');
     }, perfBudget.idlePreloadDelayMs);
   }, [Boolean(career), perfBudget.idlePreloadDelayMs]);
 
@@ -444,6 +506,27 @@ export default function App() {
   const handlePlayInternationalMatch = (matchId: string) => {
     setShowSeasonEnd(false);
     setLiveMatchTarget({ kind: 'international', matchId });
+    setInLiveMatch(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handlePlayMlsPlayoffMatch = (matchId: string) => {
+    setShowSeasonEnd(false);
+    setLiveMatchTarget({ kind: 'mls-playoff', matchId });
+    setInLiveMatch(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handlePlayDomesticCupMatch = (matchId: string) => {
+    setShowSeasonEnd(false);
+    setLiveMatchTarget({ kind: 'domestic-cup', matchId });
+    setInLiveMatch(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handlePlayNationalMatch = (matchId: string) => {
+    setShowSeasonEnd(false);
+    setLiveMatchTarget({ kind: 'national-team', matchId });
     setInLiveMatch(true);
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
@@ -709,6 +792,78 @@ export default function App() {
     setCareer((prev) => (prev ? setTeamCaptain(prev, playerId) : prev));
   };
 
+  const applyRelResult = (res: RelationshipActionResult): RelationshipActionResult => {
+    if (!res.error) setCareer(res.state);
+    return res;
+  };
+
+  const handleTalkToPlayerInPair = (
+    targetId: string,
+    partnerId: string,
+    tone: 'encourage' | 'advice' | 'firm'
+  ): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(talkToPlayerInPair(career, targetId, partnerId, tone));
+  };
+
+  const handleArrangePairMeeting = (
+    playerAId: string,
+    playerBId: string,
+    approach: 'mediate' | 'clear-air' | 'compromise'
+  ): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(arrangePairMeeting(career, playerAId, playerBId, approach));
+  };
+
+  const handleOrganizeTeamBuilding = (activityId: TeamBuildingActivityId): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(organizeTeamBuilding(career, activityId));
+  };
+
+  const handleAssignPairTraining = (
+    playerAId: string,
+    playerBId: string
+  ): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(assignPairTraining(career, playerAId, playerBId));
+  };
+
+  const handleRequestLeadershipIntervention = (
+    playerAId: string,
+    playerBId: string,
+    leaderId?: string
+  ): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(requestLeadershipIntervention(career, playerAId, playerBId, leaderId));
+  };
+
+  const handleResolveRelationshipEvent = (
+    eventId: string,
+    choiceId: string
+  ): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(resolveRelationshipEventChoice(career, eventId, choiceId));
+  };
+
+  const handleSupportInjuredPlayer = (playerId: string): RelationshipActionResult => {
+    if (!career) {
+      return { state: {} as CareerState, success: false, messageEn: 'No active career.', messageFa: 'کریر فعالی نیست.', error: 'No active career.' };
+    }
+    return applyRelResult(sendTeammateSupport(career, playerId));
+  };
+
   const handleUpgradeTraining = (): string | undefined => {
     if (!career) return 'No active career.';
     const res = upgradeTrainingFacility(career);
@@ -814,6 +969,191 @@ export default function App() {
     };
   };
 
+  const handleToggleDesignatedPlayer = (playerId: string): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = toggleClubDesignatedPlayer(career, playerId);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  // Stock Market & Club Ownership handlers
+  const handleBuyShares = (clubId: string, pct: number): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = buyClubShares(career, clubId, pct);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleSellShares = (clubId: string, pct: number): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = sellClubShares(career, clubId, pct);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleInitiateTakeover = (clubId: string, targetPct?: number): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = initiateTakeoverNegotiation(career, clubId, targetPct);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleSubmitTakeoverOffer = (
+    takeoverId: string,
+    offerAmount: number
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = submitTakeoverOffer(career, takeoverId, offerAmount);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleConfirmTakeover = (takeoverId: string): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = confirmTakeoverDeal(career, takeoverId);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleWithdrawTakeover = (takeoverId: string) => {
+    setCareer((prev) => (prev ? withdrawTakeoverNegotiation(prev, takeoverId) : prev));
+  };
+
+  const handleAppointOwnedCoach = (clubId: string, candidateIndex: number): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = appointOwnedClubManager(career, clubId, candidateIndex);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleToggleOwnedCoachRole = (
+    clubId: string,
+    actAsHeadCoach: boolean
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = toggleOwnerCoachRole(career, clubId, actAsHeadCoach);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleDismissOwnedCoach = (clubId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = dismissOwnedClubManager(career, clubId);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleHireClubDirector = (
+    clubId: string,
+    role: ClubDirectorRole,
+    candidateIndex: number
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = hireClubDirector(career, clubId, role, candidateIndex);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleDismissClubDirector = (
+    clubId: string,
+    role: ClubDirectorRole
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = dismissClubDirector(career, clubId, role);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleSetOwnedStrategy = (
+    clubId: string,
+    direction: ClubStrategicDirection,
+    approvedPct: number
+  ): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = setOwnedClubDirectionAndBudget(career, clubId, direction, approvedPct);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleInjectOwnedCapital = (clubId: string, amount: number): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = injectPersonalCapitalToOwnedClub(career, clubId, amount);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleRepayOwnedDebt = (clubId: string, amount: number): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = repayOwnedClubDebt(career, clubId, amount);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  // National Team handlers
+  const handleAcceptNtOffer = (offerId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = acceptNationalTeamOffer(career, offerId);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleNegotiateNtOffer = (offerId: string, salary: number): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = negotiateNationalTeamOffer(career, offerId, salary);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleRejectNtOffer = (offerId: string) => {
+    setCareer((prev) => (prev ? rejectNationalTeamOffer(prev, offerId) : prev));
+  };
+
+  const handleResignNt = () => {
+    setCareer((prev) => (prev ? resignNationalTeam(prev) : prev));
+  };
+
+  const handleCallUpNtPlayer = (playerId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = callUpPlayerToNationalSquad(career, playerId);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleRemoveNtPlayer = (playerId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = removePlayerFromNationalSquad(career, playerId);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleSwapNtPlayers = (indexA: number, indexB: number) => {
+    setCareer((prev) => (prev ? swapNationalSquadPlayers(prev, indexA, indexB) : prev));
+  };
+
+  const handleUpdateNtTactics = (
+    formation: FormationId,
+    mentality: Mentality,
+    style: TacticalStyle
+  ) => {
+    setCareer((prev) =>
+      prev ? updateNationalTeamTactics(prev, formation, mentality, style) : prev
+    );
+  };
+
+  const handleRunNtCamp = (): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = runNationalTeamTrainingCamp(career);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
+  const handleScheduleNtFriendly = (opponentCode: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = scheduleNationalTeamFriendly(career, opponentCode);
+    if (!res.error) setCareer(res.state);
+    return { error: res.error };
+  };
+
   if (needsLanguagePick) {
     return (
       <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
@@ -866,9 +1206,10 @@ export default function App() {
     ? findRivalry(career.rivalries ?? [], nextFixture.homeClubId, nextFixture.awayClubId)
     : null;
   const nextPlayableIntlMatch = getNextPlayableUserInternationalMatch(career);
-  const userChemBoost = career.dressingRoom?.chemistryBoost ?? 0;
+  const userRelEffects = getPairwiseMatchEffects(userClub, career.dressingRoom);
+  const userChemBoost = userRelEffects.chemistryMod;
 
-  // Build active LiveMatchView props (domestic OR continental)
+  // Build active LiveMatchView props (domestic, continental, MLS playoffs, domestic cup, or national team)
   let intlMatchProps: ReturnType<typeof buildInternationalMatchSimContext> = null;
   if (inLiveMatch && liveMatchTarget.kind === 'international' && career.internationalCompetitions) {
     for (const ed of Object.values(career.internationalCompetitions.editions)) {
@@ -884,6 +1225,142 @@ export default function App() {
         );
         break;
       }
+    }
+  }
+
+  let specialMatchProps: {
+    fixture: Fixture;
+    homeClub: Club;
+    awayClub: Club;
+    simUserClubId: string;
+    isClubMatch: boolean;
+    mustHaveWinner: boolean;
+    competitionContext: NonNullable<LiveMatchState['competitionContext']>;
+    rivalry: ReturnType<typeof findRivalry>;
+  } | null = null;
+
+  if (inLiveMatch && liveMatchTarget.kind === 'mls-playoff' && career.mlsPlayoffs) {
+    const m = career.mlsPlayoffs.matches.find((item) => item.id === liveMatchTarget.matchId);
+    const homeClub = m ? career.clubs[m.homeClubId] : undefined;
+    const awayClub = m ? career.clubs[m.awayClubId] : undefined;
+    if (m && homeClub && awayClub) {
+      const stage =
+        m.stage === 'mls-cup-final'
+          ? 'final'
+          : m.stage === 'conference-finals'
+            ? 'semi-finals'
+            : 'quarter-finals';
+      specialMatchProps = {
+        fixture: {
+          id: m.id,
+          matchday: 19,
+          homeClubId: homeClub.id,
+          awayClubId: awayClub.id,
+          played: false,
+          homeGoals: 0,
+          awayGoals: 0,
+          homeShots: 0,
+          awayShots: 0,
+          homeOnTarget: 0,
+          awayOnTarget: 0,
+          homePossession: 50,
+          events: [],
+        },
+        homeClub,
+        awayClub,
+        simUserClubId: userClub.id,
+        isClubMatch: true,
+        mustHaveWinner: true,
+        competitionContext: {
+          competitionId: 'ucl',
+          competitionNameEn: 'MLS Cup Playoffs',
+          competitionNameFa: 'پلی‌آف جام MLS',
+          shortCode: 'MLS CUP',
+          accentColor: '#f97316',
+          stage,
+          isFinal: m.stage === 'mls-cup-final',
+          matchId: m.id,
+        },
+        rivalry: findRivalry(career.rivalries ?? [], homeClub.id, awayClub.id),
+      };
+    }
+  } else if (inLiveMatch && liveMatchTarget.kind === 'domestic-cup') {
+    const ed = career.domesticCups?.[career.leagueId];
+    const m = ed?.matches.find((item) => item.id === liveMatchTarget.matchId);
+    const homeClub = m ? career.clubs[m.homeClubId] : undefined;
+    const awayClub = m ? career.clubs[m.awayClubId] : undefined;
+    if (ed && m && homeClub && awayClub) {
+      const stage =
+        m.stage === 'final' ? 'final' : m.stage === 'semi-finals' ? 'semi-finals' : 'quarter-finals';
+      specialMatchProps = {
+        fixture: {
+          id: m.id,
+          matchday: m.scheduledMatchday,
+          homeClubId: homeClub.id,
+          awayClubId: awayClub.id,
+          played: false,
+          homeGoals: 0,
+          awayGoals: 0,
+          homeShots: 0,
+          awayShots: 0,
+          homeOnTarget: 0,
+          awayOnTarget: 0,
+          homePossession: 50,
+          events: [],
+        },
+        homeClub,
+        awayClub,
+        simUserClubId: userClub.id,
+        isClubMatch: true,
+        mustHaveWinner: true,
+        competitionContext: {
+          competitionId: 'ucl',
+          competitionNameEn: ed.cupNameEn,
+          competitionNameFa: ed.cupNameFa,
+          shortCode:
+            career.leagueId === 'persian-gulf-pro-league'
+              ? 'HAZFI'
+              : career.leagueId === 'mls'
+                ? 'USOC'
+                : 'CUP',
+          accentColor: '#10b981',
+          stage,
+          isFinal: m.stage === 'final',
+          matchId: m.id,
+        },
+        rivalry: findRivalry(career.rivalries ?? [], homeClub.id, awayClub.id),
+      };
+    }
+  } else if (inLiveMatch && liveMatchTarget.kind === 'national-team') {
+    const ntCtx = buildNationalTeamMatchSimContext(career, liveMatchTarget.matchId);
+    if (ntCtx) {
+      const stage =
+        ntCtx.match.stage === 'final'
+          ? 'final'
+          : ntCtx.match.stage === 'semi-finals'
+            ? 'semi-finals'
+            : ntCtx.match.stage === 'quarter-finals'
+              ? 'quarter-finals'
+              : 'league-phase';
+      specialMatchProps = {
+        fixture: ntCtx.fixture,
+        homeClub: ntCtx.homeClub,
+        awayClub: ntCtx.awayClub,
+        simUserClubId: ntCtx.userNationClubId,
+        isClubMatch: false,
+        mustHaveWinner: Boolean(ntCtx.match.mustHaveWinner),
+        competitionContext: {
+          competitionId: 'ucl',
+          competitionNameEn: ntCtx.match.competitionNameEn,
+          competitionNameFa: ntCtx.match.competitionNameFa,
+          shortCode: ntCtx.match.competitionId.toUpperCase().slice(0, 6),
+          accentColor: '#0ea5e9',
+          stage,
+          isFinal: ntCtx.match.stage === 'final',
+          matchId: ntCtx.match.id,
+        },
+        rivalry: null,
+      };
     }
   }
 
@@ -911,7 +1388,9 @@ export default function App() {
                   <span className="text-xs font-mono-num font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
                     {liveMatchTarget.kind === 'international' && intlMatchProps?.simContext.competitionContext
                       ? intlMatchProps.simContext.competitionContext.shortCode
-                      : translate(language, 'topbar.mdLive', { md: career.matchday })}
+                      : specialMatchProps
+                        ? specialMatchProps.competitionContext.shortCode
+                        : translate(language, 'topbar.mdLive', { md: career.matchday })}
                   </span>
                 ) : (
                   <>
@@ -960,11 +1439,69 @@ export default function App() {
                   awayChemistryBoost={
                     intlMatchProps.awayClub.id === userClub.id ? userChemBoost : 0
                   }
+                  homePassingCoordBonus={
+                    intlMatchProps.homeClub.id === userClub.id ? userRelEffects.passingCoordBonus : 0
+                  }
+                  awayPassingCoordBonus={
+                    intlMatchProps.awayClub.id === userClub.id ? userRelEffects.passingCoordBonus : 0
+                  }
+                  homeDisciplineRiskMod={
+                    intlMatchProps.homeClub.id === userClub.id ? userRelEffects.disciplineRiskMod : 0
+                  }
+                  awayDisciplineRiskMod={
+                    intlMatchProps.awayClub.id === userClub.id ? userRelEffects.disciplineRiskMod : 0
+                  }
                   autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
                   mustHaveWinner={intlMatchProps.simContext.mustHaveWinner}
                   aggregateHomeBase={intlMatchProps.simContext.aggregateHomeBase}
                   aggregateAwayBase={intlMatchProps.simContext.aggregateAwayBase}
                   competitionContext={intlMatchProps.simContext.competitionContext}
+                  audioSettings={audioSettings}
+                  maxCommentaryRows={perfBudget.maxLiveCommentaryRows}
+                  onFinishMatchday={handleFinishMatchday}
+                />
+              ) : inLiveMatch && specialMatchProps ? (
+                <LiveMatchView
+                  key={`sp-${specialMatchProps.fixture.id}`}
+                  fixture={specialMatchProps.fixture}
+                  homeClub={specialMatchProps.homeClub}
+                  awayClub={specialMatchProps.awayClub}
+                  userClubId={specialMatchProps.simUserClubId}
+                  standings={currentStandings}
+                  rivalry={specialMatchProps.rivalry}
+                  homeChemistryBoost={
+                    specialMatchProps.isClubMatch && specialMatchProps.homeClub.id === userClub.id
+                      ? userChemBoost
+                      : 0
+                  }
+                  awayChemistryBoost={
+                    specialMatchProps.isClubMatch && specialMatchProps.awayClub.id === userClub.id
+                      ? userChemBoost
+                      : 0
+                  }
+                  homePassingCoordBonus={
+                    specialMatchProps.isClubMatch && specialMatchProps.homeClub.id === userClub.id
+                      ? userRelEffects.passingCoordBonus
+                      : 0
+                  }
+                  awayPassingCoordBonus={
+                    specialMatchProps.isClubMatch && specialMatchProps.awayClub.id === userClub.id
+                      ? userRelEffects.passingCoordBonus
+                      : 0
+                  }
+                  homeDisciplineRiskMod={
+                    specialMatchProps.isClubMatch && specialMatchProps.homeClub.id === userClub.id
+                      ? userRelEffects.disciplineRiskMod
+                      : 0
+                  }
+                  awayDisciplineRiskMod={
+                    specialMatchProps.isClubMatch && specialMatchProps.awayClub.id === userClub.id
+                      ? userRelEffects.disciplineRiskMod
+                      : 0
+                  }
+                  autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
+                  mustHaveWinner={specialMatchProps.mustHaveWinner}
+                  competitionContext={specialMatchProps.competitionContext}
                   audioSettings={audioSettings}
                   maxCommentaryRows={perfBudget.maxLiveCommentaryRows}
                   onFinishMatchday={handleFinishMatchday}
@@ -980,6 +1517,18 @@ export default function App() {
                   rivalry={nextMatchRivalry}
                   homeChemistryBoost={nextFixture.homeClubId === userClub.id ? userChemBoost : 0}
                   awayChemistryBoost={nextFixture.awayClubId === userClub.id ? userChemBoost : 0}
+                  homePassingCoordBonus={
+                    nextFixture.homeClubId === userClub.id ? userRelEffects.passingCoordBonus : 0
+                  }
+                  awayPassingCoordBonus={
+                    nextFixture.awayClubId === userClub.id ? userRelEffects.passingCoordBonus : 0
+                  }
+                  homeDisciplineRiskMod={
+                    nextFixture.homeClubId === userClub.id ? userRelEffects.disciplineRiskMod : 0
+                  }
+                  awayDisciplineRiskMod={
+                    nextFixture.awayClubId === userClub.id ? userRelEffects.disciplineRiskMod : 0
+                  }
                   autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
                   audioSettings={audioSettings}
                   maxCommentaryRows={perfBudget.maxLiveCommentaryRows}
@@ -999,11 +1548,15 @@ export default function App() {
                   onNavigate={handleNavigate}
                   onPlayNextMatch={handlePlayDomesticMatch}
                   onPlayInternationalMatch={handlePlayInternationalMatch}
+                  onPlayMlsPlayoffMatch={handlePlayMlsPlayoffMatch}
+                  onPlayDomesticCupMatch={handlePlayDomesticCupMatch}
+                  onPlayNationalMatch={handlePlayNationalMatch}
                   onOpenSeasonEnd={() => setShowSeasonEnd(true)}
                 />
               ) : activeTab === 'tactics' ? (
                 <TacticsView
                   club={userClub}
+                  season={career.season}
                   matchday={career.matchday}
                   dressingRoom={career.dressingRoom}
                   onUpdateClub={handleUpdateUserClub}
@@ -1013,6 +1566,13 @@ export default function App() {
                   onRunTacticalTraining={handleRunTacticalTraining}
                   onSetRehabPlan={handleSetRehabPlan}
                   onSetCaptain={handleSetCaptain}
+                  onTalkToPlayerInPair={handleTalkToPlayerInPair}
+                  onArrangePairMeeting={handleArrangePairMeeting}
+                  onOrganizeTeamBuilding={handleOrganizeTeamBuilding}
+                  onAssignPairTraining={handleAssignPairTraining}
+                  onRequestLeadershipIntervention={handleRequestLeadershipIntervention}
+                  onResolveRelationshipEvent={handleResolveRelationshipEvent}
+                  onSupportInjuredPlayer={handleSupportInjuredPlayer}
                   autoLineupEnabled={Boolean(career.autoLineupEnabled)}
                   squadRotationEnabled={Boolean(career.squadRotationEnabled)}
                   autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
@@ -1026,6 +1586,8 @@ export default function App() {
                   onChangeSubTab={setLeagueSubTab}
                   onPlayIntlMatch={handlePlayInternationalMatch}
                   onSimulateIntlMatch={handleSimulateInternationalMatch}
+                  onPlayDomesticCupMatch={handlePlayDomesticCupMatch}
+                  onPlayMlsPlayoffMatch={handlePlayMlsPlayoffMatch}
                   onPrepareSquad={() => handleNavigate('tactics')}
                 />
               ) : activeTab === 'transfers' ? (
@@ -1049,10 +1611,54 @@ export default function App() {
                   onAcceptManagerOffer={handleAcceptManagerOffer}
                   onNegotiateManagerOffer={handleNegotiateManagerOffer}
                   onRejectManagerOffer={handleRejectManagerOffer}
+                  onToggleDesignatedPlayer={handleToggleDesignatedPlayer}
+                />
+              ) : activeTab === 'stock-market' ? (
+                <StockMarketView
+                  career={career}
+                  onBack={() => handleNavigate('club')}
+                  onBuyShares={handleBuyShares}
+                  onSellShares={handleSellShares}
+                  onInitiateTakeover={handleInitiateTakeover}
+                  onSubmitTakeoverOffer={handleSubmitTakeoverOffer}
+                  onConfirmTakeover={handleConfirmTakeover}
+                  onWithdrawTakeover={handleWithdrawTakeover}
+                  onOpenOwnerHub={() => handleNavigate('owner-hub')}
+                />
+              ) : activeTab === 'owner-hub' ? (
+                <ClubOwnerView
+                  career={career}
+                  onBack={() => handleNavigate('club')}
+                  onOpenStockMarket={() => handleNavigate('stock-market')}
+                  onAppointCoach={handleAppointOwnedCoach}
+                  onToggleCoachRole={handleToggleOwnedCoachRole}
+                  onDismissCoach={handleDismissOwnedCoach}
+                  onHireDirector={handleHireClubDirector}
+                  onDismissDirector={handleDismissClubDirector}
+                  onSetStrategy={handleSetOwnedStrategy}
+                  onInjectCapital={handleInjectOwnedCapital}
+                  onRepayDebt={handleRepayOwnedDebt}
+                />
+              ) : activeTab === 'national-team' ? (
+                <NationalTeamView
+                  career={career}
+                  onBack={() => handleNavigate('club')}
+                  onAcceptOffer={handleAcceptNtOffer}
+                  onNegotiateOffer={handleNegotiateNtOffer}
+                  onRejectOffer={handleRejectNtOffer}
+                  onResign={handleResignNt}
+                  onCallUpPlayer={handleCallUpNtPlayer}
+                  onRemovePlayer={handleRemoveNtPlayer}
+                  onSwapPlayers={handleSwapNtPlayers}
+                  onUpdateTactics={handleUpdateNtTactics}
+                  onRunCamp={handleRunNtCamp}
+                  onScheduleFriendly={handleScheduleNtFriendly}
+                  onPlayNationalMatch={handlePlayNationalMatch}
                 />
               ) : (
                 <ClubView
                   career={career}
+                  onNavigateTab={handleNavigate}
                   onUpdateManager={handleUpdateManager}
                   onUpgradeStadium={handleUpgradeStadium}
                   onSetTicketTier={handleSetTicketTier}
@@ -1082,7 +1688,13 @@ export default function App() {
             >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const isActive = !showSeasonEnd && activeTab === item.id;
+                const isClubSubRoute =
+                  activeTab === 'stock-market' ||
+                  activeTab === 'owner-hub' ||
+                  activeTab === 'national-team';
+                const isActive =
+                  !showSeasonEnd &&
+                  (activeTab === item.id || (item.id === 'club' && isClubSubRoute));
                 const showDot =
                   (item.id === 'transfers' && marketAlertCount > 0) ||
                   (item.id === 'club' && clubOfferCount > 0);

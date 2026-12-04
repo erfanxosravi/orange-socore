@@ -12,7 +12,9 @@ export type LeagueId =
   | 'bundesliga'
   | 'ligue-1'
   | 'liga-portugal'
-  | 'super-lig';
+  | 'super-lig'
+  | 'persian-gulf-pro-league'
+  | 'mls';
 
 export type RetirementStatus =
   | 'active'
@@ -21,6 +23,18 @@ export type RetirementStatus =
   | 'retiring_end_of_season';
 
 export type PlayerPersonality = 'driven' | 'loyal' | 'balanced' | 'relaxed';
+
+export type SocialTrait =
+  | 'friendly'
+  | 'competitive'
+  | 'ambitious'
+  | 'quiet'
+  | 'emotional'
+  | 'professional'
+  | 'aggressive'
+  | 'leadership-oriented'
+  | 'introverted'
+  | 'extroverted';
 
 export type TacticalStyle =
   | 'possession'
@@ -262,6 +276,43 @@ export interface YouthAcademyState {
 
 export type RelationshipKind = 'friendship' | 'mentorship' | 'conflict';
 
+export type RelationshipStatus =
+  | 'best-friends'
+  | 'very-good'
+  | 'friendly'
+  | 'neutral'
+  | 'tension'
+  | 'bad-relationship'
+  | 'serious-conflict';
+
+export type RelationshipCauseTag =
+  | 'position-competition'
+  | 'training-argument'
+  | 'match-disagreement'
+  | 'personality-clash'
+  | 'playing-time'
+  | 'wage-jealousy'
+  | 'leadership-clash'
+  | 'personal-misunderstanding'
+  | 'ambition-gap'
+  | 'shared-nationality'
+  | 'on-pitch-partnership'
+  | 'mentorship-bond'
+  | 'victory-bonding'
+  | 'injury-support'
+  | 'team-building'
+  | 'pair-training';
+
+export interface RelationshipHistoryEntry {
+  id: string;
+  season: number;
+  matchday: number;
+  delta: number;
+  type: 'match' | 'training' | 'action' | 'event' | 'medical';
+  summary: string;
+  summaryFa: string;
+}
+
 export interface PlayerRelationship {
   id: string;
   playerAId: string;
@@ -269,9 +320,75 @@ export interface PlayerRelationship {
   playerAName: string;
   playerBName: string;
   kind: RelationshipKind;
-  strength: number; // 1..100
+  strength: number; // 1..100 (kept synced with level for compatibility)
   note: string;
   noteFa: string;
+  /** 0..100 canonical relationship score (50 = neutral) */
+  level?: number;
+  /** 0..100 tactical & passing chemistry between the pair */
+  chemistry?: number;
+  status?: RelationshipStatus;
+  causeTag?: RelationshipCauseTag;
+  isMentorship?: boolean;
+  sharedMatches?: number;
+  pairTrainingSessions?: number;
+  lastActionMatchday?: number;
+  refusedUntilMatchday?: number;
+  history?: RelationshipHistoryEntry[];
+}
+
+export type TeamBuildingActivityId = 'dinner' | 'outing' | 'group-games' | 'training-bonding';
+
+export interface PairTrainingEntry {
+  playerAId: string;
+  playerBId: string;
+  sessionsDone: number;
+  assignedMatchday: number;
+}
+
+export interface RelationshipEventChoice {
+  id: string;
+  label: string;
+  labelFa: string;
+  hint: string;
+  hintFa: string;
+  tone: 'supportive' | 'mediate' | 'firm' | 'captain';
+}
+
+export interface RelationshipEventItem {
+  id: string;
+  kind:
+    | 'friendship-bloom'
+    | 'training-disagreement'
+    | 'apology-offer'
+    | 'captain-mediation'
+    | 'refuse-cooperate'
+    | 'match-understanding'
+    | 'injury-visit';
+  playerAId: string;
+  playerBId: string;
+  playerAName: string;
+  playerBName: string;
+  season: number;
+  matchday: number;
+  title: string;
+  titleFa: string;
+  description: string;
+  descriptionFa: string;
+  choices: RelationshipEventChoice[];
+}
+
+export interface RelationshipEventLog {
+  id: string;
+  season: number;
+  matchday: number;
+  playerAId?: string;
+  playerBId?: string;
+  title: string;
+  titleFa: string;
+  detail: string;
+  detailFa: string;
+  sentiment: 'positive' | 'negative' | 'neutral';
 }
 
 export interface DressingRoomState {
@@ -279,6 +396,13 @@ export interface DressingRoomState {
   atmosphereScore: number; // 0..100
   relationships: PlayerRelationship[];
   chemistryBoost: number; // -2 .. +3 OVR match coordination modifier
+  activeEvents?: RelationshipEventItem[];
+  recentLogs?: RelationshipEventLog[];
+  activePairTraining?: PairTrainingEntry[];
+  lastTeamBuildingMatchday?: number;
+  actionsMatchday?: number;
+  actionsUsedThisMatchday?: number;
+  lastSupportedInjuredMatchday?: Record<string, number>;
 }
 
 export type LoanStatus =
@@ -443,7 +567,11 @@ export interface GameNotification {
     | 'manager-offer'
     | 'ai-manager'
     | 'injury'
-    | 'loan';
+    | 'loan'
+    | 'stock-market'
+    | 'takeover'
+    | 'national-team'
+    | 'cup-playoff';
   title: string;
   titleFa: string;
   body: string;
@@ -451,7 +579,14 @@ export interface GameNotification {
   season: number;
   matchday: number;
   read: boolean;
-  actionTab?: 'transfers' | 'tactics' | 'club';
+  actionTab?:
+    | 'transfers'
+    | 'tactics'
+    | 'club'
+    | 'league'
+    | 'stock-market'
+    | 'owner-hub'
+    | 'national-team';
   relatedId?: string;
 }
 
@@ -495,6 +630,8 @@ export interface Player {
   motivation?: number;
   /** Personality archetype influencing retirement timing & dressing room */
   personality?: PlayerPersonality;
+  /** Social personality traits shaping teammate compatibility & conflicts */
+  traits?: SocialTrait[];
   /** Cumulative career totals preserved through seasons and into retirement */
   careerAppearances?: number;
   careerGoals?: number;
@@ -962,6 +1099,10 @@ export interface Club {
   squad: Player[];
   /** Advanced tactical setup (style, home/away presets, instructions, familiarity) */
   tactics?: ClubTacticsProfile;
+  /** MLS Designated Player slot IDs (max 3 per MLS club) */
+  mlsDesignatedPlayerIds?: string[];
+  /** Optional conference assignment for MLS clubs */
+  conference?: 'east' | 'west';
 }
 
 export interface LeagueDef {
@@ -1330,12 +1471,366 @@ export interface CareerState {
   managerOffers?: ManagerJobOffer[];
   /** Unread & Historical Career Notifications */
   notifications?: GameNotification[];
-  /** All 6 Leagues' Season Fixtures for Full World Simulation & Club Switching */
+  /** All Leagues' Season Fixtures for Full World Simulation & Club Switching */
   leagueFixtures?: Partial<Record<LeagueId, Fixture[]>>;
   /** Squad & Matchday Automation Preferences */
   autoLineupEnabled?: boolean;
   squadRotationEnabled?: boolean;
   autoSubMinorInjuries?: boolean;
+  /** Playable Domestic Knockout Cups (Hazfi Cup, US Open Cup, FA Cup, etc.) */
+  domesticCups?: Partial<Record<LeagueId, DomesticCupEdition>>;
+  /** MLS Cup Playoffs bracket & progress */
+  mlsPlayoffs?: MlsPlayoffsState;
+  /** Notable abroad/unattached global stars (Taremi, Azmoun, etc.) available for NT call-up & transfers */
+  abroadPlayers?: Player[];
+  /** Club Stock Market, Personal Investor Wealth, & Club Ownership / Takeover Control */
+  stockMarket?: StockMarketState;
+  /** International National Team Management & Playable Tournaments */
+  nationalTeam?: NationalTeamState;
+}
+
+// ─── Domestic Cups & MLS Playoffs ──────────────────────────────────────────────
+
+export type DomesticCupStage = 'quarter-finals' | 'semi-finals' | 'final';
+
+export interface DomesticCupMatch {
+  id: string;
+  leagueId: LeagueId;
+  cupNameEn: string;
+  cupNameFa: string;
+  season: number;
+  stage: DomesticCupStage;
+  scheduledMatchday: number;
+  homeClubId: string;
+  awayClubId: string;
+  played: boolean;
+  homeGoals: number;
+  awayGoals: number;
+  winnerClubId?: string;
+  penaltiesWinnerId?: string;
+  homePenalties?: number;
+  awayPenalties?: number;
+  scorers: { clubId: string; playerName: string; minute: number }[];
+}
+
+export interface DomesticCupEdition {
+  leagueId: LeagueId;
+  cupNameEn: string;
+  cupNameFa: string;
+  season: number;
+  phase: 'quarter-finals' | 'semi-finals' | 'final' | 'completed';
+  matches: DomesticCupMatch[];
+  championClubId?: string;
+  championName?: string;
+  runnerUpName?: string;
+  finalScore?: string;
+}
+
+export type MlsPlayoffStage = 'conference-semis' | 'conference-finals' | 'mls-cup-final';
+
+export interface MlsPlayoffMatch {
+  id: string;
+  season: number;
+  conference: 'east' | 'west' | 'final';
+  stage: MlsPlayoffStage;
+  homeClubId: string;
+  awayClubId: string;
+  homeSeed: number;
+  awaySeed: number;
+  played: boolean;
+  homeGoals: number;
+  awayGoals: number;
+  winnerClubId?: string;
+  homePenalties?: number;
+  awayPenalties?: number;
+  penaltiesWinnerId?: string;
+  scorers: { clubId: string; playerName: string; minute: number }[];
+}
+
+export interface MlsPlayoffsState {
+  season: number;
+  phase: 'pending' | 'conference-semis' | 'conference-finals' | 'mls-cup-final' | 'completed';
+  eastSeeds: { clubId: string; seed: number; points: number }[];
+  westSeeds: { clubId: string; seed: number; points: number }[];
+  matches: MlsPlayoffMatch[];
+  championClubId?: string;
+  championName?: string;
+  runnerUpName?: string;
+  supportersShieldClubId?: string;
+  supportersShieldName?: string;
+  userEliminated?: boolean;
+}
+
+// ─── Club Stock Market & Ownership System ──────────────────────────────────────
+
+export type OwnershipTier = 'none' | 'minority' | 'major' | 'co-owner' | 'majority';
+
+export type StockTrendDirection = 'surging' | 'rising' | 'stable' | 'falling' | 'volatile';
+
+export interface StockPricePoint {
+  season: number;
+  matchday: number;
+  pricePerShare: number;
+  valuation: number;
+  reason: string;
+  reasonFa: string;
+}
+
+export interface StockTransaction {
+  id: string;
+  season: number;
+  matchday: number;
+  clubId: string;
+  clubName: string;
+  type: 'buy' | 'sell' | 'takeover' | 'dividend' | 'capital-injection';
+  sharesPct: number;
+  pricePerPct: number;
+  totalAmount: number;
+  note: string;
+  noteFa: string;
+}
+
+export type ClubDirectorRole = 'sporting' | 'commercial' | 'academy';
+export type ClubStrategicDirection = 'win-now' | 'sustainable-growth' | 'youth-first' | 'global-brand';
+
+export interface ClubDirectorStaff {
+  role: ClubDirectorRole;
+  name: string;
+  rating: number; // 65..95
+  weeklySalary: number;
+  specialtyEn: string;
+  specialtyFa: string;
+}
+
+export interface ClubOwnershipControlState {
+  clubId: string;
+  aiManagerName: string;
+  aiManagerRating: number;
+  aiManagerSalary: number;
+  /** true when user acts as Club Owner AND Field Manager simultaneously */
+  userIsHeadCoach: boolean;
+  strategicDirection: ClubStrategicDirection;
+  approvedTransferBudgetPct: number; // 50..160
+  totalPersonalCapitalInjected: number;
+  directors: Partial<Record<ClubDirectorRole, ClubDirectorStaff>>;
+}
+
+export interface ClubStockProfile {
+  clubId: string;
+  leagueId: LeagueId;
+  totalShares: number; // Always 10000 shares (100 shares = 1%)
+  sharePrice: number; // EUR per 1 share
+  previousSharePrice: number;
+  valuation: number; // sharePrice * totalShares
+  debt: number; // EUR
+  dividendYieldAnnual: number; // 0.01 .. 0.055
+  demandIndex: number; // 0..100
+  volatility: number; // 0.04..0.28
+  trend: StockTrendDirection;
+  votingStructure: 'one-share-one-vote' | 'dual-class-founder';
+  /** Ownership percentages summing to 100 */
+  majorityOwnerName: string;
+  majorityOwnerPct: number;
+  institutionalInvestorsPct: number;
+  publicFloatPct: number;
+  userPct: number;
+  avgPurchasePricePerPct: number;
+  priceHistory: StockPricePoint[];
+  lastDriverSummary: string;
+  lastDriverSummaryFa: string;
+}
+
+export interface TakeoverNegotiation {
+  id: string;
+  clubId: string;
+  clubName: string;
+  targetTotalUserPct: number; // e.g. 51 or 60
+  additionalPctNeeded: number;
+  sellerType: 'institutional' | 'majority-owner';
+  sellerName: string;
+  baseAskingAmount: number;
+  currentDemandAmount: number;
+  userOfferAmount: number;
+  assumedDebt: number;
+  competingBidderPresent: boolean;
+  shareholderResistance: number; // 0..100
+  round: number;
+  maxRounds: number;
+  status: 'active' | 'countered' | 'agreed-pending-confirm' | 'rejected' | 'completed' | 'withdrawn';
+  agreementSummaryEn: string;
+  agreementSummaryFa: string;
+  history: {
+    round: number;
+    actor: 'user' | 'board';
+    amount: number;
+    noteEn: string;
+    noteFa: string;
+  }[];
+}
+
+export interface StockMarketState {
+  personalBalance: number;
+  totalSalaryEarned: number;
+  totalDividendsEarned: number;
+  realizedTradingProfit: number;
+  stocks: Record<string, ClubStockProfile>;
+  transactions: StockTransaction[];
+  takeovers: TakeoverNegotiation[];
+  ownerControls: Record<string, ClubOwnershipControlState>;
+  lastUpdatedMatchday: number;
+  lastUpdatedSeason: number;
+}
+
+// ─── International National Team Management ────────────────────────────────────
+
+export type NationalCompetitionId =
+  | 'world-cup'
+  | 'world-cup-qualifiers'
+  | 'euro'
+  | 'nations-league'
+  | 'asian-cup'
+  | 'copa-america'
+  | 'afcon'
+  | 'gold-cup'
+  | 'ofc-nations'
+  | 'friendly';
+
+export type NationalConfederationId = ConfederationId | 'OFC';
+
+export interface NationalTeamDef {
+  code: string;
+  nameEn: string;
+  nameFa: string;
+  confederation: NationalConfederationId;
+  primaryColor: string;
+  secondaryColor: string;
+  baseStrength: number; // 58..94
+  worldRanking: number;
+  expectationEn: string;
+  expectationFa: string;
+  baseSalaryWeekly: number;
+}
+
+export interface NationalTeamJobOffer {
+  id: string;
+  nationCode: string;
+  nationNameEn: string;
+  nationNameFa: string;
+  confederation: NationalConfederationId;
+  worldRanking: number;
+  teamStrength: number;
+  proposedWeeklySalary: number;
+  contractYears: number;
+  expectationEn: string;
+  expectationFa: string;
+  reasonEn: string;
+  reasonFa: string;
+  status: 'pending' | 'negotiated' | 'accepted' | 'rejected' | 'expired';
+  createdSeason: number;
+  createdMatchday: number;
+}
+
+export interface NationalTeamMatch {
+  id: string;
+  competitionId: NationalCompetitionId;
+  competitionNameEn: string;
+  competitionNameFa: string;
+  stage: 'qualifiers' | 'group-stage' | 'quarter-finals' | 'semi-finals' | 'final' | 'friendly';
+  roundNumber: number;
+  scheduledMatchday: number; // domestic matchday alignment (3, 7, 11, 15, or 18)
+  groupId?: 'A' | 'B' | 'C' | 'D';
+  homeCode: string;
+  awayCode: string;
+  played: boolean;
+  homeGoals: number;
+  awayGoals: number;
+  extraTime?: boolean;
+  homePenalties?: number;
+  awayPenalties?: number;
+  penaltiesWinnerCode?: string;
+  scorers: { teamCode: string; playerId?: string; playerName: string; minute: number }[];
+  mustHaveWinner?: boolean;
+}
+
+export interface NationalTeamStandingsRow {
+  rank: number;
+  code: string;
+  nameEn: string;
+  nameFa: string;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  gf: number;
+  ga: number;
+  gd: number;
+  points: number;
+  qualified?: boolean;
+}
+
+export interface NationalTeamGroup {
+  groupId: 'A' | 'B' | 'C' | 'D';
+  standings: NationalTeamStandingsRow[];
+}
+
+export interface NationalTeamTournamentEdition {
+  id: string;
+  competitionId: NationalCompetitionId;
+  nameEn: string;
+  nameFa: string;
+  season: number;
+  confederation: NationalConfederationId | 'FIFA';
+  phase: 'group-stage' | 'knockout-qf' | 'knockout-sf' | 'final' | 'completed';
+  participants: string[];
+  groups: NationalTeamGroup[];
+  matches: NationalTeamMatch[];
+  championCode?: string;
+  runnerUpCode?: string;
+  finalScore?: string;
+  userParticipating: boolean;
+}
+
+export interface NationalTeamHistoryRecord {
+  season: number;
+  nationCode: string;
+  nationNameEn: string;
+  nationNameFa: string;
+  competitionNameEn: string;
+  competitionNameFa: string;
+  resultLabelEn: string;
+  resultLabelFa: string;
+  matchesPlayed: number;
+  wins: number;
+  draws: number;
+  losses: number;
+  goalsFor: number;
+  goalsAgainst: number;
+  trophyWon?: string;
+}
+
+export interface NationalTeamState {
+  activeNationCode?: string;
+  contractWeeklySalary: number;
+  contractYearsRemaining: number;
+  /** Optional user override when managing a club and/or national team */
+  squadPlayerIds: string[]; // up to 23 player IDs (ordered: 0..10 Starting XI, 11..22 Bench)
+  formation: FormationId;
+  mentality: Mentality;
+  tacticalStyle: TacticalStyle;
+  campMoraleBonus: number; // 0..12
+  campSharpnessBonus: number; // 0..12
+  lastCampMatchday: number;
+  jobOffers: NationalTeamJobOffer[];
+  activeTournaments: NationalTeamTournamentEdition[];
+  friendlies: NationalTeamMatch[];
+  history: NationalTeamHistoryRecord[];
+  stats: {
+    matchesManaged: number;
+    wins: number;
+    draws: number;
+    losses: number;
+    trophies: number;
+  };
 }
 
 export interface AudioSettings {
