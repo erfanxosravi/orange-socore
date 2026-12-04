@@ -2,7 +2,6 @@ import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
-  Bell,
   Bookmark,
   Briefcase,
   Check,
@@ -83,7 +82,6 @@ interface TransfersViewProps {
     requestId: string,
     action: 'accept-list' | 'negotiate-role' | 'convince-stay'
   ) => { success: boolean; messageEn: string; messageFa: string };
-  onMarkNotificationsRead?: (id?: string) => void;
   onAcceptManagerOffer?: (offerId: string) => { error?: string };
   onNegotiateManagerOffer?: (
     offerId: string,
@@ -123,7 +121,6 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   onRespondOutgoingCounter,
   onRespondIncomingOffer,
   onResolvePlayerRequest,
-  onMarkNotificationsRead,
   onAcceptManagerOffer,
   onNegotiateManagerOffer,
   onRejectManagerOffer,
@@ -180,7 +177,6 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   const offers = career.transferOffers ?? [];
   const historyLog = career.transferHistoryLog ?? [];
   const playerRequests = career.playerTransferRequests ?? [];
-  const notifications = career.notifications ?? [];
   const managerOffers = career.managerOffers ?? [];
   const shortlistIds = useMemo(() => new Set(career.shortlistPlayerIds ?? []), [career.shortlistPlayerIds]);
 
@@ -218,10 +214,6 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   const pendingRequestsCount = useMemo(
     () => playerRequests.filter((r) => r.status === 'pending').length,
     [playerRequests]
-  );
-  const unreadNotifsCount = useMemo(
-    () => notifications.filter((n) => !n.read).length,
-    [notifications]
   );
   const activeManagerOffers = useMemo(
     () => managerOffers.filter((o) => o.status === 'pending' || o.status === 'negotiated'),
@@ -549,7 +541,7 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
 
   const tabItems: { id: MarketTab; label: string; badge?: number }[] = [
     { id: 'search', label: t('tr.tabSearch') },
-    { id: 'requests', label: t('tr.tabRequests'), badge: pendingRequestsCount + unreadNotifsCount },
+    { id: 'requests', label: t('tr.tabRequests'), badge: pendingRequestsCount },
     { id: 'incoming', label: t('tr.tabIncoming'), badge: pendingIncomingCount },
     { id: 'outgoing', label: t('tr.tabOutgoing'), badge: activeOutgoingCount },
     { id: 'list', label: t('tr.tabList') },
@@ -854,56 +846,9 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
         </section>
       )}
 
-      {/* TAB: TRANSFER REQUESTS & NOTIFICATIONS CENTER */}
+      {/* TAB: PLAYER TRANSFER REQUESTS */}
       {tab === 'requests' && (
         <div className="space-y-4">
-          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
-            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-semibold text-sm">
-                <Bell className="w-4 h-4 text-orange-500" aria-hidden="true" />
-                <span>{t('tr.notificationsTitle')}</span>
-              </div>
-              {unreadNotifsCount > 0 && onMarkNotificationsRead && (
-                <button
-                  type="button"
-                  onClick={() => onMarkNotificationsRead()}
-                  className="text-xs font-semibold text-orange-600 dark:text-orange-400 cursor-pointer"
-                >
-                  {t('tr.markAllRead')}
-                </button>
-              )}
-            </div>
-            {notifications.length === 0 ? (
-              <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
-                {t('tr.noNotifications')}
-              </div>
-            ) : (
-              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-                {notifications.slice(0, 10).map((note) => (
-                  <div
-                    key={note.id}
-                    className={`px-4 py-3 flex items-start justify-between gap-2 ${
-                      !note.read ? 'bg-orange-50/50 dark:bg-orange-950/20' : ''
-                    }`}
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="text-xs font-bold flex items-center gap-1.5">
-                        {!note.read && <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />}
-                        <span className="truncate">{lang === 'fa' ? note.titleFa : note.title}</span>
-                      </div>
-                      <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-snug">
-                        {lang === 'fa' ? note.bodyFa : note.body}
-                      </p>
-                    </div>
-                    <span className="font-mono-num text-[10px] text-neutral-400 shrink-0">
-                      S{note.season} MD{note.matchday}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
           <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
             <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">
               <div className="flex items-center gap-2 font-semibold text-sm">

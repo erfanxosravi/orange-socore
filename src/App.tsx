@@ -1,11 +1,21 @@
 import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
-  Building2,
+  Bell,
+  Briefcase,
+  ChevronRight,
+  Globe,
   Home,
-  Play,
+  Moon,
+  RotateCcw,
+  Settings,
   Shield,
+  Sun,
   Trophy,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { CareerSetup } from './components/CareerSetup';
 import { ClubCrest } from './components/ClubCrest';
@@ -22,6 +32,9 @@ import {
   type PerformanceTier,
 } from './engine/performance';
 
+const AudioSettingsPanel = lazy(() =>
+  import('./components/AudioSettingsPanel').then((m) => ({ default: m.AudioSettingsPanel }))
+);
 const ClubView = lazy(() => import('./components/ClubView').then((m) => ({ default: m.ClubView })));
 const LeagueHubView = lazy(() =>
   import('./components/LeagueHubView').then((m) => ({ default: m.LeagueHubView }))
@@ -148,7 +161,7 @@ const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ classN
   { id: 'tactics', labelKey: 'nav.squad', icon: Shield },
   { id: 'league', labelKey: 'nav.league', icon: Trophy },
   { id: 'transfers', labelKey: 'nav.market', icon: ArrowLeftRight },
-  { id: 'club', labelKey: 'nav.club', icon: Building2 },
+  { id: 'club', labelKey: 'nav.club', icon: Briefcase },
 ];
 
 function getInitialLanguageSetup(): { lang: AppLanguage; needsPick: boolean } {
@@ -208,6 +221,22 @@ export default function App() {
     kind: 'domestic',
   });
   const [showSeasonEnd, setShowSeasonEnd] = useState<boolean>(false);
+  const [showInboxModal, setShowInboxModal] = useState<boolean>(false);
+  const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+  const [settingsSubView, setSettingsSubView] = useState<'main' | 'audio'>('main');
+  const [confirmCareerReset, setConfirmCareerReset] = useState<boolean>(false);
+
+  const openSettingsModal = () => {
+    setSettingsSubView('main');
+    setConfirmCareerReset(false);
+    setShowSettingsModal(true);
+  };
+
+  const closeSettingsModal = () => {
+    setShowSettingsModal(false);
+    setSettingsSubView('main');
+    setConfirmCareerReset(false);
+  };
 
   // Sync Tailwind dark class on <html> and browser theme-color meta
   useEffect(() => {
@@ -297,28 +326,36 @@ export default function App() {
     return computeStandings(getClubsForLeague(career.clubs, career.leagueId), career.fixtures);
   }, [career]);
 
-  const { marketAlertCount, clubOfferCount } = useMemo(() => {
-    if (!career) return { marketAlertCount: 0, clubOfferCount: 0 };
-    let marketCount = 0;
+  const { marketAlertCount, clubOfferCount, pendingMarketItems, totalInboxAlerts } = useMemo(() => {
+    if (!career) {
+      return { marketAlertCount: 0, clubOfferCount: 0, pendingMarketItems: 0, totalInboxAlerts: 0 };
+    }
+    let pendingOffersAndReq = 0;
     for (const o of career.transferOffers ?? []) {
       if (
         (o.direction === 'incoming' || o.status === 'countered') &&
         (o.status === 'pending' || o.status === 'countered')
       ) {
-        marketCount++;
+        pendingOffersAndReq++;
       }
     }
     for (const r of career.playerTransferRequests ?? []) {
-      if (r.status === 'pending') marketCount++;
+      if (r.status === 'pending') pendingOffersAndReq++;
     }
+    let unreadNotifsCount = 0;
     for (const n of career.notifications ?? []) {
-      if (!n.read) marketCount++;
+      if (!n.read) unreadNotifsCount++;
     }
     let clubCount = 0;
     for (const o of career.managerOffers ?? []) {
       if (o.status === 'pending' || o.status === 'negotiated') clubCount++;
     }
-    return { marketAlertCount: marketCount, clubOfferCount: clubCount };
+    return {
+      marketAlertCount: pendingOffersAndReq,
+      clubOfferCount: clubCount,
+      pendingMarketItems: pendingOffersAndReq,
+      totalInboxAlerts: pendingOffersAndReq + unreadNotifsCount + clubCount,
+    };
   }, [career]);
 
   const handleSelectInitialLanguage = (nextLang: AppLanguage) => {
@@ -712,6 +749,7 @@ export default function App() {
     setCareer(null);
     setInLiveMatch(false);
     setShowSeasonEnd(false);
+    closeSettingsModal();
   };
 
   const handleUpgradeStadium = (): string | undefined => {
@@ -853,8 +891,8 @@ export default function App() {
     <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
       <div className="min-h-dvh bg-neutral-200 dark:bg-black">
         <div className="min-h-dvh w-full max-w-lg mx-auto bg-neutral-50 text-neutral-950 dark:bg-neutral-950 dark:text-white pb-22 flex flex-col">
-          {/* Compact Mobile Top App Bar (52px) */}
-          <header className="sticky top-0 z-30 pt-safe border-b border-neutral-200 dark:border-neutral-800 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md">
+          {/* Compact Header: Club Identity + Notifications & Settings */}
+          <header className="sticky top-0 z-30 pt-safe border-b border-neutral-200/80 dark:border-neutral-800/80 bg-white/95 dark:bg-neutral-950/92 backdrop-blur-md">
             <div className="px-4 h-13 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
                 <ClubCrest
@@ -868,45 +906,37 @@ export default function App() {
                 </span>
               </div>
 
-              <div className="shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0">
                 {inLiveMatch ? (
-                  <span className="text-xs font-mono-num font-semibold text-orange-600 dark:text-orange-400 whitespace-nowrap">
+                  <span className="text-xs font-mono-num font-medium text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
                     {liveMatchTarget.kind === 'international' && intlMatchProps?.simContext.competitionContext
                       ? intlMatchProps.simContext.competitionContext.shortCode
                       : translate(language, 'topbar.mdLive', { md: career.matchday })}
                   </span>
-                ) : nextPlayableIntlMatch ? (
-                  <button
-                    type="button"
-                    onClick={() => handlePlayInternationalMatch(nextPlayableIntlMatch.match.id)}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
-                    style={{ backgroundColor: nextPlayableIntlMatch.def.accentColor }}
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                    <span>
-                      {translate(language, 'topbar.playIntl', {
-                        comp: nextPlayableIntlMatch.def.shortCode,
-                      })}
-                    </span>
-                  </button>
-                ) : career.seasonComplete ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowSeasonEnd(true)}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
-                  >
-                    <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>{translate(language, 'topbar.verdict')}</span>
-                  </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={handlePlayDomesticMatch}
-                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
-                    <span>{translate(language, 'topbar.playMd', { md: career.matchday })}</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowInboxModal(true)}
+                      aria-label={translate(language, 'header.notificationsAria')}
+                      className="relative min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer"
+                    >
+                      <Bell className="w-[19px] h-[19px]" aria-hidden="true" />
+                      {totalInboxAlerts > 0 && (
+                        <span className="absolute top-2 end-2 min-w-[16px] h-4 px-1 rounded-full bg-orange-500 text-white font-mono-num text-[10px] font-bold flex items-center justify-center leading-none">
+                          {totalInboxAlerts > 9 ? '9+' : totalInboxAlerts}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openSettingsModal}
+                      aria-label={translate(language, 'header.settingsAria')}
+                      className="min-h-[44px] min-w-[44px] rounded-xl flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800/70 transition-colors cursor-pointer"
+                    >
+                      <Settings className="w-[19px] h-[19px]" aria-hidden="true" />
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -1016,7 +1046,6 @@ export default function App() {
                   onRespondOutgoingCounter={handleRespondOutgoingCounter}
                   onRespondIncomingOffer={handleRespondIncomingOffer}
                   onResolvePlayerRequest={handleResolvePlayerRequest}
-                  onMarkNotificationsRead={handleMarkNotificationsRead}
                   onAcceptManagerOffer={handleAcceptManagerOffer}
                   onNegotiateManagerOffer={handleNegotiateManagerOffer}
                   onRejectManagerOffer={handleRejectManagerOffer}
@@ -1024,11 +1053,6 @@ export default function App() {
               ) : (
                 <ClubView
                   career={career}
-                  theme={theme}
-                  audioSettings={audioSettings}
-                  onUpdateAudioSettings={handleUpdateAudioSettings}
-                  onToggleTheme={toggleTheme}
-                  onResetCareer={handleResetCareer}
                   onUpdateManager={handleUpdateManager}
                   onUpgradeStadium={handleUpgradeStadium}
                   onSetTicketTier={handleSetTicketTier}
@@ -1054,7 +1078,7 @@ export default function App() {
           {!inLiveMatch && (
             <nav
               aria-label={translate(language, 'nav.mobileAria')}
-              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[60px] pb-safe bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-5"
+              className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 h-[62px] pb-safe bg-white/95 dark:bg-neutral-950/92 backdrop-blur-md border-t border-neutral-200/80 dark:border-neutral-800/80 grid grid-cols-5"
             >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
@@ -1068,23 +1092,317 @@ export default function App() {
                     type="button"
                     onClick={() => handleNavigate(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
+                    className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-colors ${
                       isActive
-                        ? 'text-orange-600 dark:text-orange-400 font-semibold'
-                        : 'text-neutral-500 dark:text-neutral-400 font-medium'
+                        ? 'text-orange-500 font-semibold'
+                        : 'text-neutral-400 dark:text-neutral-500 hover:text-neutral-700 dark:hover:text-neutral-300 font-medium'
                     }`}
                   >
-                    <div className="relative">
-                      <Icon className="w-5 h-5" aria-hidden="true" />
+                    <div
+                      className={`relative w-10 h-7 rounded-full flex items-center justify-center transition-colors ${
+                        isActive ? 'bg-orange-500/14 dark:bg-orange-500/20' : ''
+                      }`}
+                    >
+                      <Icon className="w-[19px] h-[19px]" aria-hidden="true" />
                       {showDot && (
-                        <span className="absolute -top-0.5 -end-1 w-2 h-2 rounded-full bg-orange-500 ring-2 ring-white dark:ring-neutral-900" />
+                        <span className="absolute top-1 end-1.5 w-1.5 h-1.5 rounded-full bg-orange-500" />
                       )}
                     </div>
-                    <span className="truncate max-w-full">{translate(language, item.labelKey)}</span>
+                    <span className="truncate max-w-full leading-none">
+                      {translate(language, item.labelKey)}
+                    </span>
+                    <span
+                      className={`w-1 h-1 rounded-full transition-opacity ${
+                        isActive ? 'bg-orange-500 opacity-100' : 'opacity-0'
+                      }`}
+                      aria-hidden="true"
+                    />
                   </button>
                 );
               })}
             </nav>
+          )}
+
+          {/* Header Notifications & Alerts Inbox Modal */}
+          {showInboxModal && (
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={() => setShowInboxModal(false)}
+            >
+              <div
+                className="w-full max-w-lg max-h-[82dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 space-y-3 animate-sheet-up"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-neutral-500 dark:text-neutral-400" aria-hidden="true" />
+                    <h2 className="font-display text-lg font-bold">
+                      {translate(language, 'header.inboxTitle')}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {(career.notifications ?? []).some((n) => !n.read) && (
+                      <button
+                        type="button"
+                        onClick={() => handleMarkNotificationsRead()}
+                        className="text-xs font-medium text-neutral-600 dark:text-neutral-300 hover:text-neutral-900 dark:hover:text-white cursor-pointer"
+                      >
+                        {translate(language, 'header.markAllRead')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowInboxModal(false)}
+                      className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center cursor-pointer"
+                      aria-label="Close"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {pendingMarketItems > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowInboxModal(false);
+                      handleNavigate('transfers');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 text-start text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    {translate(language, 'header.pendingOffersNote', { count: pendingMarketItems })}
+                  </button>
+                )}
+
+                {clubOfferCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowInboxModal(false);
+                      handleNavigate('club');
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-neutral-100 dark:bg-neutral-800/80 text-start text-xs font-medium text-neutral-800 dark:text-neutral-200 hover:bg-neutral-200/70 dark:hover:bg-neutral-800 cursor-pointer"
+                  >
+                    {translate(language, 'header.pendingJobsNote', { count: clubOfferCount })}
+                  </button>
+                )}
+
+                {(career.notifications ?? []).length === 0 ? (
+                  pendingMarketItems === 0 && clubOfferCount === 0 && (
+                    <p className="py-8 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                      {translate(language, 'header.noNotifications')}
+                    </p>
+                  )
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800">
+                    {(career.notifications ?? []).slice(0, 12).map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() => {
+                          handleMarkNotificationsRead(note.id);
+                          setShowInboxModal(false);
+                          if (note.actionTab) {
+                            handleNavigate(note.actionTab as NavTab);
+                          }
+                        }}
+                        className={`w-full py-3 text-start space-y-0.5 cursor-pointer ${
+                          note.read ? 'opacity-65' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                            {language === 'fa' ? note.titleFa : note.title}
+                          </span>
+                          <span className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono-num text-[10px] text-neutral-400">
+                              S{note.season} MD{note.matchday}
+                            </span>
+                            {!note.read && (
+                              <span className="w-2 h-2 rounded-full bg-orange-500 shrink-0" />
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-snug">
+                          {language === 'fa' ? note.bodyFa : note.body}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Header Preferences & Settings Modal */}
+          {showSettingsModal && (
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+              onClick={closeSettingsModal}
+            >
+              <div
+                className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 p-4 space-y-3 animate-sheet-up"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {settingsSubView === 'audio' ? (
+                      <button
+                        type="button"
+                        onClick={() => setSettingsSubView('main')}
+                        className="min-h-[36px] px-2 -ms-1 rounded-xl text-xs font-semibold text-orange-600 dark:text-orange-400 hover:bg-neutral-100 dark:hover:bg-neutral-800 inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <ArrowLeft
+                          className={`w-4 h-4 ${language === 'fa' ? 'rotate-180' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>{translate(language, 'club.groupPreferences')}</span>
+                      </button>
+                    ) : (
+                      <Settings className="w-4 h-4 text-neutral-500 dark:text-neutral-400 shrink-0" aria-hidden="true" />
+                    )}
+                    <h2 className="font-display text-lg font-bold truncate">
+                      {settingsSubView === 'audio'
+                        ? translate(language, 'club.secAudio')
+                        : translate(language, 'club.groupPreferences')}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={closeSettingsModal}
+                    className="w-8 h-8 rounded-full bg-neutral-100 dark:bg-neutral-800 flex items-center justify-center cursor-pointer shrink-0"
+                    aria-label="Close"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {settingsSubView === 'audio' ? (
+                  <Suspense
+                    fallback={
+                      <div className="h-56 rounded-2xl bg-neutral-100 dark:bg-neutral-800 animate-pulse" />
+                    }
+                  >
+                    <AudioSettingsPanel
+                      settings={audioSettings}
+                      onChange={handleUpdateAudioSettings}
+                      onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
+                    />
+                  </Suspense>
+                ) : (
+                  <div className="divide-y divide-neutral-100 dark:divide-neutral-800 border border-neutral-200 dark:border-neutral-800 rounded-2xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => handleChangeLanguage(language === 'fa' ? 'en' : 'fa')}
+                      aria-label={translate(language, 'lang.switchAria')}
+                      className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-3">
+                        <Globe className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+                        <span>{translate(language, 'lang.label')}</span>
+                      </span>
+                      <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                        {language === 'fa' ? 'فارسی' : 'English'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={toggleTheme}
+                      aria-label={
+                        theme === 'dark'
+                          ? translate(language, 'theme.switchLight')
+                          : translate(language, 'theme.switchDark')
+                      }
+                      className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-3">
+                        {theme === 'dark' ? (
+                          <Sun className="w-4 h-4 text-amber-500" aria-hidden="true" />
+                        ) : (
+                          <Moon className="w-4 h-4 text-neutral-600" aria-hidden="true" />
+                        )}
+                        <span>{translate(language, 'theme.appearance')}</span>
+                      </span>
+                      <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                        {theme === 'dark'
+                          ? translate(language, 'theme.dark')
+                          : translate(language, 'theme.light')}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSettingsSubView('audio')}
+                      className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-3 min-w-0">
+                        {audioSettings.muted ? (
+                          <VolumeX className="w-4 h-4 text-rose-500 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Volume2
+                            className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{translate(language, 'club.secAudio')}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <span className="text-xs font-semibold text-orange-600 dark:text-orange-400 font-mono-num">
+                          {audioSettings.muted
+                            ? translate(language, 'club.audioMuted')
+                            : translate(language, 'club.audioCrowd', { pct: audioSettings.crowd })}
+                        </span>
+                        <ChevronRight
+                          className={`w-4 h-4 text-neutral-400 shrink-0 ${
+                            language === 'fa' ? 'rotate-180' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </span>
+                    </button>
+
+                    {!confirmCareerReset ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCareerReset(true)}
+                        className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50/60 dark:hover:bg-rose-950/20 active:bg-rose-50 dark:active:bg-rose-950/30 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-3">
+                          <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                          <span>{translate(language, 'club.startNewCareer')}</span>
+                        </span>
+                        <span className="text-xs opacity-80">
+                          {translate(language, 'club.resetSave')}
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="p-4 space-y-3 bg-rose-50/60 dark:bg-rose-950/25">
+                        <p className="text-xs text-rose-900 dark:text-rose-200 font-medium">
+                          {translate(language, 'club.resetConfirmText', { club: userClub.name })}
+                        </p>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCareerReset(false)}
+                            className="min-h-[44px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold cursor-pointer"
+                          >
+                            {translate(language, 'club.keepPlaying')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleResetCareer}
+                            className="min-h-[44px] rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            {translate(language, 'club.confirmReset')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </div>

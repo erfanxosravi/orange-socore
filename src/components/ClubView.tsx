@@ -6,21 +6,14 @@ import {
   Building,
   Calendar,
   ChevronRight,
-  Globe,
   GraduationCap,
   Heart,
-  Moon,
-  RotateCcw,
-  Sun,
   Ticket,
   TrendingUp,
   Users,
-  Volume2,
-  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
-import { stadiumAudio } from '../engine/audioEngine';
 import { createInitialClubReputation } from '../engine/clubGrowth';
 import {
   createInitialClubManagement,
@@ -55,7 +48,6 @@ import { computeStandings, formatMoney } from '../engine/season';
 import { createStarterSponsorContract, getSponsorBrand } from '../engine/sponsors';
 import { createInitialYouthAcademy } from '../engine/youthAcademy';
 import type {
-  AudioSettings,
   CareerState,
   ScoutingRegion,
   SponsorId,
@@ -64,9 +56,6 @@ import type {
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
 
-const AudioSettingsPanel = lazy(() =>
-  import('./AudioSettingsPanel').then((m) => ({ default: m.AudioSettingsPanel }))
-);
 const ClubGrowthView = lazy(() =>
   import('./ClubGrowthView').then((m) => ({ default: m.ClubGrowthView }))
 );
@@ -107,16 +96,10 @@ type ClubSection =
   | 'fans'
   | 'academy'
   | 'hall-of-fame'
-  | 'history'
-  | 'audio';
+  | 'history';
 
 interface ClubViewProps {
   career: CareerState;
-  theme: 'dark' | 'light';
-  audioSettings: AudioSettings;
-  onUpdateAudioSettings: (next: AudioSettings) => void;
-  onToggleTheme: () => void;
-  onResetCareer: () => void;
   onUpdateManager?: (patch: Partial<ManagerProfileInput>) => { ok: boolean; error?: string };
   onUpgradeStadium: () => string | undefined;
   onSetTicketTier: (tier: TicketPriceTier) => void;
@@ -158,16 +141,10 @@ const SECTION_TITLE_KEYS: Record<Exclude<ClubSection, 'hub'>, TranslationKey> = 
   academy: 'club.secAcademy',
   'hall-of-fame': 'club.secHof',
   history: 'club.secHistory',
-  audio: 'club.secAudio',
 };
 
 const ClubViewInner: React.FC<ClubViewProps> = ({
   career,
-  theme,
-  audioSettings,
-  onUpdateAudioSettings,
-  onToggleTheme,
-  onResetCareer,
   onUpdateManager,
   onUpgradeStadium,
   onSetTicketTier,
@@ -185,9 +162,8 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
   onNegotiateManagerOffer,
   onRejectManagerOffer,
 }) => {
-  const { lang, isRtl, setLang, t } = useLanguage();
+  const { lang, isRtl, t } = useLanguage();
   const [section, setSection] = useState<ClubSection>('hub');
-  const [confirmReset, setConfirmReset] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const userClub = career.clubs[career.userClubId];
@@ -757,110 +733,6 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
               </button>
             </div>
           </section>
-
-          {/* Group 3: App Preferences */}
-          <section className="space-y-1.5">
-            <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              {t('club.groupPreferences')}
-            </h3>
-            <div className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setLang(lang === 'fa' ? 'en' : 'fa')}
-                aria-label={t('lang.switchAria')}
-                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  <Globe className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
-                  <span>{t('lang.label')}</span>
-                </div>
-                <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">
-                  {lang === 'fa' ? 'فارسی' : 'English'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label={theme === 'dark' ? t('theme.switchLight') : t('theme.switchDark')}
-                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
-              >
-                <div className="flex items-center gap-3">
-                  {theme === 'dark' ? (
-                    <Sun className="w-4 h-4 text-amber-500" aria-hidden="true" />
-                  ) : (
-                    <Moon className="w-4 h-4 text-neutral-600" aria-hidden="true" />
-                  )}
-                  <span>{t('theme.appearance')}</span>
-                </div>
-                <span className="text-xs font-semibold text-orange-600 dark:text-orange-400">
-                  {theme === 'dark' ? t('theme.dark') : t('theme.light')}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openSection('audio')}
-                className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium active:bg-neutral-100 dark:active:bg-neutral-800 cursor-pointer"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  {audioSettings.muted ? (
-                    <VolumeX className="w-4 h-4 text-rose-500 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Volume2
-                      className="w-4 h-4 text-orange-600 dark:text-orange-400 shrink-0"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{t('club.secAudio')}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-xs font-semibold text-orange-600 dark:text-orange-400 font-mono-num">
-                    {audioSettings.muted
-                      ? t('club.audioMuted')
-                      : t('club.audioCrowd', { pct: audioSettings.crowd })}
-                  </span>
-                  <ChevronRight className={chevronClass} aria-hidden="true" />
-                </div>
-              </button>
-
-              {!confirmReset ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="w-full min-h-[54px] px-4 py-3 flex items-center justify-between text-sm font-medium text-rose-600 dark:text-rose-400 active:bg-rose-50 dark:active:bg-rose-950/30 cursor-pointer"
-                >
-                  <div className="flex items-center gap-3">
-                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                    <span>{t('club.startNewCareer')}</span>
-                  </div>
-                  <span className="text-xs opacity-80">{t('club.resetSave')}</span>
-                </button>
-              ) : (
-                <div className="p-4 space-y-3 bg-rose-50/60 dark:bg-rose-950/25">
-                  <p className="text-xs text-rose-900 dark:text-rose-200 font-medium">
-                    {t('club.resetConfirmText', { club: userClub.name })}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmReset(false)}
-                      className="min-h-[44px] rounded-xl border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs font-semibold cursor-pointer"
-                    >
-                      {t('club.keepPlaying')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onResetCareer}
-                      className="min-h-[44px] rounded-xl bg-rose-600 text-white text-xs font-semibold cursor-pointer"
-                    >
-                      {t('club.confirmReset')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </section>
         </div>
       )}
 
@@ -926,15 +798,6 @@ const ClubViewInner: React.FC<ClubViewProps> = ({
 
         {/* SECTION: COMPLETE CLUB HISTORY & LEGACY */}
         {section === 'history' && <ClubHistoryLegacyView career={career} />}
-
-        {/* SECTION: MATCHDAY AUDIO SETTINGS */}
-        {section === 'audio' && (
-          <AudioSettingsPanel
-            settings={audioSettings}
-            onChange={onUpdateAudioSettings}
-            onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
-          />
-        )}
       </Suspense>
 
       {/* SECTION: STADIUM & TICKET PRICING */}
