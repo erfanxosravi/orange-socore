@@ -114,6 +114,14 @@ interface ClubViewProps {
   onUpgradeAcademy?: (kind: 'facility' | 'coach') => string | undefined;
   onScoutYouth?: (region: ScoutingRegion) => { foundCount?: number; error?: string };
   onPromoteYouth?: (prospectId: string) => { playerName?: string; error?: string };
+  onExtendManagerContract?: () => { success: boolean; messageEn: string; messageFa: string };
+  onAcceptManagerOffer?: (offerId: string) => { error?: string };
+  onNegotiateManagerOffer?: (
+    offerId: string,
+    desiredSalary: number,
+    desiredYears: number
+  ) => { accepted: boolean; messageEn: string; messageFa: string };
+  onRejectManagerOffer?: (offerId: string) => void;
 }
 
 const SECTION_TITLE_KEYS: Record<Exclude<ClubSection, 'hub'>, TranslationKey> = {
@@ -149,6 +157,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
   onUpgradeAcademy,
   onScoutYouth,
   onPromoteYouth,
+  onExtendManagerContract,
+  onAcceptManagerOffer,
+  onNegotiateManagerOffer,
+  onRejectManagerOffer,
 }) => {
   const { lang, isRtl, setLang, t } = useLanguage();
   const [section, setSection] = useState<ClubSection>('hub');
@@ -234,6 +246,9 @@ export const ClubView: React.FC<ClubViewProps> = ({
   const eventAvailable = !career.seasonComplete && mgmt.lastEventMatchday < career.matchday;
   const activeTicketOpt = getTicketOption(mgmt.ticketTier);
   const activeTicketLabel = translateTicketTier(mgmt.ticketTier, lang).label;
+  const pendingManagerOffersCount = (career.managerOffers ?? []).filter(
+    (o) => o.status === 'pending' || o.status === 'negotiated'
+  ).length;
   const chevronClass = `w-4 h-4 text-neutral-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`;
 
   const openSection = (next: ClubSection) => {
@@ -483,7 +498,14 @@ export const ClubView: React.FC<ClubViewProps> = ({
                     {manager.lastName[0] ?? 'G'}
                   </div>
                   <div className="min-w-0">
-                    <div className="font-semibold text-sm">{t('club.secManager')}</div>
+                    <div className="font-semibold text-sm flex items-center gap-2">
+                      <span>{t('club.secManager')}</span>
+                      {pendingManagerOffersCount > 0 && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-orange-500 text-white font-mono-num text-[10px] font-bold">
+                          {pendingManagerOffersCount}
+                        </span>
+                      )}
+                    </div>
                     <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                       {managerFullName} · {t('mgr.repShort', { rep: manager.reputation })}
                     </div>
@@ -819,6 +841,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
           onUpdateManager={(patch) =>
             onUpdateManager?.(patch) ?? { ok: false, error: 'Unavailable' }
           }
+          onExtendManagerContract={onExtendManagerContract}
+          onAcceptManagerOffer={onAcceptManagerOffer}
+          onNegotiateManagerOffer={onNegotiateManagerOffer}
+          onRejectManagerOffer={onRejectManagerOffer}
         />
       )}
 

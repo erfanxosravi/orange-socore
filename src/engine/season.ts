@@ -16,7 +16,7 @@ import {
   estimateMatchdayTicketForecast,
   getWeeklyCommercialBreakdown,
 } from './clubOps';
-import { buildAllClubs, calculatePlayerValue, calculatePlayerWage, getClubsForLeague, getLeagueDef } from './data';
+import { buildAllClubs, calculatePlayerValue, calculatePlayerWage, getClubsForLeague, getLeagueDef, LEAGUES } from './data';
 import {
   applyFanActionReaction,
   buildInitialFanStates,
@@ -26,7 +26,7 @@ import {
   updateFanStateAfterMatch,
   updateRivalriesAfterMatch,
 } from './fansAndRivals';
-import { autoPickLineup } from './formations';
+import { autoPickLineup, recommendBestFormationForSquad } from './formations';
 import { assignAvailableShirtNumber, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { getPlayerMonths, MATCHDAY_MONTHS_STEP, OFFSEASON_MONTHS_STEP } from './harmony';
 import {
@@ -45,6 +45,7 @@ import {
 import { generateDoubleRoundRobin } from './schedule';
 import { createStarterSponsorContract } from './sponsors';
 import { createDefaultClubTactics, ensureClubTactics } from './tacticsEngine';
+import { processMatchdayTransferRequestsAndOffers } from './transferRequests';
 import {
   enrichTransferTarget,
   resolveLoansAtSeasonEnd,
@@ -64,11 +65,15 @@ import {
 } from './internationalCompetitions';
 import {
   createDefaultManagerProfile,
+  ensureManagerContract,
   ensureManagerProfile,
+  generateManagerJobOffers,
   recordManagerMatchResult,
   recordManagerSeasonSummary,
+  simulateAiManagerMovements,
   type ManagerProfileInput,
 } from './managerEngine';
+import { ensurePlayerNationalityProfile, simulateInternationalWindow } from './nationality';
 import {
   advanceYouthAcademySeason,
   createInitialYouthAcademy,
@@ -172,24 +177,26 @@ export function generateWeeklyMarket(
         id: `mkt-s${season}-w${week}-${i}`,
         sellerClubName: sellerLabel,
         askingPrice,
-        player: ensurePlayerCondition(
-          ensurePlayerCareerProfile({
-            id: `tr-s${season}-w${week}-${i}`,
-            name: template.name,
-            position: template.pos,
-            role: template.role,
-            age: template.age,
-            rating,
-            value,
-            wage: calculatePlayerWage(rating),
-            goals: 0,
-            assists: 0,
-            appearances: 0,
-            yellowCards: 0,
-            nationality: template.nat,
-            monthsAtClub: 0,
-            shirtNumber: 0,
-          })
+        player: ensurePlayerNationalityProfile(
+          ensurePlayerCondition(
+            ensurePlayerCareerProfile({
+              id: `tr-s${season}-w${week}-${i}`,
+              name: template.name,
+              position: template.pos,
+              role: template.role,
+              age: template.age,
+              rating,
+              value,
+              wage: calculatePlayerWage(rating),
+              goals: 0,
+              assists: 0,
+              appearances: 0,
+              yellowCards: 0,
+              nationality: template.nat,
+              monthsAtClub: 0,
+              shirtNumber: 0,
+            })
+          )
         ),
       };
       targets.push(enrichTransferTarget(baseTarget, clubs, 76, rng));
@@ -218,16 +225,18 @@ export function generateWeeklyMarket(
         sellerClubId: seller.id,
         sellerClubName: seller.name,
         askingPrice,
-        player: ensurePlayerCondition(
-          ensurePlayerCareerProfile({
-            ...candidate,
-            id: `tr-s${season}-w${week}-${i}`,
-            goals: 0,
-            assists: 0,
-            appearances: 0,
-            yellowCards: 0,
-            monthsAtClub: 0,
-          })
+        player: ensurePlayerNationalityProfile(
+          ensurePlayerCondition(
+            ensurePlayerCareerProfile({
+              ...candidate,
+              id: `tr-s${season}-w${week}-${i}`,
+              goals: 0,
+              assists: 0,
+              appearances: 0,
+              yellowCards: 0,
+              monthsAtClub: 0,
+            })
+          )
         ),
       };
       targets.push(enrichTransferTarget(baseTarget, clubs, seller.baseOvr, rng));
@@ -249,9 +258,12 @@ export function createNewCareer(
     const initializedClub: Club = {
       ...club,
       squad: club.squad.map((p) => {
-        const prepped = ensurePlayerCondition(ensurePlayerCareerProfile(p));
+        const prepped = ensurePlayerNationalityProfile(
+          ensurePlayerCondition(ensurePlayerCareerProfile(p))
+        );
         return {
           ...prepped,
+          availabilityStatus: prepped.availabilityStatus ?? 'not-for-sale',
           achievements: ensurePlayerAchievements(prepped),
         };
       }),
@@ -260,8 +272,13 @@ export function createNewCareer(
     clubs[id] = initializedClub;
   }
 
-  const leagueClubs = getClubsForLeague(clubs, leagueId);
-  const fixtures = generateDoubleRoundRobin(leagueClubs);
+  const leagueFixtures: Partial<Record<LeagueId, Fixture[]>> = {};
+  for (const l of LEAGUES) {
+    const lid = l.id as LeagueId;
+    const lClubs = getClubsForLeague(clubs, lid);
+    leagueFixtures[lid] = generateDoubleRoundRobin(lClubs);
+  }
+  const fixtures = leagueFixtures[leagueId] ?? generateDoubleRoundRobin(getClubsForLeague(clubs, leagueId));
   const transferMarket = generateWeeklyMarket(clubs, userClubId, 1, 1, rng);
   const { hallOfFame, retiredNumbers } = buildInitialHallOfFameAndRetired(clubs);
   const clubManagement = createInitialClubManagement(clubs[userClubId]);
@@ -277,7 +294,7 @@ export function createNewCareer(
     youthAcademy.facilityLevel
   );
   const dressingRoom = buildDressingRoom(clubs[userClubId]);
-  const manager = createDefaultManagerProfile(managerInput);
+  const manager = ensureManagerContract(createDefaultManagerProfile(managerInput), clubs[userClubId], 1);
   const internationalCompetitions = createInitialInternationalCompetitions(
     clubs,
     leagueId,
@@ -321,6 +338,16 @@ export function createNewCareer(
     manager,
     internationalCompetitions,
     globalAwards,
+    transferOffers: [],
+    transferHistoryLog: [],
+    playerTransferRequests: [],
+    shortlistPlayerIds: [],
+    managerOffers: [],
+    notifications: [],
+    leagueFixtures,
+    autoLineupEnabled: false,
+    squadRotationEnabled: false,
+    autoSubMinorInjuries: true,
   };
 }
 
@@ -449,6 +476,8 @@ function applyMatchResultToClubs(
     const club = nextClubs[clubId];
     if (!club) return;
     const starterIds = new Set(club.squad.slice(0, 11).map((p) => p.id));
+    const subInIds = new Set((isHome ? result.homeSubInIds : result.awaySubInIds) ?? []);
+    const playedIds = new Set<string>([...starterIds, ...subInIds]);
     const goalsMap = new Map<string, number>();
     const assistsMap = new Map<string, number>();
     const cardsMap = new Map<string, number>();
@@ -473,12 +502,13 @@ function applyMatchResultToClubs(
     const withStats: Club = {
       ...club,
       squad: club.squad.map((p) => {
+        const played = playedIds.has(p.id);
         const started = starterIds.has(p.id);
         const g = goalsMap.get(p.id) ?? 0;
         const a = assistsMap.get(p.id) ?? 0;
         const y = cardsMap.get(p.id) ?? 0;
         const csInc = started && keptCleanSheet && (p.position === 'GK' || p.position === 'DEF') ? 1 : 0;
-        const matchRating = started
+        const matchRating = played
           ? Math.max(
               5.0,
               Math.min(
@@ -496,7 +526,7 @@ function applyMatchResultToClubs(
           : 0;
         return {
           ...p,
-          appearances: started ? p.appearances + 1 : p.appearances,
+          appearances: played ? p.appearances + 1 : p.appearances,
           goals: p.goals + g,
           assists: p.assists + a,
           yellowCards: p.yellowCards + y,
@@ -518,7 +548,7 @@ function applyMatchResultToClubs(
 
     const withCondition = applyPostMatchdayConditionUpdate(
       withStats,
-      starterIds,
+      playedIds,
       sideInjuries,
       redSet,
       activeStyle,
@@ -532,7 +562,7 @@ function applyMatchResultToClubs(
     const outcome: 'W' | 'D' | 'L' = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
     const withMorale = updateSquadMoraleAfterMatch(
       withCondition,
-      starterIds,
+      playedIds,
       outcome,
       Boolean(result.isDerby)
     );
@@ -630,12 +660,50 @@ export function commitMatchday(
     return updatedFx;
   });
 
+  // Also simulate matchday md across the other 5 leagues so all 6 leagues remain synchronized
+  const nextLeagueFixtures: Partial<Record<LeagueId, Fixture[]>> = {
+    ...(state.leagueFixtures ?? {}),
+    [state.leagueId]: nextFixtures,
+  };
+  for (const l of LEAGUES) {
+    const lid = l.id as LeagueId;
+    if (lid === state.leagueId) continue;
+    const rawFx = nextLeagueFixtures[lid];
+    if (!rawFx || rawFx.length === 0) continue;
+    const updatedOtherFx = rawFx.map((fx) => {
+      if (fx.matchday !== md || fx.played) return fx;
+      const hClub = nextClubs[fx.homeClubId];
+      const aClub = nextClubs[fx.awayClubId];
+      if (!hClub || !aClub) return fx;
+      const riv = findRivalry(nextRivalries, fx.homeClubId, fx.awayClubId);
+      const simRes = simulateFullFixture(fx, hClub, aClub, rng, { rivalry: riv });
+      nextClubs = applyMatchResultToClubs(nextClubs, simRes, state.season, md, trainingLevels, rng);
+      const doneFx: Fixture = {
+        ...fx,
+        played: true,
+        homeGoals: simRes.homeGoals,
+        awayGoals: simRes.awayGoals,
+        homeShots: simRes.homeShots,
+        awayShots: simRes.awayShots,
+        homeOnTarget: simRes.homeOnTarget,
+        awayOnTarget: simRes.awayOnTarget,
+        homePossession: simRes.homePossession,
+        events: simRes.events,
+        refereeReport: simRes.refereeReport,
+      };
+      completedFixtures.push(doneFx);
+      return doneFx;
+    });
+    nextLeagueFixtures[lid] = updatedOtherFx;
+  }
+
   // Process weekly finances for user club (with fan attendance & derby factor)
   const userClub = nextClubs[state.userClubId];
   const leagueDef = getLeagueDef(state.leagueId);
   const leagueClubs = getClubsForLeague(nextClubs, state.leagueId);
   const preRoundStandings = computeStandings(leagueClubs, state.fixtures);
   const postRoundStandings = computeStandings(leagueClubs, nextFixtures);
+  const userPostRank = postRoundStandings.find((s) => s.clubId === state.userClubId)?.rank ?? 5;
   const wasHome = userLiveResult.homeClubId === state.userClubId;
   const oppClub = nextClubs[wasHome ? userLiveResult.awayClubId : userLiveResult.homeClubId] ?? null;
   const userGoals = wasHome ? userLiveResult.homeGoals : userLiveResult.awayGoals;
@@ -818,6 +886,23 @@ export function commitMatchday(
   );
   nextClubs = retirementCheck.clubs;
 
+  // International Break Windows (MD 5, 11, 16) updating national team caps, goals & call-ups
+  if (!seasonComplete && (md === 5 || md === 11 || md === 16)) {
+    const intlWin = simulateInternationalWindow(nextClubs, state.season, md, false, rng);
+    nextClubs = intlWin.clubs;
+  }
+
+  // Automatically pick best fit Starting XI for user club if Auto-Lineup automation is enabled
+  if (!seasonComplete && state.autoLineupEnabled && nextClubs[state.userClubId]) {
+    const uc = nextClubs[state.userClubId];
+    nextClubs[state.userClubId] = {
+      ...uc,
+      squad: autoPickLineup(uc.squad, uc.formation, {
+        preferRotation: Boolean(state.squadRotationEnabled),
+      }),
+    };
+  }
+
   const retiredNames = new Set((state.retiredPlayers ?? []).map((r) => r.playerName));
   const nextMarket = seasonComplete
     ? state.transferMarket
@@ -872,12 +957,14 @@ export function commitMatchday(
     }
   }
 
-  // Update Personalized Manager career match record
+  // Update Personalized Manager career match record & job security
   const nextManager = recordManagerMatchResult(
     ensureManagerProfile(state),
     userGoals,
     oppGoals,
-    userMatchIsDerby
+    userMatchIsDerby,
+    userPostRank,
+    userClub.objective.targetMaxRank
   );
 
   // Update live Global Player Rankings
@@ -905,6 +992,7 @@ export function commitMatchday(
     matchday: nextMatchday,
     clubs: nextClubs,
     fixtures: nextFixtures,
+    leagueFixtures: nextLeagueFixtures,
     transferMarket: nextMarket,
     finances: [...financeEntries, ...state.finances],
     seasonComplete,
@@ -936,10 +1024,13 @@ export function commitMatchday(
     };
   }
 
-  // System 5: Simulate lively AI-to-AI transfer market activity
+  // Advance Transfer Requests, Incoming Offers, Shortlist Alerts, AI Transfers, Manager Job Offers & AI Manager Carousel
   if (!seasonComplete) {
     nextState = simulateAiTransferActivity(nextState, rng);
+    nextState = processMatchdayTransferRequestsAndOffers(nextState, userPostRank, rng);
+    nextState = simulateAiManagerMovements(nextState, rng);
   }
+  nextState = generateManagerJobOffers(nextState, rng);
 
   return nextState;
 }
@@ -1171,8 +1262,12 @@ export function advanceToNewSeason(
   const sponsorBonus = sponsorMet ? activeSponsor.objectiveBonus : 0;
   const wonTitle = userRow.rank === 1 ? 1 : 0;
 
+  // Simulate season-end International Tournament Window before aging & stats reset
+  const intlSeasonEnd = simulateInternationalWindow(state.clubs, state.season, 18, true, rng);
+  const stateAfterIntlEnd: CareerState = { ...state, clubs: intlSeasonEnd.clubs };
+
   // Resolve expiring loans before aging & retirements
-  const afterLoans = resolveLoansAtSeasonEnd(state);
+  const afterLoans = resolveLoansAtSeasonEnd(stateAfterIntlEnd);
 
   // Process end-of-season retirements, career stats preservation, and Hall of Fame inductions
   const retirementOutcome = processEndOfSeasonRetirements(afterLoans, champion.clubId, rng);
@@ -1182,7 +1277,9 @@ export function advanceToNewSeason(
   for (const [id, club] of Object.entries(retirementOutcome.clubs)) {
     const trainingLevel = state.clubReputations?.[id]?.trainingLevel ?? 1;
     const updatedSquad = club.squad.map((rawPlayer) => {
-      const p = ensurePlayerCondition(ensurePlayerCareerProfile(rawPlayer));
+      const p = ensurePlayerNationalityProfile(
+        ensurePlayerCondition(ensurePlayerCareerProfile(rawPlayer))
+      );
       const nextAge = p.age + 1;
       const fitness = p.fitness ?? 75;
       const isHighLongevity = fitness >= 86 && p.personality === 'driven';
@@ -1231,6 +1328,7 @@ export function advanceToNewSeason(
         matchRatingSum: 0,
         internationalGoals: 0,
         internationalAssists: 0,
+        internationalCallUp: false,
         fatigue: 12,
         sharpness: 82,
         injury: undefined,
@@ -1256,8 +1354,14 @@ export function advanceToNewSeason(
   }
 
   const nextSeason = state.season + 1;
-  const nextLeagueClubs = getClubsForLeague(agedClubs, state.leagueId);
-  const nextFixtures = generateDoubleRoundRobin(nextLeagueClubs);
+  const nextLeagueFixtures: Partial<Record<LeagueId, Fixture[]>> = {};
+  for (const l of LEAGUES) {
+    const lid = l.id as LeagueId;
+    nextLeagueFixtures[lid] = generateDoubleRoundRobin(getClubsForLeague(agedClubs, lid));
+  }
+  const nextFixtures =
+    nextLeagueFixtures[state.leagueId] ??
+    generateDoubleRoundRobin(getClubsForLeague(agedClubs, state.leagueId));
   const retiredNames = new Set(retirementOutcome.retiredPlayers.map((r) => r.playerName));
   const nextMarket = generateWeeklyMarket(
     agedClubs,
@@ -1420,12 +1524,13 @@ export function advanceToNewSeason(
     ),
   };
 
-  return {
+  let nextSeasonState: CareerState = {
     ...state,
     season: nextSeason,
     matchday: 1,
     clubs: agedClubs,
     fixtures: nextFixtures,
+    leagueFixtures: nextLeagueFixtures,
     transferMarket: nextMarket,
     finances: [...newFinances, ...state.finances],
     history: [historyEntry, ...state.history],
@@ -1444,6 +1549,9 @@ export function advanceToNewSeason(
     manager: nextManager,
     internationalCompetitions: nextIntl,
     globalAwards: refreshedGlobalAwards,
+    transferOffers: (state.transferOffers ?? []).map((o) =>
+      o.status === 'pending' || o.status === 'countered' ? { ...o, status: 'expired' as const } : o
+    ),
     clubManagement: {
       ...mgmt,
       lastEventMatchday: 0,
@@ -1452,6 +1560,62 @@ export function advanceToNewSeason(
         seasonsRemaining: nextSponsorRemaining,
       },
     },
+  };
+
+  nextSeasonState = generateManagerJobOffers(nextSeasonState, rng);
+  return nextSeasonState;
+}
+
+export function markNotificationsRead(state: CareerState, notificationId?: string): CareerState {
+  const current = state.notifications ?? [];
+  if (current.length === 0) return state;
+  return {
+    ...state,
+    notifications: current.map((n) =>
+      !notificationId || n.id === notificationId ? { ...n, read: true } : n
+    ),
+  };
+}
+
+export function applySquadManagementPreferences(
+  state: CareerState,
+  patch: {
+    autoLineupEnabled?: boolean;
+    squadRotationEnabled?: boolean;
+    autoSubMinorInjuries?: boolean;
+  }
+): CareerState {
+  const autoLineupEnabled =
+    patch.autoLineupEnabled !== undefined ? patch.autoLineupEnabled : Boolean(state.autoLineupEnabled);
+  const squadRotationEnabled =
+    patch.squadRotationEnabled !== undefined ? patch.squadRotationEnabled : Boolean(state.squadRotationEnabled);
+  const autoSubMinorInjuries =
+    patch.autoSubMinorInjuries !== undefined
+      ? patch.autoSubMinorInjuries
+      : Boolean(state.autoSubMinorInjuries);
+
+  let nextClubs = state.clubs;
+  const userClub = state.clubs[state.userClubId];
+  if (userClub && autoLineupEnabled) {
+    const recommended = recommendBestFormationForSquad(userClub.squad, userClub.formation);
+    const chosenFormation = recommended.formation ? userClub.formation : userClub.formation;
+    nextClubs = {
+      ...state.clubs,
+      [userClub.id]: {
+        ...userClub,
+        squad: autoPickLineup(userClub.squad, chosenFormation, {
+          preferRotation: squadRotationEnabled,
+        }),
+      },
+    };
+  }
+
+  return {
+    ...state,
+    clubs: nextClubs,
+    autoLineupEnabled,
+    squadRotationEnabled,
+    autoSubMinorInjuries,
   };
 }
 

@@ -18,6 +18,7 @@ import {
   getEffectivePlayerRating,
   getHarmonyEffectiveRating,
   getTeamLineRatings,
+  recommendBestFormationForSquad,
   swapSquadPlayers,
 } from './formations';
 import {
@@ -52,9 +53,12 @@ import {
   CommentaryQueueManager,
   DEFAULT_MATCH_SPEED_SETTINGS,
   estimateSpeechDurationMs,
+  formatMatchSpeedMultiplier,
   getAdaptiveTickDelayMs,
   getEventCommentaryPriority,
   getNextMatchSpeedMultiplier,
+  MATCH_SPEED_MULTIPLIERS,
+  MATCH_SPEED_OPTIONS,
   normalizeMatchSpeedSettings,
   resolveMatchSpeedConfig,
   shouldSpeakEventAtSpeed,
@@ -101,10 +105,32 @@ import {
   updateSlotInstruction,
 } from './tacticsEngine';
 import {
+  acceptManagerJobOffer,
   buildManagerPressHeadline,
+  extendManagerContract,
+  generateManagerJobOffers,
   getManagerFullName,
+  negotiateManagerJobOffer,
+  rejectManagerJobOffer,
+  simulateAiManagerMovements,
   updateManagerProfile,
 } from './managerEngine';
+import {
+  ensurePlayerNationalityProfile,
+  getCountryInfo,
+  simulateInternationalWindow,
+} from './nationality';
+import {
+  getInterestedClubsForPlayer,
+  processMatchdayTransferRequestsAndOffers,
+  resolvePlayerTransferRequest,
+  respondToIncomingOffer,
+  respondToOutgoingCounteroffer,
+  searchAllWorldPlayers,
+  setUserPlayerAvailability,
+  submitOutgoingTransferOffer,
+  toggleShortlistPlayer,
+} from './transferRequests';
 import {
   INTERNATIONAL_COMPETITIONS,
   INTERNATIONAL_COMPETITION_LIST,
@@ -1072,12 +1098,12 @@ test('match speed presets and smart commentary synchronization prevent overlaps 
   assert.equal(DEFAULT_MATCH_SPEED_SETTINGS.multiplier, 1.5);
   assert.equal(normal125Cfg.baseMsPerMinute, 544);
   assert.equal(normalCfg.baseMsPerMinute, 453);
-  assert.equal(getNextMatchSpeedMultiplier(1.5), 1.25);
+  assert.equal(getNextMatchSpeedMultiplier(1.5), 1.75);
   assert.equal(getNextMatchSpeedMultiplier(1.25), 1.5);
   assert.ok(slowCfg.baseMsPerMinute > normal125Cfg.baseMsPerMinute);
   assert.ok(normal125Cfg.baseMsPerMinute > normalCfg.baseMsPerMinute);
   assert.ok(normalCfg.baseMsPerMinute > fastCfg.baseMsPerMinute);
-  assert.equal(customClamped.customMsPerMinute, 220);
+  assert.equal(customClamped.customMsPerMinute, 140);
 
   // Speed-aware event filtering
   assert.equal(shouldSpeakEventAtSpeed('pass', { preset: 'slow', customMsPerMinute: 680 }), true);
@@ -1774,6 +1800,308 @@ test('Major Update: All 16 Global Awards are deterministic, performance-based, p
   assert.ok(migrated.globalAwards && migrated.globalAwards.currentRankings.world.length >= 10);
   assert.ok(migrated.clubs[migrated.userClubId].squad[0].achievements);
 });
+
+test('Match speed presets (1.00x to 4.00x) cycle cleanly, synchronize tick delays, and clamp bounds', () => {
+  assert.deepEqual([...MATCH_SPEED_MULTIPLIERS], [1, 1.25, 1.5, 1.75, 2, 4]);
+  assert.equal(MATCH_SPEED_OPTIONS.length, 6);
+  assert.equal(formatMatchSpeedMultiplier(1), '1.00x');
+  assert.equal(formatMatchSpeedMultiplier(1.75), '1.75x');
+  assert.equal(formatMatchSpeedMultiplier(4), '4.00x');
+
+  // Cycle passes cleanly through all 6 speeds
+  let cur: (typeof MATCH_SPEED_MULTIPLIERS)[number] = 1;
+  const visited: number[] = [cur];
+  for (let i = 0; i < 6; i++) {
+    cur = getNextMatchSpeedMultiplier(cur);
+    visited.push(cur);
+  }
+  assert.deepEqual(visited, [1, 1.25, 1.5, 1.75, 2, 4, 1]);
+
+  // Higher speed strictly lowers or matches tick delay without crashing or dipping below 140ms
+  const d1 = getAdaptiveTickDelayMs({
+    speedSettings: { preset: 'normal', customMsPerMinute: 453, multiplier: 1 },
+    latestEventType: 'goal',
+    isCommentaryActive: false,
+    estimatedRemainingSpeechMs: 100,
+    queuedCommentaryCount: 0,
+    audioMutedOrSilent: false,
+  });
+  const d2 = getAdaptiveTickDelayMs({
+    speedSettings: { preset: 'normal', customMsPerMinute: 453, multiplier: 2 },
+    latestEventType: 'goal',
+    isCommentaryActive: false,
+    estimatedRemainingSpeechMs: 100,
+    queuedCommentaryCount: 0,
+    audioMutedOrSilent: false,
+  });
+  const d4 = getAdaptiveTickDelayMs({
+    speedSettings: { preset: 'normal', customMsPerMinute: 453, multiplier: 4 },
+    latestEventType: 'pass',
+    isCommentaryActive: false,
+    estimatedRemainingSpeechMs: 0,
+    queuedCommentaryCount: 0,
+    audioMutedOrSilent: false,
+  });
+  assert.ok(d1 >= d2);
+  assert.ok(d4 >= 140);
+});
+
+test('Live match auto-substitutions, minor injury preference, max 5 sub limit, and appearance credit', () => {
+  const rng = makeSeededRng(7701);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const fx = career.fixtures.find((f) => f.matchday === 1 && f.homeClubId === 'ars') ?? career.fixtures[0];
+  const home = career.clubs[fx.homeClubId];
+  const away = career.clubs[fx.awayClubId];
+
+  // Deterministic injury on minute 15 -> with autoSubMinorInjuries=true, sub should trigger; with false, minor injuries stay on pitch unless moderate/severe
+  let live = createLiveMatch(fx, home, away, {
+    userClubId: 'ars',
+    autoSubMinorInjuries: true,
+    rng,
+  });
+  assert.equal(live.homeActiveIds?.length, 11);
+  assert.ok((live.homeBenchIds?.length ?? 0) >= 5);
+  assert.equal(live.maxSubs, 5);
+
+  const subbedSet = new Set<string>();
+  while (!live.finished) {
+    live = stepLiveMatchMinute(live, home, away, {
+      userClubId: 'ars',
+      autoSubMinorInjuries: true,
+      rng,
+    });
+    for (const id of live.homeSubInIds ?? []) subbedSet.add(id);
+  }
+
+  assert.ok((live.homeSubsUsed ?? 0) <= 5, 'User substitutions must never exceed maxSubs=5');
+  assert.ok((live.awaySubsUsed ?? 0) <= 5, 'AI substitutions must never exceed maxSubs=5');
+  assert.ok((live.homeSubsUsed ?? 0) >= 1, 'Second-half fatigue/tactical auto-sub should occur');
+  assert.ok(live.homeEffectiveFormation);
+
+  // Committing matchday credits appearances to starters AND subbed-in players
+  const preApps = new Map(home.squad.map((p) => [p.id, p.appearances]));
+  career = commitMatchday(career, live, rng);
+  const updatedHome = career.clubs[home.id];
+  for (const subInId of subbedSet) {
+    const updatedPlayer = updatedHome.squad.find((p) => p.id === subInId);
+    if (updatedPlayer) {
+      assert.equal(
+        updatedPlayer.appearances,
+        (preApps.get(subInId) ?? 0) + 1,
+        `Substitute ${updatedPlayer.name} must receive appearance credit`
+      );
+    }
+  }
+});
+
+test('Smart autoPickLineup excludes injured/suspended players, rotates fatigued stars, and recommends best formation', () => {
+  const rng = makeSeededRng(3312);
+  const career = createNewCareer('premier-league', 'ars', rng);
+  const club = career.clubs['ars'];
+  const bestFwd = club.squad.find((p) => p.position === 'FWD')!;
+  const bestMid = club.squad.find((p) => p.position === 'MID')!;
+
+  const patchedSquad = club.squad.map((p) => {
+    if (p.id === bestFwd.id) {
+      return { ...p, injury: createPlayerInjury(bestFwd, 'hamstring', 1, 1, rng), suspendedMatches: 0 };
+    }
+    if (p.id === bestMid.id) {
+      return { ...p, suspendedMatches: 2 };
+    }
+    return p;
+  });
+
+  const picked = autoPickLineup(patchedSquad, '4-3-3');
+  const starterIds = new Set(picked.slice(0, 11).map((p) => p.id));
+  assert.ok(!starterIds.has(bestFwd.id), 'Injured starter must be moved out of Starting XI');
+  assert.ok(!starterIds.has(bestMid.id), 'Suspended starter must be moved out of Starting XI');
+
+  // High fatigue rotation picks fresher option when preferRotation=true
+  const tiredSquad = club.squad.map((p, idx) => (idx < 11 ? { ...p, fatigue: 92 } : { ...p, fatigue: 10 }));
+  const rotated = autoPickLineup(tiredSquad, club.formation, { preferRotation: true });
+  const freshStarters = rotated.slice(0, 11).filter((p) => (p.fatigue ?? 0) < 50).length;
+  assert.ok(freshStarters >= 3, 'Rotation mode should bring fresh bench players into the XI');
+
+  const rec = recommendBestFormationForSquad(club.squad, club.formation);
+  assert.ok(FORMATION_LIST.includes(rec.formation));
+  assert.ok(rec.avgStarterOvr > 60);
+});
+
+test('Global player search across all 60 clubs, shortlist, player exchange, counteroffers, and player transfer requests', () => {
+  const rng = makeSeededRng(9091);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const userClub = career.clubs['ars'];
+  userClub.budget = 250_000_000;
+
+  // 1. Search players across all clubs (e.g. Bayern Munich in Bundesliga)
+  const bayernResults = searchAllWorldPlayers(career, { clubId: 'fcbm' }, 'en');
+  assert.ok(bayernResults.length >= 18, 'Global search must find Bayern players across leagues');
+
+  const spanishPlayers = searchAllWorldPlayers(career, { nationality: 'ESP', minRating: 78 }, 'en');
+  assert.ok(spanishPlayers.every((r) => r.player.nationality === 'ESP' || r.player.secondaryNationality === 'ESP'));
+  assert.ok(spanishPlayers.every((r) => r.player.rating >= 78));
+
+  // 2. Shortlist toggle
+  const targetRes = bayernResults.find((r) => r.player.rating >= 80 && r.player.rating <= 88) ?? bayernResults[0];
+  career = toggleShortlistPlayer(career, targetRes.player.id);
+  assert.ok(career.shortlistPlayerIds?.includes(targetRes.player.id));
+
+  // 3. Submit outgoing offer slightly below asking to trigger AI counteroffer, plus player exchange
+  const swapCandidate = userClub.squad[userClub.squad.length - 1];
+  const bidFee = Math.max(500_000, Math.round((targetRes.askingPrice * 0.78 - swapCandidate.value * 0.5) / 100_000) * 100_000);
+  const submitRes = submitOutgoingTransferOffer(career, {
+    playerId: targetRes.player.id,
+    dealType: 'permanent',
+    fee: bidFee,
+    proposedWage: Math.round(targetRes.player.wage * 1.25),
+    contractYears: 4,
+    exchangePlayerId: swapCandidate.id,
+  });
+  assert.ok(!submitRes.error && submitRes.offer);
+  career = submitRes.state;
+  if (submitRes.offer!.status === 'countered') {
+    const accRes = respondToOutgoingCounteroffer(career, submitRes.offer!.id, 'accept-counter');
+    assert.ok(!accRes.error && accRes.offer?.status === 'accepted');
+    career = accRes.state;
+  }
+  assert.ok(
+    career.clubs['ars'].squad.some((p) => p.id === targetRes.player.id),
+    'Signed player must join user squad'
+  );
+  assert.ok((career.transferHistoryLog?.length ?? 0) >= 1, 'Negotiation must be logged in transferHistoryLog');
+
+  // 4. Transfer list own player & test interested clubs + incoming offer resolution
+  const listedPlayer = career.clubs['ars'].squad[13];
+  const availRes = setUserPlayerAvailability(career, listedPlayer.id, 'available-transfer', listedPlayer.value);
+  assert.ok(!availRes.error);
+  career = availRes.state;
+  const interested = getInterestedClubsForPlayer(career, career.clubs['ars'].squad[13]);
+  assert.ok(Array.isArray(interested));
+
+  // Simulate matchday offers & player requests pipeline
+  const simReq = processMatchdayTransferRequestsAndOffers(
+    { ...career, matchday: 6 },
+    4,
+    makeSeededRng(42)
+  );
+  career = simReq;
+  if ((career.transferOffers ?? []).some((o) => o.direction === 'incoming' && o.status === 'pending')) {
+    const inc = career.transferOffers!.find((o) => o.direction === 'incoming' && o.status === 'pending')!;
+    const rejRes = respondToIncomingOffer(career, inc.id, 'reject');
+    assert.equal(rejRes.offer?.status, 'rejected');
+    career = rejRes.state;
+  }
+
+  // 5. Player transfer request resolution
+  const benchPlayer = career.clubs['ars'].squad[15];
+  career = {
+    ...career,
+    playerTransferRequests: [
+      {
+        id: 'preq-test-1',
+        playerId: benchPlayer.id,
+        playerName: benchPlayer.name,
+        playerPosition: benchPlayer.position,
+        playerRating: benchPlayer.rating,
+        playerNationality: benchPlayer.nationality,
+        clubId: 'ars',
+        reason: 'low-playing-time',
+        status: 'pending',
+        headline: 'Seeking regular football',
+        headlineFa: 'درخواست زمان بازی بیشتر',
+        detail: 'Player wants more starts.',
+        detailFa: 'بازیکن فرصت بازی بیشتری می‌خواهد.',
+        createdSeason: 1,
+        createdMatchday: 6,
+      },
+    ],
+  };
+  const convRes = resolvePlayerTransferRequest(career, 'preq-test-1', 'negotiate-role');
+  assert.equal(convRes.success, true);
+  assert.equal(convRes.state.playerTransferRequests?.[0].status, 'negotiated');
+});
+
+test('Manager career contract extension, AI club job offers, negotiation, and cross-league club switch', () => {
+  const rng = makeSeededRng(5521);
+  let career = createNewCareer('premier-league', 'ars', rng);
+
+  // Boost reputation & simulate enough progress so clubs across leagues make offers
+  career = {
+    ...career,
+    matchday: 9,
+    manager: {
+      ...career.manager!,
+      reputation: 88,
+      stats: { ...career.manager!.stats, matchesManaged: 20, wins: 15, trophies: 2 },
+    },
+  };
+
+  const extRes = extendManagerContract(career);
+  assert.equal(extRes.success, true);
+  assert.equal(extRes.state.manager?.contract?.yearsRemaining, 3);
+  career = extRes.state;
+
+  // Trigger AI job offers until at least one arrives
+  for (let i = 0; i < 6 && (career.managerOffers ?? []).length === 0; i++) {
+    career = generateManagerJobOffers(career, makeSeededRng(100 + i));
+  }
+  assert.ok((career.managerOffers?.length ?? 0) >= 1, 'High-rep manager should receive AI club offers');
+
+  const offer = career.managerOffers![0];
+  const negRes = negotiateManagerJobOffer(career, offer.id, Math.round(offer.proposedSalary * 1.1), 4);
+  assert.equal(negRes.accepted, true);
+  career = negRes.state;
+
+  // Reject test on secondary offer if present, or verify acceptManagerJobOffer switches club & keeps career history
+  const prevClubId = career.userClubId;
+  const switchRes = acceptManagerJobOffer(career, offer.id);
+  assert.ok(!switchRes.error);
+  career = switchRes.state;
+  assert.equal(career.userClubId, offer.clubId);
+  assert.notEqual(career.userClubId, prevClubId);
+  assert.equal(career.leagueId, offer.leagueId);
+  assert.equal(career.manager?.contract?.clubId, offer.clubId);
+  assert.ok((career.manager?.stats.trophies ?? 0) >= 2, 'Career trophies must persist after club change');
+
+  // Verify AI manager movement simulator works cleanly
+  const aiMoved = simulateAiManagerMovements({ ...career, matchday: 9 }, makeSeededRng(7));
+  assert.ok(aiMoved.clubs[aiMoved.userClubId]);
+});
+
+test('Player nationality dual profile, FIFA international windows, and legacy save migration', () => {
+  const rng = makeSeededRng(8812);
+  let career = createNewCareer('premier-league', 'ars', rng);
+  const sample = ensurePlayerNationalityProfile(career.clubs['ars'].squad[0]);
+  assert.ok(sample.countryOfBirth);
+  assert.ok(sample.representedNation);
+  assert.ok(typeof sample.nationalTeamCaps === 'number');
+  assert.ok(getCountryInfo(sample.nationality).colors.length === 3);
+
+  // International window at Matchday 5 updates national team caps and call-ups
+  const intlRes = simulateInternationalWindow(career.clubs, 1, 5, false, rng);
+  const calledPlayers = intlRes.clubs['ars'].squad.filter((p) => p.internationalCallUp);
+  assert.ok(calledPlayers.length >= 1, 'At least one Arsenal star should receive an international call-up');
+
+  // Backward-compatible migration of legacy saves missing v3/v4 fields
+  const legacySave = { ...career } as Partial<CareerState>;
+  delete legacySave.transferOffers;
+  delete legacySave.playerTransferRequests;
+  delete legacySave.managerOffers;
+  delete legacySave.notifications;
+  delete legacySave.shortlistPlayerIds;
+  delete legacySave.leagueFixtures;
+  delete legacySave.autoSubMinorInjuries;
+
+  const migrated = migrateCareerState(legacySave as CareerState);
+  assert.ok(Array.isArray(migrated.transferOffers));
+  assert.ok(Array.isArray(migrated.playerTransferRequests));
+  assert.ok(Array.isArray(migrated.managerOffers));
+  assert.ok(Array.isArray(migrated.notifications));
+  assert.ok(Array.isArray(migrated.shortlistPlayerIds));
+  assert.ok(migrated.leagueFixtures && Object.keys(migrated.leagueFixtures).length === 6);
+  assert.equal(migrated.autoSubMinorInjuries, true);
+});
+
 
 
 

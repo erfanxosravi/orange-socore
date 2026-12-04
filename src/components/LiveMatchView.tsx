@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   CheckCircle2,
   Compass,
   Crosshair,
   Flame,
+  Gauge,
   Pause,
   Play,
   Scale,
@@ -15,8 +17,10 @@ import { stadiumAudio } from '../engine/audioEngine';
 import { buildBroadcastCommentaryLine } from '../engine/commentary';
 import {
   DEFAULT_MATCH_SPEED_SETTINGS,
+  formatMatchSpeedMultiplier,
   getAdaptiveTickDelayMs,
   getNextMatchSpeedMultiplier,
+  MATCH_SPEED_OPTIONS,
   normalizeMatchSpeedMultiplier,
 } from '../engine/commentarySync';
 import { translateAtmosphereLabel } from '../engine/i18n';
@@ -62,6 +66,7 @@ interface LiveMatchViewProps {
   rivalry?: RivalryRecord | null;
   homeChemistryBoost?: number;
   awayChemistryBoost?: number;
+  autoSubMinorInjuries?: boolean;
   audioSettings: AudioSettings;
   onFinishMatchday: (result: LiveMatchState) => void;
 }
@@ -90,6 +95,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   rivalry = null,
   homeChemistryBoost = 0,
   awayChemistryBoost = 0,
+  autoSubMinorInjuries = false,
   audioSettings,
   onFinishMatchday,
 }) => {
@@ -102,6 +108,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     deriveInitialLiveTactic(userInitialClub, userIsHome)
   );
   const [aiReactionNote, setAiReactionNote] = useState<string | null>(null);
+  const [autoSubMinor, setAutoSubMinor] = useState<boolean>(autoSubMinorInjuries);
 
   const activeTacticMeta = useMemo(() => getLiveTacticMeta(liveTacticId), [liveTacticId]);
 
@@ -120,10 +127,9 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
       rivalry,
       homeChemistryBoost,
       awayChemistryBoost,
-      homeTacticalStyleOverride: userIsHome ? activeTacticMeta.mappedStyle : undefined,
-      awayTacticalStyleOverride: !userIsHome ? activeTacticMeta.mappedStyle : undefined,
+      autoSubMinorInjuries: autoSubMinor,
     }),
-    [userClubId, rivalry, homeChemistryBoost, awayChemistryBoost, userIsHome, activeTacticMeta.mappedStyle]
+    [userClubId, rivalry, homeChemistryBoost, awayChemistryBoost, autoSubMinor]
   );
 
   const [match, setMatch] = useState<LiveMatchState>(() =>
@@ -288,14 +294,24 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     );
   };
 
+  const handleSelectSpeed = (next: MatchSpeedMultiplier) => {
+    const normalized = normalizeMatchSpeedMultiplier(next);
+    setSpeedMultiplier(normalized);
+    saveMatchSpeedSettings({
+      ...DEFAULT_MATCH_SPEED_SETTINGS,
+      preset: 'normal',
+      multiplier: normalized,
+    });
+  };
+
   const handleToggleSpeed = () => {
-    setSpeedMultiplier((prev) => {
-      const next = getNextMatchSpeedMultiplier(prev);
-      saveMatchSpeedSettings({
-        ...DEFAULT_MATCH_SPEED_SETTINGS,
-        preset: 'normal',
-        multiplier: next,
-      });
+    handleSelectSpeed(getNextMatchSpeedMultiplier(speedMultiplier));
+  };
+
+  const handleToggleAutoSubMinor = () => {
+    setAutoSubMinor((prev) => {
+      const next = !prev;
+      setMatch((m) => ({ ...m, autoSubMinorInjuries: next }));
       return next;
     });
   };
@@ -313,6 +329,12 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
       aiAdaptationNote: aiAdapt.adapted ? aiAdapt.note : prev.aiAdaptationNote,
     }));
   };
+
+  const activeSpeedMeta =
+    MATCH_SPEED_OPTIONS.find((opt) => opt.value === speedMultiplier) ?? MATCH_SPEED_OPTIONS[2];
+  const userSubsUsed = userIsHome ? (match.homeSubsUsed ?? 0) : (match.awaySubsUsed ?? 0);
+  const maxSubs = match.maxSubs ?? 5;
+  const recentAlerts = (match.matchAlerts ?? []).slice(-3).reverse();
 
   const awayPossession = 100 - match.homePossession;
   const displayedEvents = [...match.events].reverse();
@@ -384,7 +406,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </span>
             <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
               {homeClub.id === userClubId ? t('match.youHome') : t('match.home')} ·{' '}
-              {homeClub.formation}
+              {match.homeEffectiveFormation ?? homeClub.formation}
             </span>
           </div>
 
@@ -416,9 +438,23 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </span>
             <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
               {awayClub.id === userClubId ? t('match.youAway') : t('match.away')} ·{' '}
-              {awayClub.formation}
+              {match.awayEffectiveFormation ?? awayClub.formation}
             </span>
           </div>
+        </div>
+
+        {/* Substitutions & Active Speed Summary Bar */}
+        <div className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2 text-[11px]">
+          <span className="inline-flex items-center gap-1.5 font-mono-num font-semibold text-neutral-600 dark:text-neutral-300">
+            <ArrowLeftRight className="w-3.5 h-3.5 text-orange-500" aria-hidden="true" />
+            <span>{t('match.subsRemaining', { used: userSubsUsed, max: maxSubs })}</span>
+          </span>
+          <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 ltr-nums">
+            {t('match.speedPresetLabel', {
+              speed: activeSpeedMeta.shortLabel,
+              label: lang === 'fa' ? activeSpeedMeta.labelFa : activeSpeedMeta.labelEn,
+            })}
+          </span>
         </div>
 
         {/* Scorers strip */}
@@ -481,7 +517,82 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
         </div>
       </section>
 
-      {/* Live Tactical Control Panel (Replaces Match Speed) */}
+      {/* Match Speed Selector & Sideline Controls */}
+      {!match.finished && (
+        <section
+          className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-2.5"
+          aria-label={t('match.speedLabel')}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-white">
+              <Gauge className="w-4 h-4 text-orange-500" aria-hidden="true" />
+              <span>{t('match.speedLabel')}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleAutoSubMinor}
+              aria-pressed={autoSubMinor}
+              className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                autoSubMinor
+                  ? 'border-orange-500 bg-orange-500/15 text-orange-700 dark:text-orange-300'
+                  : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400'
+              }`}
+            >
+              {t('match.autoSubMinorToggle')}: {autoSubMinor ? 'ON' : 'OFF'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5" dir="ltr">
+            {MATCH_SPEED_OPTIONS.map((opt) => {
+              const active = speedMultiplier === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => handleSelectSpeed(opt.value)}
+                  aria-pressed={active}
+                  title={lang === 'fa' ? opt.labelFa : opt.labelEn}
+                  className={`min-h-[42px] px-1.5 py-1 rounded-xl border font-mono-num text-xs font-bold flex flex-col items-center justify-center transition-all active:scale-[0.97] cursor-pointer ${
+                    active
+                      ? 'border-orange-500 bg-orange-500 text-white shadow-xs'
+                      : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 text-neutral-700 dark:text-neutral-200 hover:border-orange-500/40'
+                  }`}
+                >
+                  <span>{opt.shortLabel}</span>
+                  <span className="text-[9px] font-sans font-medium opacity-85 truncate max-w-full">
+                    {lang === 'fa' ? opt.labelFa : opt.labelEn}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Sideline Substitution & Injury Alerts */}
+      {recentAlerts.length > 0 && (
+        <section
+          className="border border-amber-300/70 dark:border-amber-800/70 rounded-2xl bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-1.5"
+          aria-label={t('match.matchAlertsTitle')}
+        >
+          <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">
+            {t('match.matchAlertsTitle')}
+          </div>
+          {recentAlerts.map((alert) => (
+            <div
+              key={alert.id}
+              className="text-xs text-neutral-800 dark:text-neutral-200 flex items-start gap-2"
+            >
+              <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 shrink-0 ltr-nums">
+                {alert.minute}&apos;
+              </span>
+              <span className="leading-snug">{lang === 'fa' ? alert.textFa : alert.text}</span>
+            </div>
+          ))}
+        </section>
+      )}
+
+      {/* Live Tactical Control Panel */}
       {!match.finished && (
         <section
           className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-3"
@@ -689,7 +800,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
                         : isVar || isPenalty || isCard
                           ? 'text-amber-600 dark:text-amber-400'
                           : isSub
-                            ? 'text-white dark:text-neutral-200'
+                            ? 'text-sky-600 dark:text-sky-400'
                             : 'text-neutral-500 dark:text-neutral-400'
                   }`}
                 >
@@ -734,9 +845,9 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
                 next: getNextMatchSpeedMultiplier(speedMultiplier).toFixed(2),
               })}
               data-testid="match-speed-toggle"
-              className="h-11 min-w-[72px] px-3 rounded-xl border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/15 text-orange-600 dark:text-orange-400 active:scale-[0.98] font-mono-num ltr-nums text-xs font-bold inline-flex items-center justify-center transition-all cursor-pointer"
+              className="h-11 min-w-[78px] px-3 rounded-xl border border-orange-500/40 bg-orange-500/10 hover:bg-orange-500/15 text-orange-600 dark:text-orange-400 active:scale-[0.98] font-mono-num ltr-nums text-xs font-bold inline-flex items-center justify-center transition-all cursor-pointer"
             >
-              {speedMultiplier.toFixed(2)}x
+              {formatMatchSpeedMultiplier(speedMultiplier)}
             </button>
 
             <button

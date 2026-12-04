@@ -1,19 +1,26 @@
 import React, { useEffect } from 'react';
-import { Award, Crown, Medal, Star, Trophy, X } from 'lucide-react';
+import { Award, Bookmark, Crown, Flag, Globe, Medal, Star, Trophy, X } from 'lucide-react';
 import { ensurePlayerAchievements } from '../engine/awardsEngine';
+import { ensurePlayerNationalityProfile, getCountryName } from '../engine/nationality';
 import { formatMoney } from '../engine/season';
+import { getPlayerAvailabilityStatus } from '../engine/transferRequests';
 import type { Player } from '../engine/types';
 import { useLanguage } from './LanguageContext';
+import { NationalityBadge } from './NationalityBadge';
 
 interface PlayerProfileSheetProps {
   player: Player | null;
   clubName: string;
+  isShortlisted?: boolean;
+  onToggleShortlist?: (playerId: string) => void;
   onClose: () => void;
 }
 
 export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
   player,
   clubName,
+  isShortlisted = false,
+  onToggleShortlist,
   onClose,
 }) => {
   const { lang, t } = useLanguage();
@@ -29,14 +36,28 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
 
   if (!player) return null;
 
-  const ach = ensurePlayerAchievements(player);
-  const careerApps = Math.max(player.careerAppearances ?? 0, player.appearances);
-  const careerGoals = Math.max(player.careerGoals ?? 0, player.goals);
-  const careerAssists = Math.max(player.careerAssists ?? 0, player.assists);
+  const enriched = ensurePlayerNationalityProfile(player);
+  const ach = ensurePlayerAchievements(enriched);
+  const careerApps = Math.max(enriched.careerAppearances ?? 0, enriched.appearances);
+  const careerGoals = Math.max(enriched.careerGoals ?? 0, enriched.goals);
+  const careerAssists = Math.max(enriched.careerAssists ?? 0, enriched.assists);
   const avgRating =
-    player.matchRatingSum && player.appearances > 0
-      ? (player.matchRatingSum / player.appearances).toFixed(2)
+    enriched.matchRatingSum && enriched.appearances > 0
+      ? (enriched.matchRatingSum / enriched.appearances).toFixed(2)
       : null;
+  const avail = getPlayerAvailabilityStatus(enriched);
+  const availLabel =
+    avail === 'available-transfer'
+      ? t('tr.statusAvailableTransfer')
+      : avail === 'available-loan'
+        ? t('tr.statusAvailableLoan')
+        : avail === 'listed-by-request'
+          ? t('tr.statusListedRequest')
+          : avail === 'wants-to-leave'
+            ? t('tr.statusWantsLeave')
+            : avail === 'unhappy'
+              ? t('tr.statusUnhappy')
+              : t('tr.statusNotForSale');
 
   return (
     <div
@@ -46,7 +67,7 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={player.name}
+        aria-label={enriched.name}
         className="w-full max-w-lg max-h-[86dvh] overflow-y-auto bg-white dark:bg-neutral-900 rounded-t-3xl border-t border-neutral-200 dark:border-neutral-800 px-4 pt-3 pb-6 pb-safe space-y-4 animate-sheet-up shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -54,16 +75,29 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
         <div className="relative flex items-center justify-between pt-1">
           <div className="flex items-center gap-3 min-w-0 pe-10">
             <div className="w-12 h-12 rounded-2xl bg-orange-500 text-white font-mono-num font-bold text-lg flex flex-col items-center justify-center shrink-0">
-              <span className="leading-none">{player.rating}</span>
-              <span className="text-[9px] uppercase opacity-90">{player.role}</span>
+              <span className="leading-none">{enriched.rating}</span>
+              <span className="text-[9px] uppercase opacity-90">{enriched.role}</span>
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               <h2 className="font-display text-2xl font-bold leading-tight truncate">
-                #{player.shirtNumber} {player.name}
+                #{enriched.shirtNumber} {enriched.name}
               </h2>
-              <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                {clubName} · {player.nationality} · {t('setup.ageUnit', { age: player.age })} ·{' '}
-                <span className="ltr-nums">{formatMoney(player.value)}</span>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-neutral-500 dark:text-neutral-400">
+                <span>{clubName}</span>
+                <span>·</span>
+                <NationalityBadge
+                  nationality={enriched.nationality}
+                  secondaryNationality={enriched.secondaryNationality}
+                  representedNation={enriched.representedNation}
+                  showName
+                  showDual
+                />
+                <span>·</span>
+                <span>{t('setup.ageUnit', { age: enriched.age })}</span>
+                <span>·</span>
+                <span className="ltr-nums font-semibold text-orange-600 dark:text-orange-400">
+                  {formatMoney(enriched.value)}
+                </span>
               </div>
             </div>
           </div>
@@ -76,6 +110,72 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
             <X className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Availability Status & Follow Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+            {t('player.availabilityStatus')}: {availLabel}
+          </span>
+          {onToggleShortlist && (
+            <button
+              type="button"
+              onClick={() => onToggleShortlist(enriched.id)}
+              className={`min-h-[36px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                isShortlisted
+                  ? 'border-orange-500 bg-orange-500 text-white'
+                  : 'border-neutral-200 dark:border-neutral-700 text-neutral-700 dark:text-neutral-300'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{isShortlisted ? t('player.followingPlayer') : t('player.followPlayer')}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Nationality & International Career Card */}
+        <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-neutral-50/70 dark:bg-neutral-800/40 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+            <span className="inline-flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-orange-500" aria-hidden="true" />
+              <span>{t('player.representedNation')}</span>
+            </span>
+            {enriched.internationalCallUp && (
+              <span className="px-2 py-0.5 rounded bg-orange-500/15 text-orange-600 dark:text-orange-400 text-[10px] font-bold inline-flex items-center gap-1">
+                <Flag className="w-3 h-3" aria-hidden="true" />
+                {t('player.intlCalledUp')}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center font-mono-num text-xs">
+            <div className="p-2 rounded-xl bg-white dark:bg-neutral-900">
+              <div className="font-bold text-sm">{enriched.nationalTeamCaps ?? 0}</div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                {t('player.intlCaps')}
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-white dark:bg-neutral-900">
+              <div className="font-bold text-sm text-orange-600 dark:text-orange-400">
+                {enriched.nationalTeamGoals ?? 0}
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                {t('player.intlGoals')}
+              </div>
+            </div>
+            <div className="p-2 rounded-xl bg-white dark:bg-neutral-900">
+              <div className="font-bold text-xs truncate">
+                {getCountryName(enriched.countryOfBirth ?? enriched.nationality, lang)}
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                {t('player.birthCountry')}
+              </div>
+            </div>
+          </div>
+          {(enriched.nationalTeamHonors?.length ?? 0) > 0 && (
+            <div className="text-[11px] text-amber-600 dark:text-amber-400 font-semibold">
+              {t('player.intlHonors')}: {enriched.nationalTeamHonors!.join(' · ')}
+            </div>
+          )}
+        </section>
 
         {/* Career Totals */}
         <div className="grid grid-cols-4 gap-2 py-3 border-y border-neutral-200 dark:border-neutral-800 text-center font-mono-num">

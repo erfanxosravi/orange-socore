@@ -17,21 +17,54 @@ export interface MatchSpeedConfig {
 
 export const BASE_1X_MS_PER_MINUTE = 680;
 export const BASE_1X_MAX_SYNC_HOLD_MS = 2400;
-export const MATCH_SPEED_MULTIPLIERS: readonly MatchSpeedMultiplier[] = [1.25, 1.5];
+export const MATCH_SPEED_MULTIPLIERS: readonly MatchSpeedMultiplier[] = [
+  1,
+  1.25,
+  1.5,
+  1.75,
+  2,
+  4,
+];
 export const DEFAULT_MATCH_SPEED_MULTIPLIER: MatchSpeedMultiplier = 1.5;
 
-export const MIN_CUSTOM_SPEED_MS = 220;
+export interface MatchSpeedOptionMeta {
+  value: MatchSpeedMultiplier;
+  shortLabel: string;
+  labelEn: string;
+  labelFa: string;
+}
+
+export const MATCH_SPEED_OPTIONS: readonly MatchSpeedOptionMeta[] = [
+  { value: 1, shortLabel: '1.00x', labelEn: 'Normal Speed', labelFa: 'سرعت عادی' },
+  { value: 1.25, shortLabel: '1.25x', labelEn: 'Slightly Faster', labelFa: 'کمی سریع‌تر' },
+  { value: 1.5, shortLabel: '1.50x', labelEn: 'Fast', labelFa: 'سریع' },
+  { value: 1.75, shortLabel: '1.75x', labelEn: 'Very Fast', labelFa: 'بسیار سریع' },
+  { value: 2, shortLabel: '2.00x', labelEn: 'Double Speed', labelFa: 'سرعت دوبرابر' },
+  { value: 4, shortLabel: '4.00x', labelEn: 'Ultra Fast', labelFa: 'فوق‌سریع' },
+];
+
+export const MIN_CUSTOM_SPEED_MS = 140;
 export const MAX_CUSTOM_SPEED_MS = 1600;
 export const INTER_SENTENCE_PAUSE_MS = 380;
 
 export function normalizeMatchSpeedMultiplier(value?: number | null): MatchSpeedMultiplier {
-  return value === 1.25 ? 1.25 : 1.5;
+  if (typeof value === 'number') {
+    const exact = MATCH_SPEED_MULTIPLIERS.find((m) => Math.abs(m - value) < 0.001);
+    if (exact !== undefined) return exact;
+  }
+  return DEFAULT_MATCH_SPEED_MULTIPLIER;
 }
 
 export function getNextMatchSpeedMultiplier(
   current: MatchSpeedMultiplier
 ): MatchSpeedMultiplier {
-  return current === 1.25 ? 1.5 : 1.25;
+  const normalized = normalizeMatchSpeedMultiplier(current);
+  const idx = MATCH_SPEED_MULTIPLIERS.indexOf(normalized);
+  return MATCH_SPEED_MULTIPLIERS[(idx + 1) % MATCH_SPEED_MULTIPLIERS.length];
+}
+
+export function formatMatchSpeedMultiplier(value?: number | null): string {
+  return `${normalizeMatchSpeedMultiplier(value).toFixed(2)}x`;
 }
 
 export const DEFAULT_MATCH_SPEED_SETTINGS: MatchSpeedSettings = {
@@ -89,10 +122,11 @@ export function normalizeMatchSpeedSettings(
 export function resolveMatchSpeedConfig(settings: MatchSpeedSettings): MatchSpeedConfig {
   if (settings.preset === 'normal') {
     const multiplier = normalizeMatchSpeedMultiplier(settings.multiplier);
+    const minSpeechPriority = multiplier >= 4 ? 3 : multiplier >= 2 ? 2 : 1;
     return {
       preset: 'normal',
       baseMsPerMinute: Math.round(BASE_1X_MS_PER_MINUTE / multiplier),
-      minSpeechPriority: 1,
+      minSpeechPriority,
       maxSyncHoldMs: Math.round(BASE_1X_MAX_SYNC_HOLD_MS / multiplier),
     };
   }
@@ -314,37 +348,44 @@ export function getAdaptiveTickDelayMs(input: AdaptiveTickInput): number {
     ? getEventCommentaryPriority(input.latestEventType)
     : 0;
 
-  // Muted / silent commentary still gets a comfortable visual reading beat on major events
+  // Muted / silent commentary still gets a crisp visual reading beat on major events, scaled cleanly by speed
+  const speedMultiplier =
+    input.speedSettings.preset === 'normal'
+      ? normalizeMatchSpeedMultiplier(input.speedSettings.multiplier)
+      : 1;
+  const speedScale = speedMultiplier >= 1.5 ? 1.5 / speedMultiplier : 1;
+
   if (input.audioMutedOrSilent) {
     if (eventPriority >= 3) {
-      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.45, 950));
+      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.45, 950) * speedScale);
     }
     if (eventPriority === 2) {
-      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.2, 420));
+      return Math.round(base + Math.min(cfg.maxSyncHoldMs * 0.2, 420) * speedScale);
     }
     return base;
   }
 
   let syncWait = 0;
 
-  // Give critical and high-priority events natural finish room
+  // Give critical and high-priority events natural finish room without bottlenecking 2x / 4x speeds
   if (eventPriority >= 3) {
-    syncWait = Math.max(
-      input.estimatedRemainingSpeechMs + INTER_SENTENCE_PAUSE_MS,
-      cfg.preset === 'fast' ? 650 : 1550
-    );
+    syncWait =
+      Math.max(
+        input.estimatedRemainingSpeechMs + INTER_SENTENCE_PAUSE_MS,
+        cfg.preset === 'fast' ? 650 : 1550
+      ) * speedScale;
   } else if (eventPriority === 2) {
-    syncWait = Math.max(
-      input.estimatedRemainingSpeechMs * 0.8 + 260,
-      cfg.preset === 'fast' ? 280 : 820
-    );
+    syncWait =
+      Math.max(
+        input.estimatedRemainingSpeechMs * 0.8 + 260,
+        cfg.preset === 'fast' ? 280 : 820
+      ) * speedScale;
   } else if (input.isCommentaryActive && input.estimatedRemainingSpeechMs > 300) {
-    // Commentator is still finishing an earlier sentence — pace the clock gently
-    syncWait = Math.min(input.estimatedRemainingSpeechMs * 0.65, cfg.maxSyncHoldMs * 0.6);
+    syncWait = Math.min(input.estimatedRemainingSpeechMs * 0.65, cfg.maxSyncHoldMs * 0.6) * speedScale;
   }
 
   if (input.queuedCommentaryCount > 0) {
-    syncWait += Math.min(600, input.queuedCommentaryCount * 320);
+    syncWait += Math.min(600, input.queuedCommentaryCount * 320) * speedScale;
   }
 
   const clampedHold = Math.min(cfg.maxSyncHoldMs, Math.max(0, Math.round(syncWait)));

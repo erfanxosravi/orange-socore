@@ -308,6 +308,108 @@ export interface TransferNewsItem {
   type: 'permanent' | 'loan';
 }
 
+export type TransferAvailabilityStatus =
+  | 'available-transfer'
+  | 'available-loan'
+  | 'not-for-sale'
+  | 'listed-by-request'
+  | 'wants-to-leave'
+  | 'unhappy';
+
+export type PlayerTransferRequestReason =
+  | 'low-playing-time'
+  | 'bigger-club'
+  | 'poor-performance'
+  | 'unhappy'
+  | 'homesick'
+  | 'manager-disagreement';
+
+export type TransferOfferStatus =
+  | 'pending'
+  | 'accepted'
+  | 'rejected'
+  | 'countered'
+  | 'expired';
+
+export interface NegotiationHistoryEntry {
+  round: number;
+  actor: 'user' | 'ai';
+  fee: number;
+  weeklyWage?: number;
+  buyOptionFee?: number;
+  exchangePlayerName?: string;
+  note: string;
+  noteFa: string;
+  matchday: number;
+  season: number;
+}
+
+export interface TransferOffer {
+  id: string;
+  direction: 'incoming' | 'outgoing';
+  dealType: 'permanent' | 'loan';
+  status: TransferOfferStatus;
+  playerId: string;
+  playerName: string;
+  playerPosition: Position;
+  playerRating: number;
+  playerAge: number;
+  playerNationality: string;
+  fromClubId: string;
+  fromClubName: string;
+  toClubId: string;
+  toClubName: string;
+  fee: number; // transfer fee or loan fee
+  proposedWage: number;
+  contractYears: number;
+  buyOptionFee?: number;
+  exchangePlayerId?: string;
+  exchangePlayerName?: string;
+  exchangePlayerRating?: number;
+  counterFee?: number;
+  counterBuyOptionFee?: number;
+  counterWage?: number;
+  createdSeason: number;
+  createdMatchday: number;
+  expiresMatchday: number;
+  resolvedMatchday?: number;
+  summaryNote?: string;
+  summaryNoteFa?: string;
+  history: NegotiationHistoryEntry[];
+}
+
+export interface PlayerTransferRequestItem {
+  id: string;
+  playerId: string;
+  playerName: string;
+  playerPosition: Position;
+  playerRating: number;
+  playerNationality: string;
+  clubId: string;
+  reason: PlayerTransferRequestReason;
+  status: 'pending' | 'accepted-listed' | 'negotiated' | 'convinced' | 'rejected';
+  headline: string;
+  headlineFa: string;
+  detail: string;
+  detailFa: string;
+  createdSeason: number;
+  createdMatchday: number;
+}
+
+export interface GameNotification {
+  id: string;
+  category: 'transfer-offer' | 'player-request' | 'shortlist' | 'manager-offer' | 'ai-manager' | 'injury';
+  title: string;
+  titleFa: string;
+  body: string;
+  bodyFa: string;
+  season: number;
+  matchday: number;
+  read: boolean;
+  actionTab?: 'transfers' | 'tactics' | 'club';
+  relatedId?: string;
+}
+
 export interface ContractOffer {
   transferFee: number;
   weeklyWage: number;
@@ -316,6 +418,7 @@ export interface ContractOffer {
   releaseClause: number;
   isLoan?: boolean;
   buyOptionFee?: number;
+  exchangePlayerId?: string;
 }
 
 export interface Player {
@@ -391,6 +494,20 @@ export interface Player {
   internationalAssists?: number;
   /** Player career awards, trophies, and personal records */
   achievements?: PlayerCareerAchievements;
+  /** Transfer availability status on club's transfer list */
+  availabilityStatus?: TransferAvailabilityStatus;
+  /** Optional manager-set asking price in EUR */
+  askingPrice?: number;
+  /** Reason if player requested a transfer */
+  transferRequestReason?: PlayerTransferRequestReason;
+  /** Nationality & International Football Career */
+  countryOfBirth?: string;
+  secondaryNationality?: string;
+  representedNation?: string;
+  nationalTeamCaps?: number;
+  nationalTeamGoals?: number;
+  nationalTeamHonors?: string[];
+  internationalCallUp?: boolean;
 }
 
 export interface PlayerAwardEntry {
@@ -447,6 +564,43 @@ export interface ManagerCareerStats {
   playerMajorAwards: number;
 }
 
+export interface ManagerContractInfo {
+  clubId: string;
+  clubName: string;
+  weeklySalary: number;
+  yearsRemaining: number;
+  signedSeason: number;
+  boardExpectation: string;
+  boardExpectationFa: string;
+  jobSecurity: number; // 0..100
+}
+
+export interface ManagerJobOffer {
+  id: string;
+  clubId: string;
+  clubName: string;
+  clubShortName: string;
+  primaryColor: string;
+  secondaryColor: string;
+  leagueId: LeagueId;
+  leagueName: string;
+  clubReputation: number;
+  leagueRank: number;
+  squadOvr: number;
+  transferBudget: number;
+  financialStatus: string;
+  financialStatusFa: string;
+  boardExpectation: string;
+  boardExpectationFa: string;
+  proposedSalary: number;
+  contractYears: number;
+  status: 'pending' | 'negotiated' | 'accepted' | 'rejected' | 'expired';
+  reason: string;
+  reasonFa: string;
+  createdSeason: number;
+  createdMatchday: number;
+}
+
 export interface ManagerProfile {
   firstName: string;
   lastName: string;
@@ -457,6 +611,7 @@ export interface ManagerProfile {
   joinedSeason: number;
   stats: ManagerCareerStats;
   history: ManagerCareerHistoryEntry[];
+  contract?: ManagerContractInfo;
 }
 
 // ─── International Club Competitions ───────────────────────────────────────────
@@ -813,6 +968,22 @@ export interface LiveMatchState {
   homeTacticalStyle?: TacticalStyle;
   awayTacticalStyle?: TacticalStyle;
   aiAdaptationNote?: string;
+  /** In-match lineup, bench & automatic substitution tracking */
+  homeActiveIds?: string[];
+  awayActiveIds?: string[];
+  homeBenchIds?: string[];
+  awayBenchIds?: string[];
+  homeSubInIds?: string[];
+  awaySubInIds?: string[];
+  homeSubOutIds?: string[];
+  awaySubOutIds?: string[];
+  homeSubsUsed?: number;
+  awaySubsUsed?: number;
+  maxSubs?: number;
+  autoSubMinorInjuries?: boolean;
+  homeEffectiveFormation?: FormationId;
+  awayEffectiveFormation?: FormationId;
+  matchAlerts?: { id: string; minute: number; teamId: string; kind: 'injury' | 'sub' | 'tactics'; text: string; textFa: string }[];
 }
 
 export interface StandingsRow {
@@ -1022,6 +1193,23 @@ export interface CareerState {
   internationalCompetitions?: InternationalCompetitionsState;
   /** Global Football Awards Ceremonies, History, News & World Player Rankings */
   globalAwards?: GlobalAwardsState;
+  /** Advanced Transfer Requests, Counteroffers & History */
+  transferOffers?: TransferOffer[];
+  transferHistoryLog?: TransferOffer[];
+  /** Player-Initiated Transfer Requests */
+  playerTransferRequests?: PlayerTransferRequestItem[];
+  /** Followed / Shortlisted Player IDs */
+  shortlistPlayerIds?: string[];
+  /** AI Club Managerial Approaches */
+  managerOffers?: ManagerJobOffer[];
+  /** Unread & Historical Career Notifications */
+  notifications?: GameNotification[];
+  /** All 6 Leagues' Season Fixtures for Full World Simulation & Club Switching */
+  leagueFixtures?: Partial<Record<LeagueId, Fixture[]>>;
+  /** Squad & Matchday Automation Preferences */
+  autoLineupEnabled?: boolean;
+  squadRotationEnabled?: boolean;
+  autoSubMinorInjuries?: boolean;
 }
 
 export interface AudioSettings {
@@ -1033,7 +1221,7 @@ export interface AudioSettings {
 }
 
 export type MatchSpeedPreset = 'slow' | 'normal' | 'fast' | 'custom';
-export type MatchSpeedMultiplier = 1.25 | 1.5;
+export type MatchSpeedMultiplier = 1 | 1.25 | 1.5 | 1.75 | 2 | 4;
 
 export interface MatchSpeedSettings {
   preset: MatchSpeedPreset;

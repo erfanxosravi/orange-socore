@@ -32,13 +32,22 @@ import { findRivalry } from './engine/fansAndRivals';
 import { inductPlayerToHallOfFame, retireShirtNumber } from './engine/hallOfFame';
 import { translate, translateLeagueName, type TranslationKey } from './engine/i18n';
 import { setPlayerRehabPlan, setTeamCaptain } from './engine/injuriesAndMorale';
-import { updateManagerProfile, type ManagerProfileInput } from './engine/managerEngine';
+import {
+  acceptManagerJobOffer,
+  extendManagerContract,
+  negotiateManagerJobOffer,
+  rejectManagerJobOffer,
+  updateManagerProfile,
+  type ManagerProfileInput,
+} from './engine/managerEngine';
 import {
   advanceToNewSeason,
+  applySquadManagementPreferences,
   buyMarketPlayer,
   commitMatchday,
   computeStandings,
   createNewCareer,
+  markNotificationsRead,
   sellSquadPlayer,
 } from './engine/season';
 import {
@@ -58,6 +67,15 @@ import {
   updateClubTacticalSetup,
   updateSlotInstruction,
 } from './engine/tacticsEngine';
+import {
+  resolvePlayerTransferRequest,
+  respondToIncomingOffer,
+  respondToOutgoingCounteroffer,
+  setUserPlayerAvailability,
+  submitOutgoingTransferOffer,
+  toggleShortlistPlayer,
+  type SubmitOutgoingOfferParams,
+} from './engine/transferRequests';
 import {
   exerciseLoanBuyOption,
   loanOutSquadPlayer,
@@ -90,6 +108,7 @@ import type {
   TeamWidthOption,
   TicketPriceTier,
   TrainingIntensity,
+  TransferAvailabilityStatus,
 } from './engine/types';
 
 const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ className?: string }> }[] = [
@@ -351,6 +370,137 @@ export default function App() {
     const res = exerciseLoanBuyOption(career, loanId);
     if (!res.error) setCareer(res.state);
     return res.error;
+  };
+
+  const handleSetAvailability = (
+    playerId: string,
+    status: TransferAvailabilityStatus,
+    askingPrice?: number
+  ): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = setUserPlayerAvailability(career, playerId, status, askingPrice);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleToggleShortlist = (playerId: string) => {
+    setCareer((prev) => (prev ? toggleShortlistPlayer(prev, playerId) : prev));
+  };
+
+  const handleSubmitOutgoingOffer = (params: SubmitOutgoingOfferParams) => {
+    if (!career) return { error: 'No active career.' };
+    const res = submitOutgoingTransferOffer(career, params);
+    if (!res.error) setCareer(res.state);
+    return { offer: res.offer, error: res.error };
+  };
+
+  const handleRespondOutgoingCounter = (
+    offerId: string,
+    action: 'accept-counter' | 'counter' | 'withdraw',
+    newFee?: number,
+    newBuyOptionFee?: number
+  ) => {
+    if (!career) return { error: 'No active career.' };
+    const res = respondToOutgoingCounteroffer(career, offerId, action, newFee, newBuyOptionFee);
+    if (!res.error) setCareer(res.state);
+    return { offer: res.offer, error: res.error };
+  };
+
+  const handleRespondIncomingOffer = (
+    offerId: string,
+    action: 'accept' | 'reject' | 'counter',
+    counterFee?: number,
+    counterBuyOptionFee?: number
+  ) => {
+    if (!career) return { error: 'No active career.' };
+    const res = respondToIncomingOffer(career, offerId, action, counterFee, counterBuyOptionFee);
+    if (!res.error) setCareer(res.state);
+    return { offer: res.offer, error: res.error };
+  };
+
+  const handleResolvePlayerRequest = (
+    requestId: string,
+    action: 'accept-list' | 'negotiate-role' | 'convince-stay'
+  ) => {
+    if (!career) {
+      return {
+        success: false,
+        messageEn: 'No active career.',
+        messageFa: 'کریر فعالی وجود ندارد.',
+      };
+    }
+    const res = resolvePlayerTransferRequest(career, requestId, action);
+    setCareer(res.state);
+    return {
+      success: res.success,
+      messageEn: res.messageEn,
+      messageFa: res.messageFa,
+    };
+  };
+
+  const handleMarkNotificationsRead = (id?: string) => {
+    setCareer((prev) => (prev ? markNotificationsRead(prev, id) : prev));
+  };
+
+  const handleExtendManagerContract = () => {
+    if (!career) {
+      return {
+        success: false,
+        messageEn: 'No active career.',
+        messageFa: 'کریر فعالی وجود ندارد.',
+      };
+    }
+    const res = extendManagerContract(career);
+    if (res.success) setCareer(res.state);
+    return {
+      success: res.success,
+      messageEn: res.messageEn,
+      messageFa: res.messageFa,
+    };
+  };
+
+  const handleAcceptManagerOffer = (offerId: string): { error?: string } => {
+    if (!career) return { error: 'No active career.' };
+    const res = acceptManagerJobOffer(career, offerId);
+    if (!res.error) {
+      setCareer(res.state);
+      setActiveTab('dashboard');
+      setShowSeasonEnd(false);
+    }
+    return { error: res.error };
+  };
+
+  const handleNegotiateManagerOffer = (
+    offerId: string,
+    desiredSalary: number,
+    desiredYears: number
+  ) => {
+    if (!career) {
+      return {
+        accepted: false,
+        messageEn: 'No active career.',
+        messageFa: 'کریر فعالی وجود ندارد.',
+      };
+    }
+    const res = negotiateManagerJobOffer(career, offerId, desiredSalary, desiredYears);
+    setCareer(res.state);
+    return {
+      accepted: res.accepted,
+      messageEn: res.messageEn,
+      messageFa: res.messageFa,
+    };
+  };
+
+  const handleRejectManagerOffer = (offerId: string) => {
+    setCareer((prev) => (prev ? rejectManagerJobOffer(prev, offerId) : prev));
+  };
+
+  const handleUpdateAutomationPrefs = (patch: {
+    autoLineupEnabled?: boolean;
+    squadRotationEnabled?: boolean;
+    autoSubMinorInjuries?: boolean;
+  }) => {
+    setCareer((prev) => (prev ? applySquadManagementPreferences(prev, patch) : prev));
   };
 
   const handleUpdateTacticalSetup = (
@@ -617,6 +767,7 @@ export default function App() {
                 rivalry={nextMatchRivalry}
                 homeChemistryBoost={nextFixture.homeClubId === userClub.id ? userChemBoost : 0}
                 awayChemistryBoost={nextFixture.awayClubId === userClub.id ? userChemBoost : 0}
+                autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
                 audioSettings={audioSettings}
                 onFinishMatchday={handleFinishMatchday}
               />
@@ -646,6 +797,10 @@ export default function App() {
                 onRunTacticalTraining={handleRunTacticalTraining}
                 onSetRehabPlan={handleSetRehabPlan}
                 onSetCaptain={handleSetCaptain}
+                autoLineupEnabled={Boolean(career.autoLineupEnabled)}
+                squadRotationEnabled={Boolean(career.squadRotationEnabled)}
+                autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
+                onUpdateAutomationPrefs={handleUpdateAutomationPrefs}
               />
             ) : activeTab === 'league' ? (
               <LeagueHubView
@@ -663,6 +818,16 @@ export default function App() {
                 onLoanOut={handleLoanOut}
                 onRecallLoan={handleRecallLoan}
                 onExerciseBuyOption={handleExerciseBuyOption}
+                onSetAvailability={handleSetAvailability}
+                onToggleShortlist={handleToggleShortlist}
+                onSubmitOutgoingOffer={handleSubmitOutgoingOffer}
+                onRespondOutgoingCounter={handleRespondOutgoingCounter}
+                onRespondIncomingOffer={handleRespondIncomingOffer}
+                onResolvePlayerRequest={handleResolvePlayerRequest}
+                onMarkNotificationsRead={handleMarkNotificationsRead}
+                onAcceptManagerOffer={handleAcceptManagerOffer}
+                onNegotiateManagerOffer={handleNegotiateManagerOffer}
+                onRejectManagerOffer={handleRejectManagerOffer}
               />
             ) : (
               <ClubView
@@ -684,6 +849,10 @@ export default function App() {
                 onUpgradeAcademy={handleUpgradeAcademy}
                 onScoutYouth={handleScoutYouth}
                 onPromoteYouth={handlePromoteYouth}
+                onExtendManagerContract={handleExtendManagerContract}
+                onAcceptManagerOffer={handleAcceptManagerOffer}
+                onNegotiateManagerOffer={handleNegotiateManagerOffer}
+                onRejectManagerOffer={handleRejectManagerOffer}
               />
             )}
           </main>
@@ -697,19 +866,38 @@ export default function App() {
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = !showSeasonEnd && activeTab === item.id;
+                const marketAlertCount =
+                  (career.transferOffers ?? []).filter(
+                    (o) =>
+                      (o.direction === 'incoming' || o.status === 'countered') &&
+                      (o.status === 'pending' || o.status === 'countered')
+                  ).length +
+                  (career.playerTransferRequests ?? []).filter((r) => r.status === 'pending').length +
+                  (career.notifications ?? []).filter((n) => !n.read).length;
+                const clubOfferCount = (career.managerOffers ?? []).filter(
+                  (o) => o.status === 'pending' || o.status === 'negotiated'
+                ).length;
+                const showDot =
+                  (item.id === 'transfers' && marketAlertCount > 0) ||
+                  (item.id === 'club' && clubOfferCount > 0);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleNavigate(item.id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
+                    className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 text-[11px] cursor-pointer active:scale-95 transition-transform ${
                       isActive
                         ? 'text-orange-600 dark:text-orange-400 font-semibold'
                         : 'text-neutral-500 dark:text-neutral-400 font-medium'
                     }`}
                   >
-                    <Icon className="w-5 h-5" aria-hidden="true" />
+                    <div className="relative">
+                      <Icon className="w-5 h-5" aria-hidden="true" />
+                      {showDot && (
+                        <span className="absolute -top-0.5 -end-1 w-2 h-2 rounded-full bg-orange-500 ring-2 ring-white dark:ring-neutral-900" />
+                      )}
+                    </div>
                     <span className="truncate max-w-full">{translate(language, item.labelKey)}</span>
                   </button>
                 );

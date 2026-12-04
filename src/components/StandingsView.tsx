@@ -6,6 +6,7 @@ import { computeStandings, computeTopScorers } from '../engine/season';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { NationalityBadge } from './NationalityBadge';
 
 interface StandingsViewProps {
   career: CareerState;
@@ -169,7 +170,10 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ career, mode, onSe
                 {idx + 1}
               </span>
               <div className="min-w-0">
-                <div className="font-semibold text-sm truncate">{entry.player.name}</div>
+                <div className="font-semibold text-sm truncate flex items-center gap-1.5">
+                  <span className="truncate">{entry.player.name}</span>
+                  <NationalityBadge nationality={entry.player.nationality} compact />
+                </div>
                 <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
                   {entry.clubName} · {entry.player.role} · {entry.player.rating} {t('setup.ovr')}
                 </div>

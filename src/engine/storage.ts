@@ -6,17 +6,20 @@ import {
   DEFAULT_MATCH_SPEED_SETTINGS,
   normalizeMatchSpeedSettings,
 } from './commentarySync';
+import { LEAGUES, getClubsForLeague } from './data';
 import { buildInitialFanStates, buildInitialRivalries } from './fansAndRivals';
 import { assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import { createInitialInternationalCompetitions } from './internationalCompetitions';
-import { ensureManagerProfile } from './managerEngine';
+import { ensureManagerContract, ensureManagerProfile } from './managerEngine';
+import { ensurePlayerNationalityProfile } from './nationality';
 import { ensurePlayerCareerProfile } from './retirement';
+import { generateDoubleRoundRobin } from './schedule';
 import { createStarterSponsorContract } from './sponsors';
 import { DEFAULT_AUDIO_SETTINGS, normalizeAudioSettings } from './stadiumAudioLogic';
 import { createDefaultClubTactics } from './tacticsEngine';
 import { createInitialYouthAcademy } from './youthAcademy';
-import type { AppLanguage, AudioSettings, CareerState, MatchSpeedSettings } from './types';
+import type { AppLanguage, AudioSettings, CareerState, LeagueId, MatchSpeedSettings } from './types';
 
 const CAREER_STORAGE_KEY = 'touchline26_career_v1';
 const THEME_STORAGE_KEY = 'touchline26_theme_v1';
@@ -41,12 +44,15 @@ export function migrateCareerState(parsed: CareerState): CareerState {
 
   for (const [clubId, club] of Object.entries(parsed.clubs)) {
     const normalized = club.squad.map((p) => {
-      const prepped = ensurePlayerCondition(
-        ensurePlayerCareerProfile({
-          ...p,
-          monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
-          shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
-        })
+      const prepped = ensurePlayerNationalityProfile(
+        ensurePlayerCondition(
+          ensurePlayerCareerProfile({
+            ...p,
+            monthsAtClub: typeof p.monthsAtClub === 'number' ? p.monthsAtClub : 1,
+            shirtNumber: typeof p.shirtNumber === 'number' ? p.shirtNumber : 0,
+            availabilityStatus: p.availabilityStatus ?? 'not-for-sale',
+          })
+        )
       );
       return {
         ...prepped,
@@ -57,6 +63,13 @@ export function migrateCareerState(parsed: CareerState): CareerState {
     if (!club.tactics) {
       club.tactics = createDefaultClubTactics(club);
     }
+  }
+
+  if (Array.isArray(parsed.transferMarket)) {
+    parsed.transferMarket = parsed.transferMarket.map((t) => ({
+      ...t,
+      player: ensurePlayerNationalityProfile(ensurePlayerCareerProfile(t.player)),
+    }));
   }
 
   const userClub = parsed.clubs[parsed.userClubId];
@@ -111,9 +124,10 @@ export function migrateCareerState(parsed: CareerState): CareerState {
     parsed.dressingRoom = buildDressingRoom(userClub);
   }
 
-  // Migrate Manager Identity, International Competitions & Global Awards seamlessly
-  if (!parsed.manager) {
-    parsed.manager = ensureManagerProfile(parsed);
+  // Migrate Manager Identity, Contract, International Competitions & Global Awards seamlessly
+  parsed.manager = ensureManagerProfile(parsed);
+  if (userClub) {
+    parsed.manager = ensureManagerContract(parsed.manager, userClub, parsed.season ?? 1);
   }
   if (!parsed.internationalCompetitions && userClub) {
     parsed.internationalCompetitions = createInitialInternationalCompetitions(
@@ -130,6 +144,30 @@ export function migrateCareerState(parsed: CareerState): CareerState {
       parsed.season ?? 1,
       parsed.internationalCompetitions
     );
+  }
+
+  if (!Array.isArray(parsed.transferOffers)) parsed.transferOffers = [];
+  if (!Array.isArray(parsed.transferHistoryLog)) parsed.transferHistoryLog = [];
+  if (!Array.isArray(parsed.playerTransferRequests)) parsed.playerTransferRequests = [];
+  if (!Array.isArray(parsed.shortlistPlayerIds)) parsed.shortlistPlayerIds = [];
+  if (!Array.isArray(parsed.managerOffers)) parsed.managerOffers = [];
+  if (!Array.isArray(parsed.notifications)) parsed.notifications = [];
+  if (typeof parsed.autoLineupEnabled !== 'boolean') parsed.autoLineupEnabled = false;
+  if (typeof parsed.squadRotationEnabled !== 'boolean') parsed.squadRotationEnabled = false;
+  if (typeof parsed.autoSubMinorInjuries !== 'boolean') parsed.autoSubMinorInjuries = true;
+
+  if (!parsed.leagueFixtures) {
+    parsed.leagueFixtures = {};
+  }
+  parsed.leagueFixtures[parsed.leagueId] = parsed.fixtures;
+  for (const l of LEAGUES) {
+    const lid = l.id as LeagueId;
+    if (!parsed.leagueFixtures[lid] || parsed.leagueFixtures[lid]!.length === 0) {
+      const lClubs = getClubsForLeague(parsed.clubs, lid);
+      if (lClubs.length >= 2) {
+        parsed.leagueFixtures[lid] = generateDoubleRoundRobin(lClubs);
+      }
+    }
   }
 
   return parsed;

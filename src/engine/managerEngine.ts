@@ -1,8 +1,19 @@
+import { createInitialClubManagement } from './clubOps';
+import { getClubsForLeague, getLeagueDef } from './data';
+import { buildDressingRoom } from './injuriesAndMorale';
+import { generateDoubleRoundRobin } from './schedule';
+import { createInitialYouthAcademy } from './youthAcademy';
 import type {
   AppLanguage,
   CareerState,
+  Club,
+  Fixture,
+  GameNotification,
+  LeagueId,
   ManagerAvatarId,
   ManagerCareerHistoryEntry,
+  ManagerContractInfo,
+  ManagerJobOffer,
   ManagerProfile,
 } from './types';
 
@@ -139,12 +150,55 @@ export function createDefaultManagerProfile(input?: Partial<ManagerProfileInput>
   };
 }
 
+export function computeExpectedBoardGoal(club: Club): { en: string; fa: string } {
+  const rank = club.objective.targetMaxRank;
+  if (rank === 1) {
+    return { en: 'Win the League Title', fa: 'قهرمانی در لیگ' };
+  }
+  if (rank <= 3) {
+    return { en: `Finish Top ${rank} & UCL Qualification`, fa: `کسب رتبه Top ${rank} و سهمیه لیگ قهرمانان` };
+  }
+  if (rank <= 5) {
+    return { en: `Finish Top ${rank} & European Football`, fa: `کسب رتبه Top ${rank} و سهمیه اروپایی` };
+  }
+  return { en: `Finish Top ${rank} & Secure Stability`, fa: `کسب رتبه Top ${rank} و ثبات در لیگ` };
+}
+
+export function ensureManagerContract(
+  manager: ManagerProfile,
+  club: Club,
+  season: number
+): ManagerProfile {
+  if (manager.contract && manager.contract.clubId === club.id) {
+    return manager;
+  }
+  const baseWeekly = Math.max(
+    18_000,
+    Math.round(((club.baseOvr * 650 + manager.reputation * 350) - 22_000) / 1_000) * 1_000
+  );
+  const exp = computeExpectedBoardGoal(club);
+  const contract: ManagerContractInfo = {
+    clubId: club.id,
+    clubName: club.name,
+    weeklySalary: baseWeekly,
+    yearsRemaining: 3,
+    signedSeason: season,
+    boardExpectation: exp.en,
+    boardExpectationFa: exp.fa,
+    jobSecurity: 78,
+  };
+  return {
+    ...manager,
+    contract,
+  };
+}
+
 export function ensureManagerProfile(state: CareerState): ManagerProfile {
   if (state.manager && state.manager.firstName && state.manager.lastName) {
-    return state.manager;
+    const club = state.clubs[state.userClubId];
+    return club ? ensureManagerContract(state.manager, club, state.season) : state.manager;
   }
   const base = createDefaultManagerProfile();
-  // Reconstruct stats from existing history/fixtures if migrating an older save
   const playedUserFixtures = state.fixtures.filter(
     (f) => f.played && (f.homeClubId === state.userClubId || f.awayClubId === state.userClubId)
   );
@@ -180,7 +234,7 @@ export function ensureManagerProfile(state: CareerState): ManagerProfile {
         : `رتبه ${h.finalRank} (${h.won} برد، ${h.drawn} مساوی، ${h.lost} باخت)`,
   }));
   const leagueTitles = pastHistory.filter((h) => h.finalRank === 1).length;
-  return {
+  const built: ManagerProfile = {
     ...base,
     stats: {
       matchesManaged: playedUserFixtures.length + pastHistory.length * 18,
@@ -196,6 +250,8 @@ export function ensureManagerProfile(state: CareerState): ManagerProfile {
     },
     history: pastHistory,
   };
+  const club = state.clubs[state.userClubId];
+  return club ? ensureManagerContract(built, club, state.season) : built;
 }
 
 export function getManagerFullName(manager?: ManagerProfile): string {
@@ -253,15 +309,31 @@ export function recordManagerMatchResult(
   manager: ManagerProfile,
   userGoals: number,
   oppGoals: number,
-  isDerby = false
+  isDerby = false,
+  userRank?: number,
+  targetMaxRank?: number
 ): ManagerProfile {
   const won = userGoals > oppGoals;
   const drew = userGoals === oppGoals;
   const repDelta = won ? (isDerby ? 2 : 1) : drew ? 0 : isDerby ? -2 : -1;
 
+  let nextContract = manager.contract;
+  if (nextContract) {
+    let securityDelta = won ? 3 : drew ? 0 : -4;
+    if (userRank && targetMaxRank) {
+      if (userRank <= targetMaxRank) securityDelta += 1;
+      else if (userRank > targetMaxRank + 2) securityDelta -= 2;
+    }
+    nextContract = {
+      ...nextContract,
+      jobSecurity: Math.max(15, Math.min(100, nextContract.jobSecurity + securityDelta)),
+    };
+  }
+
   return {
     ...manager,
     reputation: Math.max(30, Math.min(99, manager.reputation + repDelta)),
+    contract: nextContract,
     stats: {
       ...manager.stats,
       matchesManaged: manager.stats.matchesManaged + 1,
@@ -271,6 +343,55 @@ export function recordManagerMatchResult(
       goalsFor: manager.stats.goalsFor + userGoals,
       goalsAgainst: manager.stats.goalsAgainst + oppGoals,
     },
+  };
+}
+
+export function extendManagerContract(
+  state: CareerState
+): { state: CareerState; success: boolean; messageEn: string; messageFa: string } {
+  const manager = ensureManagerProfile(state);
+  const club = state.clubs[state.userClubId];
+  if (!club || !manager.contract) {
+    return {
+      state,
+      success: false,
+      messageEn: 'Contract details unavailable.',
+      messageFa: 'اطلاعات قرارداد در دسترس نیست.',
+    };
+  }
+
+  if (manager.contract.jobSecurity < 48) {
+    return {
+      state,
+      success: false,
+      messageEn: 'The board wants improved league results and higher job security (48%+) before extending.',
+      messageFa: 'هیئت‌مدیره برای تمدید قرارداد خواستار نتایج بهتر و امنیت شغلی بالای ۴۸٪ است.',
+    };
+  }
+
+  const raise = Math.round(
+    (manager.contract.weeklySalary * (manager.reputation >= 78 ? 1.2 : 1.12)) / 1_000
+  ) * 1_000;
+
+  const updated: ManagerProfile = {
+    ...manager,
+    contract: {
+      ...manager.contract,
+      weeklySalary: raise,
+      yearsRemaining: 3,
+      signedSeason: state.season,
+      jobSecurity: Math.min(100, manager.contract.jobSecurity + 10),
+    },
+  };
+
+  return {
+    state: {
+      ...state,
+      manager: updated,
+    },
+    success: true,
+    messageEn: `Signed a fresh 3-year contract extension with ${club.shortName} at €${Math.round(raise / 1_000)}K/wk!`,
+    messageFa: `قرارداد شما با ${club.shortName} به مدت ۳ سال با دستمزد هفتگی ${Math.round(raise / 1_000)}K یورو تمدید شد!`,
   };
 }
 
@@ -287,9 +408,17 @@ export function recordManagerSeasonSummary(
     continentalTrophiesWon * 7 +
     Math.min(4, playerMajorAwardsWon);
 
+  const nextContract = manager.contract
+    ? {
+        ...manager.contract,
+        yearsRemaining: Math.max(1, manager.contract.yearsRemaining - 1),
+      }
+    : undefined;
+
   return {
     ...manager,
     reputation: Math.max(35, Math.min(99, manager.reputation + repBoost)),
+    contract: nextContract,
     stats: {
       ...manager.stats,
       trophies: manager.stats.trophies + totalNewTrophies,
@@ -298,6 +427,410 @@ export function recordManagerSeasonSummary(
       playerMajorAwards: manager.stats.playerMajorAwards + playerMajorAwardsWon,
     },
     history: [entry, ...manager.history],
+  };
+}
+
+function rankClubInLeagueFixtures(
+  clubs: Club[],
+  fixtures: Fixture[],
+  targetClubId: string
+): number {
+  const table = new Map<string, { id: string; pts: number; gd: number; gf: number }>();
+  for (const c of clubs) {
+    table.set(c.id, { id: c.id, pts: 0, gd: 0, gf: 0 });
+  }
+  for (const fx of fixtures) {
+    if (!fx.played) continue;
+    const h = table.get(fx.homeClubId);
+    const a = table.get(fx.awayClubId);
+    if (!h || !a) continue;
+    h.gf += fx.homeGoals;
+    h.gd += fx.homeGoals - fx.awayGoals;
+    a.gf += fx.awayGoals;
+    a.gd += fx.awayGoals - fx.homeGoals;
+    if (fx.homeGoals > fx.awayGoals) h.pts += 3;
+    else if (fx.homeGoals < fx.awayGoals) a.pts += 3;
+    else {
+      h.pts += 1;
+      a.pts += 1;
+    }
+  }
+  const sorted = Array.from(table.values()).sort((x, y) => {
+    if (y.pts !== x.pts) return y.pts - x.pts;
+    if (y.gd !== x.gd) return y.gd - x.gd;
+    return y.gf - x.gf;
+  });
+  const idx = sorted.findIndex((r) => r.id === targetClubId);
+  return idx >= 0 ? idx + 1 : 5;
+}
+
+function describeFinancialStatus(budget: number): { en: string; fa: string } {
+  if (budget >= 65_000_000) return { en: 'Wealthy / Elite', fa: 'ثروتمند و قدرتمند' };
+  if (budget >= 30_000_000) return { en: 'Strong', fa: 'قوی و باثبات' };
+  if (budget >= 14_000_000) return { en: 'Balanced', fa: 'متعادل' };
+  return { en: 'Tight', fa: 'محدود' };
+}
+
+/**
+ * Generates realistic managerial job offers from AI clubs across all 6 leagues
+ * based on user manager reputation, trophies, win rate, and club expectations.
+ */
+export function generateManagerJobOffers(
+  state: CareerState,
+  rng: () => number = Math.random
+): CareerState {
+  const md = Math.min(18, state.matchday);
+  if (md < 5 && state.season <= 1) return state;
+
+  const manager = ensureManagerProfile(state);
+  const existingOffers = state.managerOffers ?? [];
+  const activeOfferClubIds = new Set(
+    existingOffers
+      .filter((o) => o.status === 'pending' || o.status === 'negotiated')
+      .map((o) => o.clubId)
+  );
+  if (activeOfferClubIds.size >= 4) return state;
+
+  const winRate =
+    manager.stats.matchesManaged > 0
+      ? manager.stats.wins / manager.stats.matchesManaged
+      : 0.5;
+  const hasTrophies = manager.stats.trophies > 0;
+
+  // Big clubs expect proven track records; smaller clubs give high-potential bosses a chance
+  const candidateClubs = Object.values(state.clubs).filter((club) => {
+    if (club.id === state.userClubId) return false;
+    if (activeOfferClubIds.has(club.id)) return false;
+
+    const leagueClubs = getClubsForLeague(state.clubs, club.leagueId);
+    const leagueFx = state.leagueFixtures?.[club.leagueId] ?? [];
+    const clubRank = rankClubInLeagueFixtures(leagueClubs, leagueFx, club.id);
+    const underperforming = clubRank > club.objective.targetMaxRank + 1;
+
+    if (club.baseOvr >= 83) {
+      return (manager.reputation >= 74 || hasTrophies) && winRate >= 0.45 && (underperforming || state.seasonComplete);
+    }
+    if (club.baseOvr >= 77) {
+      return manager.reputation >= 64 && winRate >= 0.38 && (underperforming || rng() < 0.25);
+    }
+    return manager.reputation >= 56 && (underperforming || rng() < 0.35);
+  });
+
+  if (candidateClubs.length === 0) return state;
+  if (!state.seasonComplete && rng() > 0.48) return state;
+
+  const chosen = candidateClubs[Math.floor(rng() * candidateClubs.length)];
+  const leagueDef = getLeagueDef(chosen.leagueId);
+  const leagueClubs = getClubsForLeague(state.clubs, chosen.leagueId);
+  const leagueFx = state.leagueFixtures?.[chosen.leagueId] ?? [];
+  const clubRank = rankClubInLeagueFixtures(leagueClubs, leagueFx, chosen.id);
+  const squadOvr = Math.round(
+    chosen.squad.slice(0, 11).reduce((sum, p) => sum + p.rating, 0) / Math.max(1, Math.min(11, chosen.squad.length))
+  );
+  const finStatus = describeFinancialStatus(chosen.budget);
+  const exp = computeExpectedBoardGoal(chosen);
+  const clubRep = state.clubReputations?.[chosen.id]?.overallRep ?? chosen.baseOvr;
+
+  const baseSalary = Math.max(
+    22_000,
+    Math.round(((chosen.baseOvr * 720 + manager.reputation * 360) - 21_000) / 1_000) * 1_000
+  );
+  const years = chosen.baseOvr >= 82 ? 3 : 2 + Math.floor(rng() * 2);
+
+  const isElite = chosen.baseOvr >= 83;
+  const reasonEn = isElite
+    ? `${chosen.name} want an accomplished trophy-winning leader (${manager.reputation} Rep) to restore their dominance.`
+    : `${chosen.name} view your tactical project as the ideal fit to climb from #${clubRank} in ${leagueDef.name}.`;
+  const reasonFa = isElite
+    ? `باشگاه بزرگ ${chosen.name} به دنبال سرمربی باتجربه و افتخارآفرین (اعتبار ${manager.reputation}) برای بازگشت به اوج است.`
+    : `باشگاه ${chosen.name} شما را بهترین گزینه برای ارتقای جایگاه تیم از رتبه ${clubRank} در ${leagueDef.name} می‌داند.`;
+
+  const offer: ManagerJobOffer = {
+    id: `mjob-${state.season}-${md}-${chosen.id}`,
+    clubId: chosen.id,
+    clubName: chosen.name,
+    clubShortName: chosen.shortName,
+    primaryColor: chosen.primaryColor,
+    secondaryColor: chosen.secondaryColor,
+    leagueId: chosen.leagueId,
+    leagueName: leagueDef.name,
+    clubReputation: clubRep,
+    leagueRank: clubRank,
+    squadOvr,
+    transferBudget: chosen.budget,
+    financialStatus: finStatus.en,
+    financialStatusFa: finStatus.fa,
+    boardExpectation: exp.en,
+    boardExpectationFa: exp.fa,
+    proposedSalary: baseSalary,
+    contractYears: years,
+    status: 'pending',
+    reason: reasonEn,
+    reasonFa: reasonFa,
+    createdSeason: state.season,
+    createdMatchday: md,
+  };
+
+  const notif: GameNotification = {
+    id: `notif-${offer.id}`,
+    category: 'manager-offer',
+    title: `Manager Job Offer: ${chosen.name}`,
+    titleFa: `پیشنهاد سرمربی‌گری: ${chosen.name}`,
+    body: `${chosen.name} (${leagueDef.name}) offered you a ${years}-year contract at €${Math.round(baseSalary / 1_000)}K/wk.`,
+    bodyFa: `باشگاه ${chosen.name} (${leagueDef.name}) قرارداد ${years} ساله با دستمزد ${Math.round(baseSalary / 1_000)}K یورو پیشنهاد داد.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+    actionTab: 'transfers',
+    relatedId: offer.id,
+  };
+
+  return {
+    ...state,
+    managerOffers: [offer, ...existingOffers].slice(0, 14),
+    notifications: [notif, ...(state.notifications ?? [])].slice(0, 40),
+  };
+}
+
+export function negotiateManagerJobOffer(
+  state: CareerState,
+  offerId: string,
+  desiredSalary: number,
+  desiredYears: number
+): { state: CareerState; accepted: boolean; messageEn: string; messageFa: string } {
+  const offers = state.managerOffers ?? [];
+  const target = offers.find((o) => o.id === offerId);
+  if (!target) {
+    return {
+      state,
+      accepted: false,
+      messageEn: 'Job offer not found.',
+      messageFa: 'پیشنهاد شغلی یافت نشد.',
+    };
+  }
+
+  const maxSalary = Math.round((target.proposedSalary * 1.24) / 1_000) * 1_000;
+  const clampedYears = Math.max(1, Math.min(5, desiredYears));
+
+  if (desiredSalary > maxSalary * 1.15) {
+    const rejected: ManagerJobOffer = { ...target, status: 'rejected' };
+    return {
+      accepted: false,
+      messageEn: `${target.clubName} withdrew their offer due to excessive wage demands.`,
+      messageFa: `${target.clubName} به دلیل درخواست دستمزد بسیار بالا پیشنهاد را پس گرفت.`,
+      state: {
+        ...state,
+        managerOffers: offers.map((o) => (o.id === offerId ? rejected : o)),
+      },
+    };
+  }
+
+  const agreedSalary = Math.min(maxSalary, Math.max(18_000, desiredSalary));
+  const updated: ManagerJobOffer = {
+    ...target,
+    proposedSalary: agreedSalary,
+    contractYears: clampedYears,
+    status: 'negotiated',
+  };
+  return {
+    accepted: true,
+    messageEn: `${target.clubName} revised terms to €${Math.round(agreedSalary / 1_000)}K/wk for ${clampedYears} years.`,
+    messageFa: `${target.clubName} شرایط جدید (${Math.round(agreedSalary / 1_000)}K یورو در هفته، ${clampedYears} سال) را تأیید کرد.`,
+    state: {
+      ...state,
+      managerOffers: offers.map((o) => (o.id === offerId ? updated : o)),
+    },
+  };
+}
+
+export function rejectManagerJobOffer(state: CareerState, offerId: string): CareerState {
+  return {
+    ...state,
+    managerOffers: (state.managerOffers ?? []).map((o) =>
+      o.id === offerId ? { ...o, status: 'rejected' } : o
+    ),
+  };
+}
+
+/**
+ * Switches user manager to the offering club while keeping career history, trophies,
+ * stats, and running league simulation intact across all 6 leagues.
+ */
+export function acceptManagerJobOffer(
+  state: CareerState,
+  offerId: string
+): { state: CareerState; error?: string } {
+  const offers = state.managerOffers ?? [];
+  const offer = offers.find((o) => o.id === offerId);
+  if (!offer) return { state, error: 'Job offer not found.' };
+  const newClub = state.clubs[offer.clubId];
+  if (!newClub) return { state, error: 'Offering club no longer exists.' };
+
+  const oldClub = state.clubs[state.userClubId];
+  const prevLeagueDef = getLeagueDef(state.leagueId);
+  const currentManager = ensureManagerProfile(state);
+
+  // Archive partial/current spell at oldClub if matches were played
+  const oldLeagueClubs = getClubsForLeague(state.clubs, state.leagueId);
+  const oldRank = rankClubInLeagueFixtures(oldLeagueClubs, state.fixtures, state.userClubId);
+  const playedUserThisSeason = state.fixtures.filter(
+    (f) => f.played && (f.homeClubId === state.userClubId || f.awayClubId === state.userClubId)
+  ).length;
+
+  const alreadyLoggedCurrent = currentManager.history.some(
+    (h) => h.season === state.season && h.clubId === state.userClubId
+  );
+
+  const spellEntry: ManagerCareerHistoryEntry[] =
+    oldClub && playedUserThisSeason > 0 && !alreadyLoggedCurrent
+      ? [
+          {
+            season: state.season,
+            clubId: oldClub.id,
+            clubName: oldClub.name,
+            leagueName: prevLeagueDef.name,
+            finalRank: oldRank,
+            trophies: [],
+            highlight: `Managed ${oldClub.shortName} (${playedUserThisSeason} matches, #${oldRank}) before joining ${newClub.shortName}`,
+            highlightFa: `هدایت ${oldClub.shortName} (${playedUserThisSeason} بازی، رتبه ${oldRank}) پیش از انتقال به ${newClub.shortName}`,
+          },
+        ]
+      : [];
+
+  const nextManager: ManagerProfile = {
+    ...currentManager,
+    joinedSeason: state.season,
+    reputation: Math.min(99, currentManager.reputation + (newClub.baseOvr >= 81 ? 2 : 1)),
+    history: [...spellEntry, ...currentManager.history],
+    contract: {
+      clubId: newClub.id,
+      clubName: newClub.name,
+      weeklySalary: offer.proposedSalary,
+      yearsRemaining: offer.contractYears,
+      signedSeason: state.season,
+      boardExpectation: offer.boardExpectation,
+      boardExpectationFa: offer.boardExpectationFa,
+      jobSecurity: 82,
+    },
+  };
+
+  // Switch active league fixtures cleanly using all-league fixture store
+  const nextLeagueFixtures: Partial<Record<LeagueId, Fixture[]>> = {
+    ...(state.leagueFixtures ?? {}),
+    [state.leagueId]: state.fixtures,
+  };
+  let targetFixtures = nextLeagueFixtures[offer.leagueId];
+  if (!targetFixtures || targetFixtures.length === 0) {
+    targetFixtures = generateDoubleRoundRobin(getClubsForLeague(state.clubs, offer.leagueId));
+    nextLeagueFixtures[offer.leagueId] = targetFixtures;
+  }
+
+  // Re-sync international competition user participation markers for new club
+  let nextIntl = state.internationalCompetitions;
+  if (nextIntl) {
+    const updatedEditions = { ...nextIntl.editions };
+    for (const [k, ed] of Object.entries(updatedEditions)) {
+      const userIn = ed.participants.some((p) => p.id === newClub.id);
+      updatedEditions[k as keyof typeof updatedEditions] = {
+        ...ed,
+        userParticipating: userIn,
+        userStatus: userIn ? (ed.championId === newClub.id ? 'Champions!' : 'Active Participant') : 'Not Qualified',
+        userStatusFa: userIn ? (ed.championId === newClub.id ? 'قهرمان!' : 'حاضر در رقابت') : 'غایب در این دوره',
+      };
+    }
+    nextIntl = { ...nextIntl, editions: updatedEditions };
+  }
+
+  // Mark offer accepted and dismiss remaining offers cleanly
+  const nextOffers = offers.map((o) =>
+    o.id === offerId ? { ...o, status: 'accepted' as const } : o.status === 'pending' || o.status === 'negotiated' ? { ...o, status: 'expired' as const } : o
+  );
+
+  const appointNotif: GameNotification = {
+    id: `notif-appointed-${state.season}-${state.matchday}-${newClub.id}`,
+    category: 'manager-offer',
+    title: `Appointed Manager of ${newClub.name}!`,
+    titleFa: `انتصاب به عنوان سرمربی ${newClub.name}!`,
+    body: `Welcome to ${newClub.stadium}! The board expects you to ${offer.boardExpectation.toLowerCase()}.`,
+    bodyFa: `به ورزشگاه ${newClub.stadium} خوش آمدید! هدف هیئت‌مدیره: ${offer.boardExpectationFa}.`,
+    season: state.season,
+    matchday: Math.min(18, state.matchday),
+    read: false,
+    actionTab: 'club',
+  };
+
+  return {
+    state: {
+      ...state,
+      leagueId: offer.leagueId,
+      userClubId: newClub.id,
+      fixtures: targetFixtures,
+      leagueFixtures: nextLeagueFixtures,
+      manager: nextManager,
+      clubManagement: createInitialClubManagement(newClub),
+      youthAcademy: createInitialYouthAcademy(newClub, state.season),
+      dressingRoom: buildDressingRoom(newClub),
+      internationalCompetitions: nextIntl,
+      transferOffers: (state.transferOffers ?? []).map((o) =>
+        o.status === 'pending' || o.status === 'countered' ? { ...o, status: 'expired' as const } : o
+      ),
+      playerTransferRequests: [],
+      managerOffers: nextOffers,
+      notifications: [appointNotif, ...(state.notifications ?? [])].slice(0, 40),
+    },
+  };
+}
+
+/**
+ * Simulates AI club managerial hiring and firing decisions across leagues when
+ * clubs drastically underperform expectations.
+ */
+export function simulateAiManagerMovements(
+  state: CareerState,
+  rng: () => number = Math.random
+): CareerState {
+  const md = Math.min(18, state.matchday);
+  if (md < 6 || md % 3 !== 0) return state;
+
+  const struggling = Object.values(state.clubs).filter((club) => {
+    if (club.id === state.userClubId) return false;
+    const lClubs = getClubsForLeague(state.clubs, club.leagueId);
+    const fx = state.leagueFixtures?.[club.leagueId] ?? [];
+    const rank = rankClubInLeagueFixtures(lClubs, fx, club.id);
+    return rank >= club.objective.targetMaxRank + 4;
+  });
+
+  if (struggling.length === 0 || rng() > 0.55) return state;
+  const picked = struggling[Math.floor(rng() * struggling.length)];
+
+  // New manager bounce slightly lifts squad morale
+  const updatedClub: Club = {
+    ...picked,
+    squad: picked.squad.map((p) => ({
+      ...p,
+      morale: Math.min(86, (p.morale ?? 65) + 5),
+    })),
+  };
+
+  const newsNotif: GameNotification = {
+    id: `notif-aimgr-${state.season}-${md}-${picked.id}`,
+    category: 'ai-manager',
+    title: `Manager Change at ${picked.shortName}`,
+    titleFa: `تغییر سرمربی در ${picked.shortName}`,
+    body: `${picked.name} dismissed their head coach after poor form and appointed a new tactician.`,
+    bodyFa: `باشگاه ${picked.name} پس از نتایج ضعیف سرمربی خود را برکنار کرد و مربی جدیدی برگزید.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+  };
+
+  return {
+    ...state,
+    clubs: {
+      ...state.clubs,
+      [picked.id]: updatedClub,
+    },
+    notifications: [newsNotif, ...(state.notifications ?? [])].slice(0, 40),
   };
 }
 

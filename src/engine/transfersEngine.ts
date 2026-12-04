@@ -544,7 +544,7 @@ export function resolveLoansAtSeasonEnd(state: CareerState): CareerState {
 }
 
 /**
- * Flags unhappy / underplayed squad players with realistic transfer requests.
+ * Flags unhappy / underplayed squad players with realistic transfer requests & availability.
  */
 export function updateSquadTransferRequests(clubs: Record<string, Club>, matchday: number): Record<string, Club> {
   if (matchday < 4) return clubs;
@@ -556,10 +556,25 @@ export function updateSquadTransferRequests(clubs: Record<string, Club>, matchda
         const isBenchStar = idx >= 11 && p.rating >= club.baseOvr - 2 && p.appearances <= Math.floor(matchday * 0.25);
         const veryUnhappy = (p.morale ?? 74) < 42;
         if ((isBenchStar && matchday >= 6) || veryUnhappy) {
-          return { ...p, transferRequested: true };
+          return {
+            ...p,
+            transferRequested: true,
+            availabilityStatus: p.availabilityStatus && p.availabilityStatus !== 'not-for-sale'
+              ? p.availabilityStatus
+              : veryUnhappy
+                ? 'unhappy'
+                : 'wants-to-leave',
+          };
         }
         if (idx < 11 && (p.morale ?? 74) >= 62 && p.transferRequested) {
-          return { ...p, transferRequested: false };
+          return {
+            ...p,
+            transferRequested: false,
+            availabilityStatus:
+              p.availabilityStatus === 'wants-to-leave' || p.availabilityStatus === 'unhappy'
+                ? 'not-for-sale'
+                : p.availabilityStatus,
+          };
         }
         return p;
       }),
@@ -569,91 +584,255 @@ export function updateSquadTransferRequests(clubs: Record<string, Club>, matchda
 }
 
 /**
- * Simulates active AI-to-AI transfers each matchweek to fill weak positions,
- * replace injured/aging starters, and compete for emerging talents.
+ * Simulates active AI-to-AI transfers across ALL 6 leagues:
+ * - Diagnoses weakest positional units, injured stars, and retiring/aging veterans
+ * - Differentiates elite clubs (marquee stars) from developing clubs (high-potential U23 / value deals)
+ * - Offloads surplus or unhappy AI squad players responsibly within club budgets
+ * - Logs every completed deal into transferNews and transferHistoryLog
  */
 export function simulateAiTransferActivity(
   state: CareerState,
   rng: () => number = Math.random
 ): CareerState {
-  // Run AI market movement roughly every 2 matchdays to keep league lively without churning rosters
-  if (state.matchday % 2 !== 0 || state.transferMarket.length < 4) return state;
-
-  const aiClubs = Object.values(state.clubs).filter(
-    (c) => c.id !== state.userClubId && c.leagueId === state.leagueId
-  );
-  if (aiClubs.length === 0) return state;
-
-  const buyer = aiClubs[Math.floor(rng() * aiClubs.length)];
-  if (buyer.squad.length >= 26) return state;
-
-  // Identify weakest positional unit for this AI club
-  const positions: Position[] = ['GK', 'DEF', 'MID', 'FWD'];
-  const weakestPos = positions
-    .map((pos) => {
-      const group = buyer.squad.filter((p) => p.position === pos && !p.injury);
-      const best = group.reduce((m, p) => Math.max(m, p.rating), 50);
-      return { pos, best, count: group.length };
-    })
-    .sort((a, b) => a.best - b.best)[0]?.pos;
-
-  const target = state.transferMarket.find(
-    (t) =>
-      t.sellerClubId !== buyer.id &&
-      t.sellerClubId !== state.userClubId &&
-      (t.player.position === weakestPos || t.demandLevel === 'hot') &&
-      buyer.budget >= t.askingPrice &&
-      t.player.rating >= buyer.baseOvr - 4
-  );
-  if (!target) return state;
-
-  const retiredNums = state.retiredNumbers?.[buyer.id] ?? [];
-  const shirtNumber = assignAvailableShirtNumber(
-    buyer.squad.map((p) => p.shirtNumber),
-    retiredNums,
-    target.player.position
-  );
-  const arrived: Player = {
-    ...target.player,
-    shirtNumber,
-    monthsAtClub: 0,
-    morale: 82,
-    transferRequested: false,
-  };
+  if (state.matchday % 2 !== 0) return state;
 
   const nextClubs = { ...state.clubs };
-  nextClubs[buyer.id] = {
-    ...buyer,
-    budget: buyer.budget - target.askingPrice,
-    squad: [...buyer.squad, arrived],
-  };
+  let nextMarket = [...state.transferMarket];
+  const addedNews: TransferNewsItem[] = [];
+  const addedHistory: CareerState['transferHistoryLog'] = [];
 
-  if (target.sellerClubId && nextClubs[target.sellerClubId]) {
-    const seller = nextClubs[target.sellerClubId];
-    nextClubs[seller.id] = {
-      ...seller,
-      budget: seller.budget + target.askingPrice,
-      squad: seller.squad.filter((p) => p.id !== target.player.id),
-    };
+  const allAiClubs = Object.values(nextClubs).filter((c) => c.id !== state.userClubId);
+  if (allAiClubs.length === 0) return state;
+
+  // Pick up to 2 AI clubs across all leagues to conduct transfer business this round
+  const activeBuyers: Club[] = [];
+  const shuffled = [...allAiClubs].sort(() => rng() - 0.5);
+  for (const club of shuffled) {
+    if (club.squad.length < 26 && club.budget >= 3_500_000) {
+      activeBuyers.push(club);
+      if (activeBuyers.length >= 2) break;
+    }
   }
 
-  const newsItem: TransferNewsItem = {
-    id: `ai-news-${state.season}-${state.matchday}-${Math.random().toString(36).slice(2, 5)}`,
-    season: state.season,
-    matchday: state.matchday,
-    playerName: arrived.name,
-    rating: arrived.rating,
-    position: arrived.position,
-    fromClubName: target.sellerClubName,
-    toClubName: buyer.name,
-    fee: target.askingPrice,
-    type: 'permanent',
-  };
+  for (const buyerRef of activeBuyers) {
+    const buyer = nextClubs[buyerRef.id];
+    if (!buyer || buyer.squad.length >= 26) continue;
+
+    // 1. Diagnose urgent positional needs (thin counts, injuries, aging >= 33 / retiring)
+    const positions: Position[] = ['GK', 'DEF', 'MID', 'FWD'];
+    const targetCounts: Record<Position, number> = { GK: 2, DEF: 6, MID: 6, FWD: 4 };
+
+    const positionDiagnoses = positions.map((pos) => {
+      const group = buyer.squad.filter((p) => p.position === pos);
+      const healthy = group.filter((p) => !p.injury && p.retirementStatus !== 'retiring_end_of_season');
+      const best = healthy.reduce((m, p) => Math.max(m, p.rating), 52);
+      const agingOrHurt = group.filter(
+        (p) => p.injury || p.age >= 32 || p.retirementStatus === 'retiring_end_of_season'
+      ).length;
+      const deficit = Math.max(0, targetCounts[pos] - healthy.length);
+      const urgency = (100 - best) + deficit * 8 + agingOrHurt * 4;
+      return { pos, best, urgency, healthyCount: healthy.length };
+    });
+
+    positionDiagnoses.sort((a, b) => b.urgency - a.urgency);
+    const neededPos = positionDiagnoses[0]?.pos ?? 'MID';
+    const isBigClub = buyer.baseOvr >= 82 && buyer.budget >= 28_000_000;
+    const maxSpend = Math.round(buyer.budget * (isBigClub ? 0.68 : 0.55));
+
+    // 2. Search global market first, then unhappy / surplus AI players from other clubs
+    let chosenMarketIdx = nextMarket.findIndex(
+      (t) =>
+        t.sellerClubId !== buyer.id &&
+        t.sellerClubId !== state.userClubId &&
+        t.askingPrice <= maxSpend &&
+        (t.player.position === neededPos || t.demandLevel === 'hot') &&
+        (isBigClub
+          ? t.player.rating >= Math.max(78, buyer.baseOvr - 2)
+          : t.player.rating >= buyer.baseOvr - 6 && (t.player.age <= 25 || t.askingPrice <= maxSpend * 0.75))
+    );
+
+    if (chosenMarketIdx >= 0) {
+      const target = nextMarket[chosenMarketIdx];
+      const retiredNums = state.retiredNumbers?.[buyer.id] ?? [];
+      const shirtNumber = assignAvailableShirtNumber(
+        buyer.squad.map((p) => p.shirtNumber),
+        retiredNums,
+        target.player.position
+      );
+      const arrived: Player = {
+        ...target.player,
+        shirtNumber,
+        monthsAtClub: 0,
+        morale: 83,
+        transferRequested: false,
+        availabilityStatus: 'not-for-sale',
+        askingPrice: undefined,
+      };
+
+      nextClubs[buyer.id] = {
+        ...buyer,
+        budget: buyer.budget - target.askingPrice,
+        squad: [...buyer.squad, arrived],
+      };
+
+      if (target.sellerClubId && nextClubs[target.sellerClubId]) {
+        const seller = nextClubs[target.sellerClubId];
+        nextClubs[seller.id] = {
+          ...seller,
+          budget: seller.budget + target.askingPrice,
+          squad: seller.squad.filter((p) => p.id !== target.player.id),
+        };
+      }
+
+      nextMarket.splice(chosenMarketIdx, 1);
+
+      const newsItem: TransferNewsItem = {
+        id: `ai-news-${state.season}-${state.matchday}-${buyer.id}-${Math.random().toString(36).slice(2, 5)}`,
+        season: state.season,
+        matchday: state.matchday,
+        playerName: arrived.name,
+        rating: arrived.rating,
+        position: arrived.position,
+        fromClubName: target.sellerClubName,
+        toClubName: buyer.name,
+        fee: target.askingPrice,
+        type: 'permanent',
+      };
+      addedNews.push(newsItem);
+      addedHistory.push({
+        id: `ai-hist-${newsItem.id}`,
+        direction: 'outgoing',
+        dealType: 'permanent',
+        status: 'accepted',
+        playerId: arrived.id,
+        playerName: arrived.name,
+        playerPosition: arrived.position,
+        playerRating: arrived.rating,
+        playerAge: arrived.age,
+        playerNationality: arrived.nationality,
+        fromClubId: target.sellerClubId ?? 'external-pool',
+        fromClubName: target.sellerClubName,
+        toClubId: buyer.id,
+        toClubName: buyer.name,
+        fee: target.askingPrice,
+        proposedWage: arrived.wage,
+        contractYears: 4,
+        createdSeason: state.season,
+        createdMatchday: state.matchday,
+        expiresMatchday: state.matchday,
+        resolvedMatchday: state.matchday,
+        summaryNote: `${buyer.name} signed ${arrived.name} from ${target.sellerClubName}.`,
+        summaryNoteFa: `${buyer.name} بازیکن ${arrived.name} را از ${target.sellerClubName} به خدمت گرفت.`,
+        history: [],
+      });
+      continue;
+    }
+
+    // 3. Otherwise look for a surplus / transfer-requested AI player at another AI club
+    let foundSeller: Club | null = null;
+    let foundCandidate: Player | null = null;
+    for (const seller of shuffled) {
+      if (seller.id === buyer.id || seller.id === state.userClubId) continue;
+      if (seller.squad.length <= 18) continue;
+      const candidate = seller.squad.find((p, idx) => {
+        if (p.position !== neededPos) return false;
+        if (p.retirementStatus === 'retiring_end_of_season' || p.injury) return false;
+        const surplusOrUnhappy = idx >= 13 || p.transferRequested || (p.morale ?? 72) < 55;
+        if (!surplusOrUnhappy) return false;
+        const estFee = Math.round((p.value * (p.transferRequested ? 0.9 : 1.05)) / 100_000) * 100_000;
+        if (estFee > maxSpend) return false;
+        return isBigClub
+          ? p.rating >= Math.max(77, buyer.baseOvr - 3)
+          : p.rating >= buyer.baseOvr - 6 && (p.age <= 24 || p.value <= maxSpend);
+      });
+      if (candidate) {
+        foundSeller = nextClubs[seller.id];
+        foundCandidate = candidate;
+        break;
+      }
+    }
+
+    if (foundSeller && foundCandidate) {
+      const fee = Math.max(
+        500_000,
+        Math.round((foundCandidate.value * (foundCandidate.transferRequested ? 0.92 : 1.05)) / 100_000) * 100_000
+      );
+      if (buyer.budget < fee) continue;
+      const retiredNums = state.retiredNumbers?.[buyer.id] ?? [];
+      const shirtNumber = assignAvailableShirtNumber(
+        buyer.squad.map((p) => p.shirtNumber),
+        retiredNums,
+        foundCandidate.position
+      );
+      const arrived: Player = {
+        ...foundCandidate,
+        shirtNumber,
+        monthsAtClub: 0,
+        morale: 81,
+        transferRequested: false,
+        availabilityStatus: 'not-for-sale',
+        askingPrice: undefined,
+      };
+      nextClubs[buyer.id] = {
+        ...buyer,
+        budget: buyer.budget - fee,
+        squad: [...buyer.squad, arrived],
+      };
+      nextClubs[foundSeller.id] = {
+        ...foundSeller,
+        budget: foundSeller.budget + fee,
+        squad: foundSeller.squad.filter((p) => p.id !== foundCandidate!.id),
+      };
+
+      const newsItem: TransferNewsItem = {
+        id: `ai-c2c-${state.season}-${state.matchday}-${buyer.id}-${Math.random().toString(36).slice(2, 5)}`,
+        season: state.season,
+        matchday: state.matchday,
+        playerName: arrived.name,
+        rating: arrived.rating,
+        position: arrived.position,
+        fromClubName: foundSeller.name,
+        toClubName: buyer.name,
+        fee,
+        type: 'permanent',
+      };
+      addedNews.push(newsItem);
+      addedHistory.push({
+        id: `ai-hist-${newsItem.id}`,
+        direction: 'outgoing',
+        dealType: 'permanent',
+        status: 'accepted',
+        playerId: arrived.id,
+        playerName: arrived.name,
+        playerPosition: arrived.position,
+        playerRating: arrived.rating,
+        playerAge: arrived.age,
+        playerNationality: arrived.nationality,
+        fromClubId: foundSeller.id,
+        fromClubName: foundSeller.name,
+        toClubId: buyer.id,
+        toClubName: buyer.name,
+        fee,
+        proposedWage: arrived.wage,
+        contractYears: 4,
+        createdSeason: state.season,
+        createdMatchday: state.matchday,
+        expiresMatchday: state.matchday,
+        resolvedMatchday: state.matchday,
+        summaryNote: `${buyer.name} completed the signing of ${arrived.name} from ${foundSeller.name}.`,
+        summaryNoteFa: `${buyer.name} بازیکن ${arrived.name} را از ${foundSeller.name} جذب کرد.`,
+        history: [],
+      });
+    }
+  }
+
+  if (addedNews.length === 0) return state;
 
   return {
     ...state,
     clubs: nextClubs,
-    transferMarket: state.transferMarket.filter((t) => t.id !== target.id),
-    transferNews: [newsItem, ...(state.transferNews ?? [])].slice(0, 20),
+    transferMarket: nextMarket,
+    transferNews: [...addedNews, ...(state.transferNews ?? [])].slice(0, 24),
+    transferHistoryLog: [...addedHistory, ...(state.transferHistoryLog ?? [])].slice(0, 50),
   };
 }

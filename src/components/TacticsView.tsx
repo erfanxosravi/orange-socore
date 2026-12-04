@@ -20,6 +20,8 @@ import {
   getEffectivePlayerRating,
   getHarmonyEffectiveRating,
   getTeamLineRatings,
+  isPlayerAvailableForSelection,
+  recommendBestFormationForSquad,
   swapSquadPlayers,
 } from '../engine/formations';
 import { getClubHarmony, getPlayerChemistryInfo } from '../engine/harmony';
@@ -48,6 +50,7 @@ import type {
   TrainingIntensity,
 } from '../engine/types';
 import { useLanguage } from './LanguageContext';
+import { NationalityBadge } from './NationalityBadge';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
 
 type SquadSubTab = 'lineup' | 'tactics' | 'medical' | 'dressing-room';
@@ -78,6 +81,14 @@ interface TacticsViewProps {
   onRunTacticalTraining?: () => { gain?: number; error?: string };
   onSetRehabPlan?: (playerId: string, plan: RehabPlan) => string | undefined;
   onSetCaptain?: (playerId: string) => void;
+  autoLineupEnabled?: boolean;
+  squadRotationEnabled?: boolean;
+  autoSubMinorInjuries?: boolean;
+  onUpdateAutomationPrefs?: (patch: {
+    autoLineupEnabled?: boolean;
+    squadRotationEnabled?: boolean;
+    autoSubMinorInjuries?: boolean;
+  }) => void;
 }
 
 const MENTALITIES: Mentality[] = ['defensive', 'balanced', 'attacking'];
@@ -99,6 +110,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
   onRunTacticalTraining,
   onSetRehabPlan,
   onSetCaptain,
+  autoLineupEnabled = false,
+  squadRotationEnabled = false,
+  autoSubMinorInjuries = true,
+  onUpdateAutomationPrefs,
 }) => {
   const { lang, t } = useLanguage();
   const [subTab, setSubTab] = useState<SquadSubTab>('lineup');
@@ -163,9 +178,20 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
     setSelectedIndex(null);
     onUpdateClub({
       ...club,
-      squad: autoPickLineup(club.squad, club.formation),
+      squad: autoPickLineup(club.squad, club.formation, {
+        preferRotation: squadRotationEnabled,
+      }),
     });
   };
+
+  const recommended = useMemo(
+    () => recommendBestFormationForSquad(club.squad, club.formation),
+    [club.squad, club.formation]
+  );
+  const unavailableStarterCount = useMemo(
+    () => starters.filter((p) => !isPlayerAvailableForSelection(p)).length,
+    [starters]
+  );
 
   const handleRunTraining = () => {
     if (!onRunTacticalTraining) return;
@@ -277,19 +303,22 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
                 </span>
               )}
             </div>
-            <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-              {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
-              <span className="ltr-nums">{formatMoney(player.value)}</span> ·{' '}
-              <span
-                className={
-                  chem.bonus > 0
-                    ? 'text-orange-600 dark:text-orange-400 font-medium'
-                    : 'text-amber-600 dark:text-amber-400 font-medium'
-                }
-              >
-                {chemShort}
+            <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5 flex items-center gap-1.5">
+              <NationalityBadge nationality={player.nationality} compact />
+              <span className="truncate">
+                {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
+                <span className="ltr-nums">{formatMoney(player.value)}</span> ·{' '}
+                <span
+                  className={
+                    chem.bonus > 0
+                      ? 'text-orange-600 dark:text-orange-400 font-medium'
+                      : 'text-amber-600 dark:text-amber-400 font-medium'
+                  }
+                >
+                  {chemShort}
+                </span>
+                {outOfPos ? ` · ${t('tactics.fit', { eff: posEff })}` : ''}
               </span>
-              {outOfPos ? ` · ${t('tactics.fit', { eff: posEff })}` : ''}
             </div>
             {(player.injury || (player.suspendedMatches ?? 0) > 0 || fatigue >= 65) && (
               <div className="text-[11px] font-semibold mt-0.5 flex flex-wrap items-center gap-2">
@@ -519,6 +548,82 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
                 />
               </div>
             </div>
+
+            {unavailableStarterCount > 0 && (
+              <div className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-rose-700 dark:text-rose-300 inline-flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('tactics.unavailableAlert', { count: unavailableStarterCount })}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={handleAutoPick}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-rose-600 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                >
+                  {t('tactics.bestXI')}
+                </button>
+              </div>
+            )}
+
+            {recommended.formation !== club.formation && (
+              <div className="px-3 py-2 rounded-xl bg-orange-50 dark:bg-orange-950/35 border border-orange-200 dark:border-orange-800 flex items-center justify-between gap-2 text-xs">
+                <span className="text-orange-900 dark:text-orange-200 font-medium leading-snug">
+                  {t('tactics.recommendedFormation', {
+                    best: recommended.formation,
+                    current: club.formation,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleFormationChange(recommended.formation)}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-orange-500 text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                >
+                  {t('tactics.switchFormationBtn', { formation: recommended.formation })}
+                </button>
+              </div>
+            )}
+
+            {onUpdateAutomationPrefs && (
+              <div className="pt-3 border-t border-neutral-100 dark:border-neutral-800 space-y-2">
+                <div className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                  {t('tactics.automationTitle')}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      {
+                        key: 'autoLineupEnabled' as const,
+                        label: t('tactics.autoLineupToggle'),
+                        active: autoLineupEnabled,
+                      },
+                      {
+                        key: 'squadRotationEnabled' as const,
+                        label: t('tactics.rotationToggle'),
+                        active: squadRotationEnabled,
+                      },
+                      {
+                        key: 'autoSubMinorInjuries' as const,
+                        label: t('tactics.autoSubMinorToggle'),
+                        active: autoSubMinorInjuries,
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => onUpdateAutomationPrefs({ [item.key]: !item.active })}
+                      className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-[11px] font-semibold leading-tight transition-colors cursor-pointer ${
+                        item.active
+                          ? 'border-orange-500 bg-orange-500 text-white'
+                          : 'border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
 
           {selectedPlayer && (

@@ -20,6 +20,7 @@ import { buildTeamProfileSummary } from '../engine/teamProfiles';
 import type { CareerState, Player } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { NationalityBadge } from './NationalityBadge';
 import { PlayerProfileSheet } from './PlayerProfileSheet';
 
 type ProfileTab = 'overview' | 'squad' | 'stats' | 'club';
@@ -287,9 +288,9 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     <>
                       <div className="font-semibold text-sm truncate">{slot.player.name}</div>
                       <div className="flex items-center justify-between gap-1 text-xs font-mono-num">
-                        <span className="text-neutral-500 dark:text-neutral-400 truncate">
-                          {slot.player.role} · {t('setup.ageUnit', { age: slot.player.age })} ·{' '}
-                          {slot.player.nationality}
+                        <span className="text-neutral-500 dark:text-neutral-400 truncate inline-flex items-center gap-1">
+                          <span>{slot.player.role} · {t('setup.ageUnit', { age: slot.player.age })} ·</span>
+                          <NationalityBadge nationality={slot.player.nationality} compact />
                         </span>
                         <span className="font-bold text-orange-600 dark:text-orange-400 shrink-0">
                           {slot.player.rating}
@@ -331,8 +332,11 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                         </span>
                         {p.name}
                       </div>
-                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                        {p.role} · {t('setup.ageUnit', { age: p.age })} · {p.nationality}
+                      <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate flex items-center gap-1.5 mt-0.5">
+                        <NationalityBadge nationality={p.nationality} compact />
+                        <span className="truncate">
+                          {p.role} · {t('setup.ageUnit', { age: p.age })}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -590,11 +594,13 @@ export const TeamProfileView: React.FC<TeamProfileViewProps> = ({
                     <span className="ltr-nums">#{inspectedPlayer.shirtNumber}</span>{' '}
                     {inspectedPlayer.name}
                   </div>
-                  <div className="text-neutral-500 dark:text-neutral-400 truncate">
-                    {slots[inspectedStarterIdx]?.label} ({inspectedPlayer.role}) ·{' '}
-                    {t('setup.ageUnit', { age: inspectedPlayer.age })} ·{' '}
-                    {inspectedPlayer.nationality} ·{' '}
-                    <span className="ltr-nums">{formatMoney(inspectedPlayer.value)}</span>
+                  <div className="text-neutral-500 dark:text-neutral-400 truncate flex items-center gap-1.5 mt-0.5">
+                    <NationalityBadge nationality={inspectedPlayer.nationality} compact />
+                    <span className="truncate">
+                      {slots[inspectedStarterIdx]?.label} ({inspectedPlayer.role}) ·{' '}
+                      {t('setup.ageUnit', { age: inspectedPlayer.age })} ·{' '}
+                      <span className="ltr-nums">{formatMoney(inspectedPlayer.value)}</span>
+                    </span>
                   </div>
                 </div>
                 <div className="text-end font-mono-num shrink-0">
@@ -1106,9 +1112,12 @@ const SquadReadonlyRow: React.FC<SquadReadonlyRowProps> = ({
             </span>
             {player.name}
           </div>
-          <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5">
-            {player.role} · {t('setup.ageUnit', { age: player.age })} · {player.nationality} ·{' '}
-            <span className="ltr-nums">{formatMoney(player.value)}</span>
+          <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate mt-0.5 flex items-center gap-1.5">
+            <NationalityBadge nationality={player.nationality} compact />
+            <span className="truncate">
+              {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
+              <span className="ltr-nums">{formatMoney(player.value)}</span>
+            </span>
           </div>
         </div>
       </div>

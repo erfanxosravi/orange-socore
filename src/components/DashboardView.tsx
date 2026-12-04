@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  Bell,
   Clock,
   Flame,
   Globe,
@@ -40,6 +41,7 @@ import { computeStandings, computeTopScorers, formatMoney } from '../engine/seas
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
 import { useLanguage } from './LanguageContext';
+import { NationalityBadge } from './NationalityBadge';
 
 export type NavTab = 'dashboard' | 'tactics' | 'league' | 'transfers' | 'club';
 export type LeagueSubTab = 'table' | 'fixtures' | 'scorers' | 'international' | 'awards';
@@ -121,6 +123,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .find((ed) => ed?.userParticipating);
   const userEuroDef = userEuroEdition ? INTERNATIONAL_COMPETITIONS[userEuroEdition.competitionId] : null;
   const latestAwardNews = career.globalAwards?.news?.[0] ?? null;
+  const unreadAlerts = (career.notifications ?? []).filter((n) => !n.read);
 
   return (
     <div className="space-y-4">
@@ -148,6 +151,45 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
         <ArrowEnd className="w-4 h-4 text-neutral-400 shrink-0" aria-hidden="true" />
       </button>
+
+      {/* Unread Career, Transfer & Job Offer Alerts */}
+      {unreadAlerts.length > 0 && (
+        <section className="border border-orange-300/70 dark:border-orange-800/70 rounded-2xl bg-orange-50/60 dark:bg-orange-950/25 overflow-hidden">
+          <div className="px-4 py-2.5 border-b border-orange-200/70 dark:border-orange-800/50 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-orange-700 dark:text-orange-300">
+              <Bell className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('dash.alertsTitle', { count: unreadAlerts.length })}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('transfers')}
+              className="text-[11px] font-semibold text-orange-700 dark:text-orange-300 cursor-pointer"
+            >
+              {t('dash.viewAllAlerts')}
+            </button>
+          </div>
+          <div className="divide-y divide-orange-200/50 dark:divide-orange-800/40">
+            {unreadAlerts.slice(0, 3).map((alert) => (
+              <button
+                key={alert.id}
+                type="button"
+                onClick={() => onNavigate((alert.actionTab as NavTab) ?? 'transfers')}
+                className="w-full px-4 py-2.5 text-start flex items-center justify-between gap-2 hover:bg-orange-100/40 dark:hover:bg-orange-900/20 cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                    {lang === 'fa' ? alert.titleFa : alert.title}
+                  </div>
+                  <div className="text-[11px] text-neutral-600 dark:text-neutral-400 truncate">
+                    {lang === 'fa' ? alert.bodyFa : alert.body}
+                  </div>
+                </div>
+                <ArrowEnd className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Primary Matchday Hero Card */}
       <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-4">
@@ -623,8 +665,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </span>
                   {entry.player.name}
                 </div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                  {entry.player.role} · {t('setup.ovr')} {entry.player.rating}
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 flex items-center gap-1.5 mt-0.5">
+                  <NationalityBadge nationality={entry.player.nationality} compact />
+                  <span>
+                    {entry.player.role} · {t('setup.ovr')} {entry.player.rating}
+                  </span>
                 </div>
               </div>
               <div className="text-end font-mono-num shrink-0">

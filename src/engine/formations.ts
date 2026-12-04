@@ -96,43 +96,189 @@ export function getHarmonyEffectiveRating(player: Player, slotPos: Position): nu
   return Math.min(99, posEff + chemBonus);
 }
 
-export function autoPickLineup(players: Player[], formation: FormationId): Player[] {
+export interface AutoLineupOptions {
+  preferRotation?: boolean;
+  excludeUnavailable?: boolean;
+}
+
+export function isPlayerAvailableForSelection(player: Player): boolean {
+  return !player.injury && (player.suspendedMatches ?? 0) <= 0;
+}
+
+function getLineupSelectionScore(player: Player, preferRotation: boolean): number {
+  const chemBonus = getPlayerChemistryBonus(getPlayerMonths(player));
+  const sharpness = player.sharpness ?? 75;
+  const morale = player.morale ?? 72;
+  const fatigue = player.fatigue ?? 20;
+  const formBonus = (player.goals * 0.6 + player.assists * 0.45) * 0.25;
+  const fatiguePenalty = preferRotation
+    ? Math.max(0, fatigue - 35) * 0.46
+    : Math.max(0, fatigue - 58) * 0.28;
+  const rotationFreshBoost = preferRotation && fatigue <= 30 ? 1.8 : 0;
+
+  return (
+    player.rating +
+    chemBonus +
+    (sharpness - 75) * 0.08 +
+    (morale - 72) * 0.06 +
+    formBonus +
+    rotationFreshBoost -
+    fatiguePenalty
+  );
+}
+
+function orderTacticalBench(pool: Player[]): Player[] {
+  const available = pool.filter(isPlayerAvailableForSelection);
+  const unavailable = pool.filter((p) => !isPlayerAvailableForSelection(p));
+  const picked: Player[] = [];
+  const remaining = [...available];
+
+  const takeBest = (pos?: Position) => {
+    const idx = pos ? remaining.findIndex((p) => p.position === pos) : 0;
+    if (idx !== -1 && remaining[idx]) {
+      picked.push(remaining.splice(idx, 1)[0]);
+    }
+  };
+
+  // Structured matchday bench: 1 GK, 2 DEF, 2 MID, 2 FWD, then highest-rated depth
+  takeBest('GK');
+  takeBest('DEF');
+  takeBest('MID');
+  takeBest('FWD');
+  takeBest('DEF');
+  takeBest('MID');
+  takeBest('FWD');
+
+  return [...picked, ...remaining, ...unavailable];
+}
+
+export function autoPickLineup(
+  players: Player[],
+  formation: FormationId,
+  options?: AutoLineupOptions
+): Player[] {
   const slots = FORMATIONS[formation];
-  const remaining = [...players].sort((a, b) => {
-    const scoreA = a.rating + getPlayerChemistryBonus(getPlayerMonths(a));
-    const scoreB = b.rating + getPlayerChemistryBonus(getPlayerMonths(b));
+  const excludeUnavailable = options?.excludeUnavailable ?? true;
+  const preferRotation = options?.preferRotation ?? false;
+
+  const sortByScore = (a: Player, b: Player) => {
+    const scoreA = getLineupSelectionScore(a, preferRotation);
+    const scoreB = getLineupSelectionScore(b, preferRotation);
     if (scoreB !== scoreA) return scoreB - scoreA;
     return b.rating - a.rating;
-  });
+  };
+
+  const fitPool = excludeUnavailable
+    ? players.filter(isPlayerAvailableForSelection).sort(sortByScore)
+    : [...players].sort(sortByScore);
+  const unavailablePool = excludeUnavailable
+    ? players.filter((p) => !isPlayerAvailableForSelection(p)).sort(sortByScore)
+    : [];
+
   const starters: (Player | null)[] = Array(11).fill(null);
 
-  // First pass: exact position match
+  // First pass: exact position match among fit & eligible players
   for (let i = 0; i < slots.length; i++) {
     const slot = slots[i];
-    const idx = remaining.findIndex((p) => p.position === slot.position);
+    const idx = fitPool.findIndex((p) => p.position === slot.position);
     if (idx !== -1) {
-      starters[i] = remaining.splice(idx, 1)[0];
+      starters[i] = fitPool.splice(idx, 1)[0];
     }
   }
 
-  // Second pass: best effective rating for any unfilled slot
+  // Second pass: best effective rating among remaining fit players
   for (let i = 0; i < slots.length; i++) {
-    if (!starters[i] && remaining.length > 0) {
+    if (!starters[i] && fitPool.length > 0) {
       let bestIdx = 0;
       let bestScore = -1;
-      for (let j = 0; j < remaining.length; j++) {
-        const eff = getEffectivePlayerRating(remaining[j], slots[i].position);
+      for (let j = 0; j < fitPool.length; j++) {
+        const eff =
+          getEffectivePlayerRating(fitPool[j], slots[i].position) +
+          (getLineupSelectionScore(fitPool[j], preferRotation) - fitPool[j].rating) * 0.5;
         if (eff > bestScore) {
           bestScore = eff;
           bestIdx = j;
         }
       }
-      starters[i] = remaining.splice(bestIdx, 1)[0];
+      starters[i] = fitPool.splice(bestIdx, 1)[0];
+    }
+  }
+
+  // Emergency third pass only if fewer than 11 fit players exist
+  for (let i = 0; i < slots.length; i++) {
+    if (!starters[i] && unavailablePool.length > 0) {
+      starters[i] = unavailablePool.shift()!;
     }
   }
 
   const chosenStarters = starters.filter((p): p is Player => p !== null);
-  return [...chosenStarters, ...remaining];
+  const orderedBench = orderTacticalBench([...fitPool, ...unavailablePool]);
+  return [...chosenStarters, ...orderedBench];
+}
+
+export function recommendBestFormationForSquad(
+  players: Player[],
+  preferredFormation?: FormationId
+): { formation: FormationId; avgStarterOvr: number; outOfPositionCount: number } {
+  let bestFormation: FormationId = preferredFormation ?? '4-3-3';
+  let bestScore = -1;
+  let bestOutOfPos = 11;
+  let bestAvg = 0;
+
+  for (const formation of FORMATION_LIST) {
+    const picked = autoPickLineup(players, formation, { excludeUnavailable: true });
+    const slots = FORMATIONS[formation];
+    let total = 0;
+    let outOfPos = 0;
+    for (let i = 0; i < slots.length; i++) {
+      const p = picked[i];
+      if (!p) continue;
+      if (p.position !== slots[i].position) outOfPos++;
+      total += getHarmonyEffectiveRating(p, slots[i].position);
+    }
+    const avg = total / 11;
+    const bonus = formation === preferredFormation ? 0.35 : 0;
+    const score = avg - outOfPos * 1.4 + bonus;
+    if (score > bestScore) {
+      bestScore = score;
+      bestFormation = formation;
+      bestOutOfPos = outOfPos;
+      bestAvg = Math.round(avg * 10) / 10;
+    }
+  }
+
+  return {
+    formation: bestFormation,
+    avgStarterOvr: bestAvg,
+    outOfPositionCount: bestOutOfPos,
+  };
+}
+
+export function pickBestMatchSubstitute(
+  benchPlayers: Player[],
+  targetPosition: Position,
+  options?: { excludeIds?: Set<string>; attackingNeed?: boolean; defensiveNeed?: boolean }
+): Player | null {
+  const excluded = options?.excludeIds ?? new Set<string>();
+  const eligible = benchPlayers.filter(
+    (p) => !excluded.has(p.id) && isPlayerAvailableForSelection(p)
+  );
+  if (eligible.length === 0) return null;
+
+  const isGkNeed = targetPosition === 'GK';
+  const scored = eligible
+    .filter((p) => (isGkNeed ? true : p.position !== 'GK' || eligible.every((e) => e.position === 'GK')))
+    .map((p) => {
+      let score = getEffectivePlayerRating(p, targetPosition);
+      if (p.position === targetPosition) score += 6;
+      if (options?.attackingNeed && (p.position === 'FWD' || p.position === 'MID')) score += 4;
+      if (options?.defensiveNeed && (p.position === 'DEF' || p.position === 'MID')) score += 4;
+      score += ((p.sharpness ?? 75) - 70) * 0.08 - Math.max(0, (p.fatigue ?? 20) - 45) * 0.15;
+      return { player: p, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.player ?? eligible[0] ?? null;
 }
 
 export function getTeamLineRatings(club: Club): {
