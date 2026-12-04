@@ -771,6 +771,10 @@ export function acceptManagerJobOffer(
       youthAcademy: createInitialYouthAcademy(newClub, state.season),
       dressingRoom: buildDressingRoom(newClub),
       internationalCompetitions: nextIntl,
+      activeLoans: (state.activeLoans ?? []).map((l) => ({
+        ...l,
+        direction: l.toClubId === newClub.id ? ('in' as const) : ('out' as const),
+      })),
       transferOffers: (state.transferOffers ?? []).map((o) =>
         o.status === 'pending' || o.status === 'countered' ? { ...o, status: 'expired' as const } : o
       ),

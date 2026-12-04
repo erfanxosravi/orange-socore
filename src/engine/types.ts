@@ -281,8 +281,30 @@ export interface DressingRoomState {
   chemistryBoost: number; // -2 .. +3 OVR match coordination modifier
 }
 
+export type LoanStatus =
+  | 'active'
+  | 'completed'
+  | 'extended'
+  | 'converted-permanent'
+  | 'cancelled';
+
+export interface PlayerLoanRegistration {
+  loanId: string;
+  parentClubId: string;
+  parentClubName: string;
+  loanClubId: string;
+  loanClubName: string;
+  startSeason: number;
+  startMatchday: number;
+  endSeason: number;
+  endMatchday: number;
+  durationSeasons: number;
+  originalContractYears: number;
+}
+
 export interface LoanDeal {
   id: string;
+  playerId?: string;
   player: Player;
   fromClubId: string;
   fromClubName: string;
@@ -290,9 +312,25 @@ export interface LoanDeal {
   toClubName: string;
   direction: 'in' | 'out';
   seasonsRemaining: number;
+  durationSeasons?: number;
   buyOptionFee?: number;
+  buyOptionActivated?: boolean;
   loanFee: number;
   startedSeason: number;
+  startMatchday?: number;
+  endSeason?: number;
+  endMatchday?: number;
+  status?: LoanStatus;
+  wageCoveredPct?: number;
+  originalContractYears?: number;
+  originalAvailability?: TransferAvailabilityStatus;
+  conditions?: string;
+  conditionsFa?: string;
+  preReturnNotified?: boolean;
+  resolvedSeason?: number;
+  resolvedMatchday?: number;
+  resolutionNote?: string;
+  resolutionNoteFa?: string;
 }
 
 export interface TransferNewsItem {
@@ -398,7 +436,14 @@ export interface PlayerTransferRequestItem {
 
 export interface GameNotification {
   id: string;
-  category: 'transfer-offer' | 'player-request' | 'shortlist' | 'manager-offer' | 'ai-manager' | 'injury';
+  category:
+    | 'transfer-offer'
+    | 'player-request'
+    | 'shortlist'
+    | 'manager-offer'
+    | 'ai-manager'
+    | 'injury'
+    | 'loan';
   title: string;
   titleFa: string;
   body: string;
@@ -417,6 +462,7 @@ export interface ContractOffer {
   signingBonus: number;
   releaseClause: number;
   isLoan?: boolean;
+  loanDurationSeasons?: number;
   buyOptionFee?: number;
   exchangePlayerId?: string;
 }
@@ -508,6 +554,8 @@ export interface Player {
   nationalTeamGoals?: number;
   nationalTeamHonors?: string[];
   internationalCallUp?: boolean;
+  /** Active loan registration metadata when temporarily registered at a loan club */
+  loanInfo?: PlayerLoanRegistration;
 }
 
 export interface PlayerAwardEntry {
@@ -771,6 +819,7 @@ export interface CompetitionEdition {
   matches: CompetitionMatch[];
   topScorers: CompetitionScorerEntry[];
   topAssisters?: CompetitionScorerEntry[];
+  playerStats?: CompetitionScorerEntry[];
   championId?: string;
   championName?: string;
   runnerUpId?: string;
@@ -1254,8 +1303,9 @@ export interface CareerState {
   fans?: Record<string, FanState>;
   /** System 4: Rivalry & Derby records */
   rivalries?: RivalryRecord[];
-  /** System 5: Loans & AI Transfer News */
+  /** System 5: Loans, Loan History & AI Transfer News */
   activeLoans?: LoanDeal[];
+  loanHistory?: LoanDeal[];
   transferNews?: TransferNewsItem[];
   /** System 6: Dynamic Club Reputation & Valuation per club */
   clubReputations?: Record<string, ClubReputationState>;

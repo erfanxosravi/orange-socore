@@ -902,6 +902,7 @@ export function processMidSeasonRetirementCheck(
 
     const updatedSquad = club.squad.map((rawPlayer) => {
       const player = ensurePlayerCareerProfile(rawPlayer);
+      if (player.loanInfo) return player;
       if (player.age < 34) return player;
 
       const evalRes = evaluatePlayerRetirementDecision(player, season, false, rng);
@@ -1010,14 +1011,16 @@ export function processEndOfSeasonRetirements(
         careerTrophies: (profiled.careerTrophies ?? 0) + wonLeague,
       };
 
-      const evalRes = evaluatePlayerRetirementDecision(
-        withAccumulatedCareer,
-        state.season,
-        true,
-        rng
-      );
+      const evalRes = withAccumulatedCareer.loanInfo
+        ? { changed: false, nextStatus: 'active' as const, performanceRatio: 1 }
+        : evaluatePlayerRetirementDecision(
+            withAccumulatedCareer,
+            state.season,
+            true,
+            rng
+          );
 
-      if (evalRes.nextStatus === 'retiring_end_of_season') {
+      if (!withAccumulatedCareer.loanInfo && evalRes.nextStatus === 'retiring_end_of_season') {
         const { induct, legendaryRecognition } = shouldInductRetiredPlayerToHallOfFame(
           withAccumulatedCareer,
           0

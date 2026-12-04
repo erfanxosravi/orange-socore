@@ -94,6 +94,30 @@
   contain-intrinsic-size: auto 56px;
 }
 
+.perf-row-stable {
+  contain: layout style;
+}
+
+.overflow-anchor-none {
+  overflow-anchor: none;
+}
+
+@keyframes score-pop {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-score-pop {
+  animation: score-pop 0.36s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 .perf-card {
   contain: layout style;
 }

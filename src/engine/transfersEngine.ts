@@ -1,17 +1,139 @@
 import { applyFanActionReaction } from './fansAndRivals';
+import { autoPickLineup } from './formations';
 import { assignAvailableShirtNumber } from './hallOfFame';
-import { applyDepartureMoraleImpact, buildDressingRoom } from './injuriesAndMorale';
+import { applyDepartureMoraleImpact, buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import type {
   CareerState,
   Club,
   ContractOffer,
   FinanceRecord,
+  GameNotification,
   LoanDeal,
   Player,
+  PlayerLoanRegistration,
   Position,
   TransferNewsItem,
+  TransferOffer,
   TransferTarget,
 } from './types';
+
+function foldSeasonStatsIntoCareer(p: Player): Player {
+  const clean = p.cleanSheets ?? 0;
+  if (p.appearances === 0 && p.goals === 0 && p.assists === 0 && clean === 0) {
+    return p;
+  }
+  return {
+    ...p,
+    careerAppearances: (p.careerAppearances ?? 0) + p.appearances,
+    careerGoals: (p.careerGoals ?? 0) + p.goals,
+    careerAssists: (p.careerAssists ?? 0) + p.assists,
+    careerCleanSheets: (p.careerCleanSheets ?? 0) + clean,
+    appearances: 0,
+    goals: 0,
+    assists: 0,
+    cleanSheets: 0,
+    yellowCards: 0,
+    redCards: 0,
+    suspendedMatches: 0,
+    matchRatingSum: 0,
+  };
+}
+
+export function buildLoanAgreement(params: {
+  player: Player;
+  fromClubId: string;
+  fromClubName: string;
+  toClub: Club;
+  userClubId: string;
+  season: number;
+  matchday: number;
+  durationSeasons?: number;
+  loanFee: number;
+  buyOptionFee?: number;
+  weeklyWage?: number;
+  retiredNumbers: number[];
+}): { deal: LoanDeal; loanedPlayer: Player } {
+  const duration = Math.max(1, Math.min(3, Math.round(params.durationSeasons ?? 1)));
+  const startMd = Math.max(1, Math.min(18, params.matchday || 1));
+  const endSeason = params.season + duration - 1;
+  const endMatchday = 18;
+  const originalContractYears = Math.max(2, params.player.contractYears ?? 3);
+  const originalAvailability = params.player.availabilityStatus ?? 'not-for-sale';
+  const loanId = `loan-${params.season}-${startMd}-${params.player.id}-${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
+
+  const prepped = ensurePlayerCondition(foldSeasonStatsIntoCareer(params.player));
+  const shirtNumber = assignAvailableShirtNumber(
+    params.toClub.squad.map((p) => p.shirtNumber),
+    params.retiredNumbers,
+    prepped.position
+  );
+
+  const loanInfo: PlayerLoanRegistration = {
+    loanId,
+    parentClubId: params.fromClubId,
+    parentClubName: params.fromClubName,
+    loanClubId: params.toClub.id,
+    loanClubName: params.toClub.name,
+    startSeason: params.season,
+    startMatchday: startMd,
+    endSeason,
+    endMatchday,
+    durationSeasons: duration,
+    originalContractYears,
+  };
+
+  const loanedPlayer: Player = {
+    ...prepped,
+    wage: params.weeklyWage ?? prepped.wage,
+    contractYears: duration,
+    monthsAtClub: 0,
+    shirtNumber,
+    morale: Math.max(76, Math.min(90, prepped.morale ?? 82)),
+    fatigue: 15,
+    sharpness: 84,
+    transferRequested: false,
+    availabilityStatus: 'not-for-sale',
+    askingPrice: undefined,
+    loanInfo,
+  };
+
+  const conditions = params.buyOptionFee
+    ? `${duration}-season loan · 100% wages covered · €${(params.buyOptionFee / 1_000_000).toFixed(1)}M optional buy clause`
+    : `${duration}-season loan · 100% wages covered · Automatic return at S${endSeason} end`;
+  const conditionsFa = params.buyOptionFee
+    ? `قرارداد قرضی ${duration} فصله · پرداخت کامل دستمزد · بند خرید اختیاری ${(params.buyOptionFee / 1_000_000).toFixed(1)}M یورو`
+    : `قرارداد قرضی ${duration} فصله · پرداخت کامل دستمزد · بازگشت خودکار در پایان فصل ${endSeason}`;
+
+  const deal: LoanDeal = {
+    id: loanId,
+    playerId: loanedPlayer.id,
+    player: loanedPlayer,
+    fromClubId: params.fromClubId,
+    fromClubName: params.fromClubName,
+    toClubId: params.toClub.id,
+    toClubName: params.toClub.name,
+    direction: params.toClub.id === params.userClubId ? 'in' : 'out',
+    seasonsRemaining: duration,
+    durationSeasons: duration,
+    buyOptionFee: params.buyOptionFee,
+    loanFee: params.loanFee,
+    startedSeason: params.season,
+    startMatchday: startMd,
+    endSeason,
+    endMatchday,
+    status: 'active',
+    wageCoveredPct: 100,
+    originalContractYears,
+    originalAvailability,
+    conditions,
+    conditionsFa,
+    preReturnNotified: false,
+  };
+
+  return { deal, loanedPlayer };
+}
 
 /**
  * Intelligent transfer valuation factoring in age curve, rating, potential ceiling,
@@ -230,32 +352,65 @@ export function negotiateMarketTransfer(
   }
 
   const retiredNums = state.retiredNumbers?.[userClub.id] ?? [];
-  const shirtNumber = assignAvailableShirtNumber(
-    userClub.squad.map((p) => p.shirtNumber),
-    retiredNums,
-    target.player.position
-  );
+  const nextLoans = [...(state.activeLoans ?? [])];
+  const nextNotifications = [...(state.notifications ?? [])];
 
-  const arrivedPlayer: Player = {
-    ...target.player,
-    wage: offer.weeklyWage,
-    contractYears: offer.isLoan ? 1 : offer.contractYears,
-    releaseClause: offer.releaseClause,
-    goals: 0,
-    assists: 0,
-    appearances: 0,
-    yellowCards: 0,
-    redCards: 0,
-    suspendedMatches: 0,
-    monthsAtClub: 0,
-    shirtNumber,
-    morale: 86,
-    fatigue: 15,
-    sharpness: 84,
-    transferRequested: false,
-  };
+  let arrivedPlayer: Player;
+  if (offer.isLoan) {
+    const built = buildLoanAgreement({
+      player: target.player,
+      fromClubId: target.sellerClubId ?? 'free-pool',
+      fromClubName: target.sellerClubName,
+      toClub: userClub,
+      userClubId: state.userClubId,
+      season: state.season,
+      matchday: Math.min(18, state.matchday),
+      durationSeasons: offer.loanDurationSeasons ?? 1,
+      loanFee: offer.transferFee,
+      buyOptionFee: offer.buyOptionFee ?? target.buyOptionFee,
+      weeklyWage: offer.weeklyWage,
+      retiredNumbers: retiredNums,
+    });
+    arrivedPlayer = built.loanedPlayer;
+    nextLoans.unshift(built.deal);
+    nextNotifications.unshift({
+      id: `notif-loan-in-${built.deal.id}`,
+      category: 'loan',
+      title: `Loan Completed: ${arrivedPlayer.name}`,
+      titleFa: `انتقال قرضی تکمیل شد: ${arrivedPlayer.name}`,
+      body: `${arrivedPlayer.name} joined ${userClub.name} on a ${built.deal.durationSeasons}-season loan from ${target.sellerClubName} (until End of S${built.deal.endSeason}).`,
+      bodyFa: `${arrivedPlayer.name} به صورت قرضی (${built.deal.durationSeasons} فصل) از ${target.sellerClubName} به ${userClub.name} پیوست.`,
+      season: state.season,
+      matchday: Math.min(18, state.matchday),
+      read: false,
+      actionTab: 'transfers',
+      relatedId: built.deal.id,
+    });
+  } else {
+    const shirtNumber = assignAvailableShirtNumber(
+      userClub.squad.map((p) => p.shirtNumber),
+      retiredNums,
+      target.player.position
+    );
 
-  let nextClubs = { ...state.clubs };
+    arrivedPlayer = {
+      ...foldSeasonStatsIntoCareer(target.player),
+      wage: offer.weeklyWage,
+      contractYears: offer.contractYears,
+      releaseClause: offer.releaseClause,
+      monthsAtClub: 0,
+      shirtNumber,
+      morale: 86,
+      fatigue: 15,
+      sharpness: 84,
+      transferRequested: false,
+      availabilityStatus: 'not-for-sale',
+      askingPrice: undefined,
+      loanInfo: undefined,
+    };
+  }
+
+  const nextClubs = { ...state.clubs };
   nextClubs[userClub.id] = {
     ...userClub,
     budget: userClub.budget - totalUpfront,
@@ -264,28 +419,13 @@ export function negotiateMarketTransfer(
 
   if (target.sellerClubId && nextClubs[target.sellerClubId]) {
     const seller = nextClubs[target.sellerClubId];
+    const remainingSeller = seller.squad.filter((p) => p.id !== target.player.id);
+    const wasStarter = seller.squad.findIndex((p) => p.id === target.player.id) < 11;
     nextClubs[seller.id] = {
       ...seller,
       budget: seller.budget + offer.transferFee,
-      squad: seller.squad.filter((p) => p.id !== target.player.id),
+      squad: wasStarter ? autoPickLineup(remainingSeller, seller.formation) : remainingSeller,
     };
-  }
-
-  const nextLoans = [...(state.activeLoans ?? [])];
-  if (offer.isLoan) {
-    nextLoans.unshift({
-      id: `loan-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      player: arrivedPlayer,
-      fromClubId: target.sellerClubId ?? 'free-pool',
-      fromClubName: target.sellerClubName,
-      toClubId: userClub.id,
-      toClubName: userClub.name,
-      direction: 'in',
-      seasonsRemaining: 1,
-      buyOptionFee: offer.buyOptionFee ?? target.buyOptionFee,
-      loanFee: offer.transferFee,
-      startedSeason: state.season,
-    });
   }
 
   const finRec: FinanceRecord = {
@@ -294,7 +434,7 @@ export function negotiateMarketTransfer(
     season: state.season,
     category: 'Transfer In',
     description: offer.isLoan
-      ? `Loaned in ${arrivedPlayer.name} (${arrivedPlayer.rating}) from ${target.sellerClubName}`
+      ? `Loaned in ${arrivedPlayer.name} (${arrivedPlayer.rating}, ${offer.loanDurationSeasons ?? 1} season) from ${target.sellerClubName}`
       : `Signed ${arrivedPlayer.name} (${arrivedPlayer.rating}, ${offer.contractYears}yr) from ${target.sellerClubName}`,
     amount: -totalUpfront,
   };
@@ -341,19 +481,22 @@ export function negotiateMarketTransfer(
       transferNews: [newsItem, ...(state.transferNews ?? [])].slice(0, 20),
       fans: nextFans,
       dressingRoom: nextDressingRoom,
+      notifications: nextNotifications.slice(0, 50),
     },
   };
 }
 
 /**
- * Loans out a user squad player to an AI club for 1 season (saves wages + earns loan fee + develops youth).
+ * Loans out a user squad player to an AI club (registers them cleanly in destination club's squad).
  */
 export function loanOutSquadPlayer(
   state: CareerState,
   playerId: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  durationSeasons = 1
 ): { state: CareerState; deal?: LoanDeal; error?: string } {
   const club = state.clubs[state.userClubId];
+  if (!club) return { state, error: 'Club not found.' };
   if (club.squad.length <= 16) {
     return { state, error: 'Minimum squad size of 16 required before loaning players out.' };
   }
@@ -364,48 +507,139 @@ export function loanOutSquadPlayer(
   }
 
   const player = club.squad[idx];
-  const aiCandidates = Object.values(state.clubs).filter((c) => c.id !== club.id);
-  const destination = aiCandidates[Math.floor(rng() * aiCandidates.length)];
-  const loanFee = Math.max(200_000, Math.round((player.value * 0.1) / 50_000) * 50_000);
+  if (player.loanInfo || (state.activeLoans ?? []).some((l) => l.player.id === player.id)) {
+    return { state, error: 'This player is already on an active loan.' };
+  }
 
-  const deal: LoanDeal = {
-    id: `loan-out-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+  const allAiClubs = Object.values(state.clubs).filter((c) => c.id !== club.id);
+  const spaceClubs = allAiClubs.filter((c) => c.squad.length < 28);
+  const pool =
+    spaceClubs.length > 0
+      ? spaceClubs
+      : [...allAiClubs].sort((a, b) => a.squad.length - b.squad.length);
+  const destination = pool[Math.floor(rng() * Math.min(pool.length, 18))];
+  if (!destination) {
+    return { state, error: 'No destination club available for a loan right now.' };
+  }
+
+  const duration = Math.max(1, Math.min(3, Math.round(durationSeasons || 1)));
+  const loanFee = Math.max(
+    200_000,
+    Math.round((player.value * 0.1 * duration) / 50_000) * 50_000
+  );
+  const md = Math.min(18, state.matchday);
+
+  const { deal, loanedPlayer } = buildLoanAgreement({
     player,
     fromClubId: club.id,
     fromClubName: club.name,
-    toClubId: destination?.id ?? 'european-club',
-    toClubName: destination?.name ?? 'European Partner Club',
-    direction: 'out',
-    seasonsRemaining: 1,
+    toClub: destination,
+    userClubId: state.userClubId,
+    season: state.season,
+    matchday: md,
+    durationSeasons: duration,
     loanFee,
-    startedSeason: state.season,
-  };
+    retiredNumbers: state.retiredNumbers?.[destination.id] ?? [],
+  });
 
-  const nextSquad = club.squad.filter((p) => p.id !== playerId);
+  const nextUserSquad = club.squad.filter((p) => p.id !== playerId);
   const impact = applyDepartureMoraleImpact(
-    { ...club, budget: club.budget + loanFee, squad: nextSquad },
+    { ...club, budget: club.budget + loanFee, squad: nextUserSquad },
     playerId,
     state.dressingRoom
   );
 
+  // Register player directly in destination club's active squad so they play, develop, and stay searchable
+  const updatedDestClub: Club = {
+    ...destination,
+    budget: Math.max(0, destination.budget - loanFee),
+    squad: [...destination.squad.filter((p) => p.id !== playerId), loanedPlayer],
+  };
+
   const finRec: FinanceRecord = {
     id: `fin-lo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    matchday: Math.min(18, state.matchday),
+    matchday: md,
     season: state.season,
     category: 'Transfer Out',
-    description: `Loaned out ${player.name} to ${deal.toClubName} (1 season)`,
+    description: `Loaned out ${player.name} to ${destination.name} (${duration} season${duration > 1 ? 's' : ''})`,
     amount: loanFee,
+  };
+
+  const newsItem: TransferNewsItem = {
+    id: `news-lo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    season: state.season,
+    matchday: md,
+    playerName: player.name,
+    rating: player.rating,
+    position: player.position,
+    fromClubName: club.name,
+    toClubName: destination.name,
+    fee: loanFee,
+    type: 'loan',
+  };
+
+  const loanNotif: GameNotification = {
+    id: `notif-lo-out-${deal.id}`,
+    category: 'loan',
+    title: `Loaned Out: ${player.name}`,
+    titleFa: `انتقال قرضی خروجی: ${player.name}`,
+    body: `${player.name} joined ${destination.name} on a ${duration}-season loan and will return at the end of Season ${deal.endSeason}.`,
+    bodyFa: `${player.name} به صورت قرضی (${duration} فصل) به ${destination.name} رفت و در پایان فصل ${deal.endSeason} بازخواهد گشت.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+    actionTab: 'transfers',
+    relatedId: deal.id,
   };
 
   return {
     deal,
     state: {
       ...state,
-      clubs: { ...state.clubs, [club.id]: impact.club },
+      clubs: {
+        ...state.clubs,
+        [club.id]: impact.club,
+        [destination.id]: updatedDestClub,
+      },
       activeLoans: [deal, ...(state.activeLoans ?? [])],
       finances: [finRec, ...state.finances],
+      transferNews: [newsItem, ...(state.transferNews ?? [])].slice(0, 24),
       dressingRoom: buildDressingRoom(impact.club, state.dressingRoom),
+      notifications: [loanNotif, ...(state.notifications ?? [])].slice(0, 50),
     },
+  };
+}
+
+function findLiveLoanPlayer(
+  clubs: Record<string, Club>,
+  deal: LoanDeal
+): { player: Player; clubId?: string } {
+  const pid = deal.playerId ?? deal.player.id;
+  const toClub = clubs[deal.toClubId];
+  const inTo = toClub?.squad.find((p) => p.id === pid);
+  if (inTo) return { player: inTo, clubId: deal.toClubId };
+
+  for (const [cid, c] of Object.entries(clubs)) {
+    if (cid === deal.fromClubId) continue;
+    const hit = c.squad.find((p) => p.id === pid);
+    if (hit) return { player: hit, clubId: cid };
+  }
+  return { player: deal.player };
+}
+
+function removePlayerFromClubSquad(
+  clubs: Record<string, Club>,
+  clubId: string,
+  playerId: string
+): void {
+  const club = clubs[clubId];
+  if (!club) return;
+  const idx = club.squad.findIndex((p) => p.id === playerId);
+  if (idx === -1) return;
+  const remaining = club.squad.filter((p) => p.id !== playerId);
+  clubs[clubId] = {
+    ...club,
+    squad: idx < 11 ? autoPickLineup(remaining, club.formation) : remaining,
   };
 }
 
@@ -414,34 +648,215 @@ export function recallLoanedOutPlayer(
   loanId: string
 ): { state: CareerState; error?: string } {
   const deals = state.activeLoans ?? [];
-  const deal = deals.find((d) => d.id === loanId && d.direction === 'out');
-  if (!deal) return { state, error: 'Loan deal not found.' };
-  const club = state.clubs[state.userClubId];
-  if (club.squad.length >= 28) return { state, error: 'Squad is full (28 players).' };
-
-  const retiredNums = state.retiredNumbers?.[club.id] ?? [];
-  const shirtNumber = assignAvailableShirtNumber(
-    club.squad.map((p) => p.shirtNumber),
-    retiredNums,
-    deal.player.position
+  const deal = deals.find(
+    (d) =>
+      d.id === loanId &&
+      (d.fromClubId === state.userClubId || d.direction === 'out')
   );
+  if (!deal) return { state, error: 'Loan deal not found.' };
+
+  const parentClub = state.clubs[deal.fromClubId] ?? state.clubs[state.userClubId];
+  if (!parentClub) return { state, error: 'Parent club not found.' };
+
+  const pid = deal.playerId ?? deal.player.id;
+  const live = findLiveLoanPlayer(state.clubs, deal);
+  const nextClubs = { ...state.clubs };
+
+  // Remove live record from loan destination club (and any stray club copy)
+  if (live.clubId) {
+    removePlayerFromClubSquad(nextClubs, live.clubId, pid);
+  }
+  if (deal.toClubId && nextClubs[deal.toClubId]) {
+    removePlayerFromClubSquad(nextClubs, deal.toClubId, pid);
+  }
+
+  const baseParent = nextClubs[parentClub.id] ?? parentClub;
+  const cleanParentSquad = baseParent.squad.filter((p) => p.id !== pid);
+  const retiredNums = state.retiredNumbers?.[baseParent.id] ?? [];
+  const shirtNumber = assignAvailableShirtNumber(
+    cleanParentSquad.map((p) => p.shirtNumber),
+    retiredNums,
+    live.player.position
+  );
+
+  const restoredContract = Math.max(
+    1,
+    deal.originalContractYears ?? live.player.loanInfo?.originalContractYears ?? 3
+  );
+
   const returned: Player = {
-    ...deal.player,
+    ...live.player,
     shirtNumber,
-    morale: Math.min(92, (deal.player.morale ?? 74) + 4),
+    contractYears: restoredContract,
+    availabilityStatus: deal.originalAvailability ?? 'not-for-sale',
+    transferRequested: false,
+    loanInfo: undefined,
+    morale: Math.min(92, (live.player.morale ?? 76) + 4),
     rating:
-      deal.player.age <= 23 && deal.player.potential && deal.player.rating < deal.player.potential
-        ? deal.player.rating + 1
-        : deal.player.rating,
+      live.player.age <= 23 &&
+      live.player.potential &&
+      live.player.rating < live.player.potential
+        ? live.player.rating + 1
+        : live.player.rating,
   };
 
-  const nextClub: Club = { ...club, squad: [...club.squad, returned] };
+  const nextParent: Club = {
+    ...baseParent,
+    squad: [...cleanParentSquad, returned],
+  };
+  nextClubs[baseParent.id] = nextParent;
+
+  const md = Math.min(18, state.matchday);
+  const cancelledDeal: LoanDeal = {
+    ...deal,
+    player: returned,
+    status: 'cancelled',
+    seasonsRemaining: 0,
+    resolvedSeason: state.season,
+    resolvedMatchday: md,
+    resolutionNote: `Recalled early to ${baseParent.name} in S${state.season} MD${md}.`,
+    resolutionNoteFa: `بازگشت زودهنگام به ${baseParent.name} در فصل ${state.season} هفته ${md}.`,
+  };
+
+  const notif: GameNotification = {
+    id: `notif-loan-recall-${deal.id}-${Date.now()}`,
+    category: 'loan',
+    title: `Loan Recalled: ${returned.name}`,
+    titleFa: `بازگشت از قرضی: ${returned.name}`,
+    body: `${returned.name} has returned from ${deal.toClubName} and is registered in ${baseParent.name}'s squad.`,
+    bodyFa: `${returned.name} از ${deal.toClubName} بازگشت و دوباره در فهرست ${baseParent.name} ثبت شد.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+    actionTab: 'tactics',
+    relatedId: deal.id,
+  };
+
   return {
     state: {
       ...state,
-      clubs: { ...state.clubs, [club.id]: nextClub },
+      clubs: nextClubs,
       activeLoans: deals.filter((d) => d.id !== loanId),
-      dressingRoom: buildDressingRoom(nextClub, state.dressingRoom),
+      loanHistory: [cancelledDeal, ...(state.loanHistory ?? [])].slice(0, 80),
+      dressingRoom:
+        baseParent.id === state.userClubId
+          ? buildDressingRoom(nextParent, state.dressingRoom)
+          : state.dressingRoom,
+      notifications: [notif, ...(state.notifications ?? [])].slice(0, 50),
+    },
+  };
+}
+
+export function extendLoanDeal(
+  state: CareerState,
+  loanId: string,
+  extraSeasons = 1
+): { state: CareerState; deal?: LoanDeal; error?: string } {
+  const deals = state.activeLoans ?? [];
+  const deal = deals.find((d) => d.id === loanId);
+  if (!deal) return { state, error: 'Active loan deal not found.' };
+
+  const addSeasons = Math.max(1, Math.min(2, Math.round(extraSeasons || 1)));
+  const extFee = Math.max(200_000, Math.round((deal.loanFee * 0.85 * addSeasons) / 50_000) * 50_000);
+  const toClub = state.clubs[deal.toClubId];
+  const fromClub = state.clubs[deal.fromClubId];
+  const isUserBorrowing = deal.toClubId === state.userClubId;
+
+  if (isUserBorrowing && toClub && toClub.budget < extFee) {
+    return { state, error: 'Insufficient transfer budget to extend this loan.' };
+  }
+
+  const md = Math.min(18, state.matchday);
+  const newDuration = (deal.durationSeasons ?? deal.seasonsRemaining) + addSeasons;
+  const newRemaining = deal.seasonsRemaining + addSeasons;
+  const newEndSeason = (deal.endSeason ?? deal.startedSeason + (deal.durationSeasons ?? 1) - 1) + addSeasons;
+  const nextClubs = { ...state.clubs };
+  const pid = deal.playerId ?? deal.player.id;
+
+  if (toClub) {
+    nextClubs[toClub.id] = {
+      ...toClub,
+      budget: Math.max(0, toClub.budget - extFee),
+      squad: toClub.squad.map((p) =>
+        p.id === pid
+          ? {
+              ...p,
+              contractYears: newRemaining,
+              loanInfo: {
+                loanId: deal.id,
+                parentClubId: deal.fromClubId,
+                parentClubName: deal.fromClubName,
+                loanClubId: deal.toClubId,
+                loanClubName: deal.toClubName,
+                startSeason: deal.startedSeason,
+                startMatchday: deal.startMatchday ?? 1,
+                endSeason: newEndSeason,
+                endMatchday: 18,
+                durationSeasons: newDuration,
+                originalContractYears:
+                  deal.originalContractYears ?? p.loanInfo?.originalContractYears ?? 3,
+              },
+            }
+          : p
+      ),
+    };
+  }
+  if (fromClub) {
+    nextClubs[fromClub.id] = {
+      ...fromClub,
+      budget: fromClub.budget + extFee,
+    };
+  }
+
+  const liveAfter = findLiveLoanPlayer(nextClubs, deal).player;
+  const updatedDeal: LoanDeal = {
+    ...deal,
+    player: liveAfter,
+    durationSeasons: newDuration,
+    seasonsRemaining: newRemaining,
+    endSeason: newEndSeason,
+    endMatchday: 18,
+    status: 'extended',
+    preReturnNotified: false,
+    loanFee: deal.loanFee + extFee,
+    conditions: `${newDuration}-season extended loan · Automatic return at S${newEndSeason} end`,
+    conditionsFa: `قرارداد قرضی تمدیدشده (${newDuration} فصل) · بازگشت در پایان فصل ${newEndSeason}`,
+  };
+
+  const finances = [...state.finances];
+  if (deal.toClubId === state.userClubId || deal.fromClubId === state.userClubId) {
+    finances.unshift({
+      id: `fin-lext-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      matchday: md,
+      season: state.season,
+      category: isUserBorrowing ? 'Transfer In' : 'Transfer Out',
+      description: `Extended loan of ${deal.player.name} (${addSeasons} extra season${addSeasons > 1 ? 's' : ''})`,
+      amount: isUserBorrowing ? -extFee : extFee,
+    });
+  }
+
+  const notif: GameNotification = {
+    id: `notif-loan-ext-${deal.id}-${newEndSeason}`,
+    category: 'loan',
+    title: `Loan Extended: ${deal.player.name}`,
+    titleFa: `تمدید قرارداد قرضی: ${deal.player.name}`,
+    body: `${deal.player.name}'s loan at ${deal.toClubName} was extended until the end of Season ${newEndSeason}.`,
+    bodyFa: `قرارداد قرضی ${deal.player.name} در ${deal.toClubName} تا پایان فصل ${newEndSeason} تمدید شد.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+    actionTab: 'transfers',
+    relatedId: deal.id,
+  };
+
+  return {
+    deal: updatedDeal,
+    state: {
+      ...state,
+      clubs: nextClubs,
+      activeLoans: deals.map((d) => (d.id === loanId ? updatedDeal : d)),
+      finances,
+      notifications: [notif, ...(state.notifications ?? [])].slice(0, 50),
     },
   };
 }
@@ -451,95 +866,412 @@ export function exerciseLoanBuyOption(
   loanId: string
 ): { state: CareerState; error?: string } {
   const deals = state.activeLoans ?? [];
-  const deal = deals.find((d) => d.id === loanId && d.direction === 'in');
-  if (!deal || !deal.buyOptionFee) {
-    return { state, error: 'No buy option available on this loan.' };
-  }
-  const club = state.clubs[state.userClubId];
-  if (club.budget < deal.buyOptionFee) {
-    return { state, error: 'Insufficient budget to trigger the buy option.' };
+  const deal = deals.find((d) => d.id === loanId);
+  if (!deal) return { state, error: 'Active loan deal not found.' };
+
+  const pid = deal.playerId ?? deal.player.id;
+  const live = findLiveLoanPlayer(state.clubs, deal);
+  const fee =
+    deal.buyOptionFee ??
+    Math.max(500_000, Math.round((live.player.value * 0.95) / 100_000) * 100_000);
+
+  const toClub = state.clubs[deal.toClubId];
+  const fromClub = state.clubs[deal.fromClubId];
+  if (!toClub) return { state, error: 'Destination club not found.' };
+  if (toClub.budget < fee) {
+    return { state, error: 'Insufficient budget to trigger the permanent purchase option.' };
   }
 
-  const nextClub: Club = {
-    ...club,
-    budget: club.budget - deal.buyOptionFee,
-    squad: club.squad.map((p) =>
-      p.id === deal.player.id ? { ...p, contractYears: 4, morale: Math.min(100, (p.morale ?? 78) + 8) } : p
-    ),
+  const nextClubs = { ...state.clubs };
+  const retiredTo = state.retiredNumbers?.[toClub.id] ?? [];
+  const shirtNumber =
+    live.player.shirtNumber > 0
+      ? live.player.shirtNumber
+      : assignAvailableShirtNumber(
+          toClub.squad.map((p) => p.shirtNumber),
+          retiredTo,
+          live.player.position
+        );
+
+  const permanentPlayer: Player = {
+    ...live.player,
+    shirtNumber,
+    contractYears: 4,
+    morale: Math.min(100, (live.player.morale ?? 78) + 8),
+    availabilityStatus: 'not-for-sale',
+    transferRequested: false,
+    loanInfo: undefined,
   };
 
+  // Ensure permanentPlayer is cleanly in toClub.squad without duplicates and not in fromClub
+  const filteredTo = toClub.squad.filter((p) => p.id !== pid);
+  nextClubs[toClub.id] = {
+    ...toClub,
+    budget: toClub.budget - fee,
+    squad: [...filteredTo, permanentPlayer],
+  };
+
+  if (fromClub) {
+    removePlayerFromClubSquad(nextClubs, fromClub.id, pid);
+    nextClubs[fromClub.id] = {
+      ...nextClubs[fromClub.id],
+      budget: nextClubs[fromClub.id].budget + fee,
+    };
+  }
+
+  const md = Math.min(18, state.matchday);
+  const isUserBuying = toClub.id === state.userClubId;
   const finRec: FinanceRecord = {
     id: `fin-lbo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-    matchday: Math.min(18, state.matchday),
+    matchday: md,
     season: state.season,
-    category: 'Transfer In',
-    description: `Triggered permanent buy option for ${deal.player.name}`,
-    amount: -deal.buyOptionFee,
+    category: isUserBuying ? 'Transfer In' : 'Transfer Out',
+    description: `Loan converted permanently: ${permanentPlayer.name} (${deal.fromClubName} → ${toClub.name})`,
+    amount: isUserBuying ? -fee : fee,
+  };
+
+  const completedDeal: LoanDeal = {
+    ...deal,
+    player: permanentPlayer,
+    status: 'converted-permanent',
+    buyOptionActivated: true,
+    seasonsRemaining: 0,
+    resolvedSeason: state.season,
+    resolvedMatchday: md,
+    resolutionNote: `Permanent transfer completed for €${(fee / 1_000_000).toFixed(1)}M.`,
+    resolutionNoteFa: `انتقال دائمی با مبلغ ${(fee / 1_000_000).toFixed(1)} میلیون یورو انجام شد.`,
+  };
+
+  const newsItem: TransferNewsItem = {
+    id: `news-lbo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    season: state.season,
+    matchday: md,
+    playerName: permanentPlayer.name,
+    rating: permanentPlayer.rating,
+    position: permanentPlayer.position,
+    fromClubName: deal.fromClubName,
+    toClubName: toClub.name,
+    fee,
+    type: 'permanent',
+  };
+
+  const histOffer: TransferOffer = {
+    id: `hist-lbo-${deal.id}`,
+    direction: isUserBuying ? 'outgoing' : 'incoming',
+    dealType: 'permanent',
+    status: 'accepted',
+    playerId: permanentPlayer.id,
+    playerName: permanentPlayer.name,
+    playerPosition: permanentPlayer.position,
+    playerRating: permanentPlayer.rating,
+    playerAge: permanentPlayer.age,
+    playerNationality: permanentPlayer.nationality,
+    fromClubId: deal.fromClubId,
+    fromClubName: deal.fromClubName,
+    toClubId: toClub.id,
+    toClubName: toClub.name,
+    fee,
+    proposedWage: permanentPlayer.wage,
+    contractYears: 4,
+    createdSeason: state.season,
+    createdMatchday: md,
+    expiresMatchday: md,
+    resolvedMatchday: md,
+    summaryNote: completedDeal.resolutionNote,
+    summaryNoteFa: completedDeal.resolutionNoteFa,
+    history: [],
+  };
+
+  const notif: GameNotification = {
+    id: `notif-loan-perm-${deal.id}`,
+    category: 'loan',
+    title: `Permanent Transfer: ${permanentPlayer.name}`,
+    titleFa: `انتقال دائمی بازیکن قرضی: ${permanentPlayer.name}`,
+    body: `${permanentPlayer.name}'s loan to ${toClub.name} was converted into a permanent transfer (€${(fee / 1_000_000).toFixed(1)}M).`,
+    bodyFa: `قرارداد قرضی ${permanentPlayer.name} در ${toClub.name} به انتقال دائمی (${(fee / 1_000_000).toFixed(1)}M یورو) تبدیل شد.`,
+    season: state.season,
+    matchday: md,
+    read: false,
+    actionTab: 'transfers',
+    relatedId: deal.id,
   };
 
   return {
     state: {
       ...state,
-      clubs: { ...state.clubs, [club.id]: nextClub },
+      clubs: nextClubs,
       activeLoans: deals.filter((d) => d.id !== loanId),
-      finances: [finRec, ...state.finances],
+      loanHistory: [completedDeal, ...(state.loanHistory ?? [])].slice(0, 80),
+      finances:
+        toClub.id === state.userClubId || fromClub?.id === state.userClubId
+          ? [finRec, ...state.finances]
+          : state.finances,
+      transferNews: [newsItem, ...(state.transferNews ?? [])].slice(0, 24),
+      transferHistoryLog: [histOffer, ...(state.transferHistoryLog ?? [])].slice(0, 50),
+      dressingRoom: nextClubs[state.userClubId]
+        ? buildDressingRoom(nextClubs[state.userClubId], state.dressingRoom)
+        : state.dressingRoom,
+      notifications: [notif, ...(state.notifications ?? [])].slice(0, 50),
     },
   };
 }
 
 /**
- * Resolves expiring loans at season end: loaned-out players return (with youth growth),
- * loaned-in players return to their parent club unless bought permanently.
+ * Syncs live stats into activeLoans every matchday and emits pre-return reminders
+ * near the end of an expiring loan's final season.
+ */
+export function processMatchdayLoanChecks(state: CareerState): CareerState {
+  const deals = state.activeLoans ?? [];
+  if (deals.length === 0) return state;
+
+  const md = Math.min(18, state.matchday);
+  const newNotifs: GameNotification[] = [];
+  let changed = false;
+
+  const updatedDeals = deals.map((deal) => {
+    const live = findLiveLoanPlayer(state.clubs, deal).player;
+    const isEndingThisSeason = deal.seasonsRemaining <= 1;
+    const involvesUser =
+      deal.fromClubId === state.userClubId || deal.toClubId === state.userClubId;
+
+    let preReturnNotified = deal.preReturnNotified;
+    if (involvesUser && isEndingThisSeason && md >= 15 && !preReturnNotified) {
+      preReturnNotified = true;
+      changed = true;
+      const returningHome = deal.fromClubId === state.userClubId;
+      newNotifs.push({
+        id: `notif-loan-soon-${deal.id}-s${state.season}`,
+        category: 'loan',
+        title: returningHome
+          ? `Loan Ending Soon: ${live.name}`
+          : `Loan Expiring Soon: ${live.name}`,
+        titleFa: returningHome
+          ? `بازگشت نزدیک بازیکن قرضی: ${live.name}`
+          : `پایان نزدیک قرارداد قرضی: ${live.name}`,
+        body: returningHome
+          ? `${live.name}'s loan at ${deal.toClubName} ends after MD18 — he will automatically return to ${deal.fromClubName}.`
+          : `${live.name}'s loan from ${deal.fromClubName} expires at season end unless extended or bought permanently.`,
+        bodyFa: returningHome
+          ? `قرارداد قرضی ${live.name} در ${deal.toClubName} پایان هفته ۱۸ تمام می‌شود و به ${deal.fromClubName} بازمی‌گردد.`
+          : `قرارداد قرضی ${live.name} از ${deal.fromClubName} در پایان فصل تمام می‌شود، مگر آنکه تمدید یا دائمی شود.`,
+        season: state.season,
+        matchday: md,
+        read: false,
+        actionTab: 'transfers',
+        relatedId: deal.id,
+      });
+    }
+
+    if (
+      live !== deal.player ||
+      preReturnNotified !== deal.preReturnNotified
+    ) {
+      changed = true;
+      return {
+        ...deal,
+        playerId: deal.playerId ?? live.id,
+        player: live,
+        preReturnNotified,
+      };
+    }
+    return deal;
+  });
+
+  if (!changed && newNotifs.length === 0) return state;
+
+  return {
+    ...state,
+    activeLoans: updatedDeals,
+    notifications: [...newNotifs, ...(state.notifications ?? [])].slice(0, 50),
+  };
+}
+
+/**
+ * Resolves all active loans at season end:
+ * - Multi-season loans remain registered at their loan club and decrement seasonsRemaining.
+ * - Expiring loans pull the LIVE player record from the loan club (preserving appearances,
+ *   goals, assists, development, attributes, contract, history), strip loan registration,
+ *   remove duplicates across clubs, restore them cleanly to their original parent club,
+ *   archive the completed loan record, and emit bilingual notifications.
+ * NOTE: Does NOT increment age — advanceToNewSeason applies the single annual +1 aging pass.
  */
 export function resolveLoansAtSeasonEnd(state: CareerState): CareerState {
   const deals = state.activeLoans ?? [];
   if (deals.length === 0) return state;
 
-  let userClub = state.clubs[state.userClubId];
-  const retiredNums = state.retiredNumbers?.[userClub.id] ?? [];
+  const nextClubs = { ...state.clubs };
+  let nextMarket = [...state.transferMarket];
   const remainingDeals: LoanDeal[] = [];
+  const archivedDeals: LoanDeal[] = [];
+  const loanNotifs: GameNotification[] = [];
 
   for (const deal of deals) {
+    const pid = deal.playerId ?? deal.player.id;
+    const live = findLiveLoanPlayer(nextClubs, deal);
+    const livePlayer = live.player;
+
+    // 1. Multi-season ongoing loans remain registered at their loan club until their actual return date
     if (deal.seasonsRemaining > 1) {
-      remainingDeals.push({ ...deal, seasonsRemaining: deal.seasonsRemaining - 1 });
+      const nextRemaining = deal.seasonsRemaining - 1;
+      const toClub = nextClubs[deal.toClubId];
+      if (toClub) {
+        const refreshedLoanInfo: PlayerLoanRegistration = {
+          loanId: deal.id,
+          parentClubId: deal.fromClubId,
+          parentClubName: deal.fromClubName,
+          loanClubId: deal.toClubId,
+          loanClubName: deal.toClubName,
+          startSeason: deal.startedSeason,
+          startMatchday: deal.startMatchday ?? 1,
+          endSeason: deal.endSeason ?? deal.startedSeason + (deal.durationSeasons ?? deal.seasonsRemaining) - 1,
+          endMatchday: 18,
+          durationSeasons: deal.durationSeasons ?? deal.seasonsRemaining,
+          originalContractYears:
+            deal.originalContractYears ?? livePlayer.loanInfo?.originalContractYears ?? 3,
+        };
+        const syncedPlayer: Player = {
+          ...livePlayer,
+          contractYears: nextRemaining + 1, // advanceToNewSeason will decrement -1 to nextRemaining
+          loanInfo: refreshedLoanInfo,
+        };
+        nextClubs[toClub.id] = {
+          ...toClub,
+          squad: [
+            ...toClub.squad.filter((p) => p.id !== pid),
+            syncedPlayer,
+          ],
+        };
+      }
+      remainingDeals.push({
+        ...deal,
+        playerId: pid,
+        player: livePlayer,
+        seasonsRemaining: nextRemaining,
+        preReturnNotified: false,
+      });
       continue;
     }
 
-    if (deal.direction === 'in') {
-      userClub = {
-        ...userClub,
-        squad: userClub.squad.filter((p) => p.id !== deal.player.id),
-      };
-    } else if (deal.direction === 'out') {
-      const grownRating =
-        deal.player.age <= 23 && (deal.player.potential ?? deal.player.rating) > deal.player.rating
-          ? Math.min(deal.player.potential ?? 90, deal.player.rating + 2)
-          : deal.player.rating;
+    // 2. Expiring loan: Remove from loan destination club (and any stray clubs) to prevent duplicates
+    if (live.clubId) {
+      removePlayerFromClubSquad(nextClubs, live.clubId, pid);
+    }
+    if (deal.toClubId && nextClubs[deal.toClubId]) {
+      removePlayerFromClubSquad(nextClubs, deal.toClubId, pid);
+    }
+
+    // Apply youth development bonus on top of real loan appearances while preserving all stats & identity
+    const playedWellOnLoan = livePlayer.appearances >= 5;
+    const grownRating =
+      livePlayer.age <= 23 &&
+      (livePlayer.potential ?? livePlayer.rating) > livePlayer.rating &&
+      playedWellOnLoan
+        ? Math.min(livePlayer.potential ?? 92, livePlayer.rating + 1)
+        : livePlayer.rating;
+
+    // Restore contractYears +1 above minimum so advanceToNewSeason's annual -1 leaves exact contract intact
+    const restoredContract = Math.max(
+      2,
+      (deal.originalContractYears ?? livePlayer.loanInfo?.originalContractYears ?? 3)
+    );
+
+    const baseReturned: Player = {
+      ...livePlayer,
+      rating: grownRating,
+      contractYears: restoredContract,
+      availabilityStatus: deal.originalAvailability ?? 'not-for-sale',
+      transferRequested: false,
+      loanInfo: undefined,
+      morale: Math.max(76, Math.min(92, (livePlayer.morale ?? 78) + 3)),
+    };
+
+    const parentClub = nextClubs[deal.fromClubId];
+    let finalReturnedPlayer = baseReturned;
+
+    if (parentClub) {
+      const cleanParentSquad = parentClub.squad.filter((p) => p.id !== pid);
+      const retiredParent = state.retiredNumbers?.[parentClub.id] ?? [];
       const shirtNumber = assignAvailableShirtNumber(
-        userClub.squad.map((p) => p.shirtNumber),
-        retiredNums,
-        deal.player.position
+        cleanParentSquad.map((p) => p.shirtNumber),
+        retiredParent,
+        baseReturned.position
       );
-      userClub = {
-        ...userClub,
-        squad: [
-          ...userClub.squad,
-          {
-            ...deal.player,
-            age: deal.player.age + 1,
-            rating: grownRating,
-            shirtNumber,
-            morale: 80,
-          },
-        ],
+      finalReturnedPlayer = {
+        ...baseReturned,
+        shirtNumber,
       };
+      nextClubs[parentClub.id] = {
+        ...parentClub,
+        squad: [...cleanParentSquad, finalReturnedPlayer],
+      };
+    } else {
+      // External/free-pool origin: restore cleanly to transferMarket if missing so the player never vanishes
+      const existsInMarket = nextMarket.some((t) => t.player.id === pid);
+      if (!existsInMarket) {
+        nextMarket = [
+          {
+            id: `mkt-ret-${pid}-${state.season}`,
+            player: baseReturned,
+            sellerClubId: deal.fromClubId,
+            sellerClubName: deal.fromClubName,
+            askingPrice: computeIntelligentTransferPrice(baseReturned),
+          },
+          ...nextMarket,
+        ];
+      }
+    }
+
+    const completedRecord: LoanDeal = {
+      ...deal,
+      playerId: pid,
+      player: finalReturnedPlayer,
+      status: 'completed',
+      seasonsRemaining: 0,
+      resolvedSeason: state.season,
+      resolvedMatchday: 18,
+      resolutionNote: `Loan expired; ${finalReturnedPlayer.name} returned to ${deal.fromClubName}.`,
+      resolutionNoteFa: `قرارداد قرضی به پایان رسید و ${finalReturnedPlayer.name} به ${deal.fromClubName} بازگشت.`,
+    };
+    archivedDeals.push(completedRecord);
+
+    if (deal.fromClubId === state.userClubId) {
+      loanNotifs.push({
+        id: `notif-loan-ret-${deal.id}-s${state.season}`,
+        category: 'loan',
+        title: `Returned from Loan: ${finalReturnedPlayer.name}`,
+        titleFa: `بازگشت بازیکن قرضی: ${finalReturnedPlayer.name}`,
+        body: `${finalReturnedPlayer.name} completed his loan at ${deal.toClubName} (${livePlayer.appearances} apps, ${livePlayer.goals}G/${livePlayer.assists}A) and returned to ${deal.fromClubName}.`,
+        bodyFa: `${finalReturnedPlayer.name} پس از پایان دوره قرضی در ${deal.toClubName} (${livePlayer.appearances} بازی، ${livePlayer.goals} گل) به ${deal.fromClubName} بازگشت.`,
+        season: state.season + 1,
+        matchday: 1,
+        read: false,
+        actionTab: 'tactics',
+        relatedId: deal.id,
+      });
+    } else if (deal.toClubId === state.userClubId) {
+      loanNotifs.push({
+        id: `notif-loan-exp-${deal.id}-s${state.season}`,
+        category: 'loan',
+        title: `Loan Expired: ${finalReturnedPlayer.name}`,
+        titleFa: `پایان قرارداد قرضی: ${finalReturnedPlayer.name}`,
+        body: `${finalReturnedPlayer.name}'s loan spell ended and he returned to ${deal.fromClubName}.`,
+        bodyFa: `مدت قرضی ${finalReturnedPlayer.name} به پایان رسید و به ${deal.fromClubName} بازگشت.`,
+        season: state.season + 1,
+        matchday: 1,
+        read: false,
+        actionTab: 'transfers',
+        relatedId: deal.id,
+      });
     }
   }
 
   return {
     ...state,
-    clubs: { ...state.clubs, [userClub.id]: userClub },
+    clubs: nextClubs,
+    transferMarket: nextMarket,
     activeLoans: remainingDeals,
+    loanHistory: [...archivedDeals, ...(state.loanHistory ?? [])].slice(0, 80),
+    notifications: [...loanNotifs, ...(state.notifications ?? [])].slice(0, 50),
   };
 }
 
@@ -734,7 +1466,9 @@ export function simulateAiTransferActivity(
     for (const seller of shuffled) {
       if (seller.id === buyer.id || seller.id === state.userClubId) continue;
       if (seller.squad.length <= 18) continue;
+      const loanedIds = new Set((state.activeLoans ?? []).map((l) => l.playerId ?? l.player.id));
       const candidate = seller.squad.find((p, idx) => {
+        if (p.loanInfo || loanedIds.has(p.id)) return false;
         if (p.position !== neededPos) return false;
         if (p.retirementStatus === 'retiring_end_of_season' || p.injury) return false;
         const surplusOrUnhappy = idx >= 13 || p.transferRequested || (p.morale ?? 72) < 55;

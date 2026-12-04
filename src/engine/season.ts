@@ -48,6 +48,7 @@ import { createDefaultClubTactics, ensureClubTactics } from './tacticsEngine';
 import { processMatchdayTransferRequestsAndOffers } from './transferRequests';
 import {
   enrichTransferTarget,
+  processMatchdayLoanChecks,
   resolveLoansAtSeasonEnd,
   simulateAiTransferActivity,
   updateSquadTransferRequests,
@@ -60,7 +61,10 @@ import {
 } from './awardsEngine';
 import {
   advanceInternationalCompetitionsForMatchday,
+  applyUserInternationalMatchResult,
+  buildInternationalMatchSimContext,
   createInitialInternationalCompetitions,
+  getNextPlayableUserInternationalMatch,
   startNextSeasonInternationalCompetitions,
 } from './internationalCompetitions';
 import {
@@ -331,6 +335,7 @@ export function createNewCareer(
     fans,
     rivalries,
     activeLoans: [],
+    loanHistory: [],
     transferNews: [],
     clubReputations,
     youthAcademy,
@@ -1029,10 +1034,194 @@ export function commitMatchday(
     nextState = simulateAiTransferActivity(nextState, rng);
     nextState = processMatchdayTransferRequestsAndOffers(nextState, userPostRank, rng);
     nextState = simulateAiManagerMovements(nextState, rng);
+    nextState = processMatchdayLoanChecks(nextState);
   }
   nextState = generateManagerJobOffers(nextState, rng);
 
   return nextState;
+}
+
+export function commitInternationalMatch(
+  state: CareerState,
+  matchId: string,
+  liveResult: LiveMatchState,
+  rng: () => number = Math.random
+): CareerState {
+  const outcome = applyUserInternationalMatchResult(state, matchId, liveResult, rng);
+  if (!outcome) return state;
+
+  let nextClubs = outcome.clubs;
+  let nextIntl = outcome.internationalCompetitions;
+  let userPrizeAwarded = outcome.userPrizeAwarded;
+  const prizeDescriptions = [...outcome.prizeDescriptions];
+  const trophiesList = outcome.userTrophyWon ? [outcome.userTrophyWon] : [];
+
+  // If finishing this user match unlocked the next knockout stage (e.g. QF->SF or SF->Final),
+  // catch up any AI-only matches due up to lastProcessedMatchday (user matches stay strictly untouched).
+  if (nextIntl.lastProcessedMatchday > 0) {
+    const catchUp = advanceInternationalCompetitionsForMatchday(
+      nextIntl,
+      nextClubs,
+      state.userClubId,
+      nextIntl.lastProcessedMatchday,
+      rng
+    );
+    nextIntl = catchUp.internationalCompetitions;
+    nextClubs = catchUp.clubs;
+    userPrizeAwarded += catchUp.userPrizeAwarded;
+    prizeDescriptions.push(...catchUp.prizeDescriptions);
+    trophiesList.push(...catchUp.userInternationalTrophiesWon);
+  }
+
+  const financeEntries: FinanceRecord[] = [];
+  if (userPrizeAwarded > 0 && nextClubs[state.userClubId]) {
+    nextClubs[state.userClubId] = {
+      ...nextClubs[state.userClubId],
+      budget: nextClubs[state.userClubId].budget + userPrizeAwarded,
+    };
+    prizeDescriptions.forEach((pd, idx) => {
+      financeEntries.unshift({
+        id: `fin-intl-user-s${state.season}-${matchId}-${idx}`,
+        matchday: state.matchday,
+        season: state.season,
+        category: 'Prize Money',
+        description: pd.description,
+        amount: pd.amount,
+      });
+    });
+  }
+
+  const nextHistories = {
+    ...(state.clubHistories ?? buildInitialClubHistories(nextClubs, state.hallOfFame)),
+  };
+  let nextTrophiesWon = state.trophiesWon ?? 0;
+  if (trophiesList.length > 0) {
+    nextTrophiesWon += trophiesList.length;
+    if (nextHistories[state.userClubId]) {
+      nextHistories[state.userClubId] = {
+        ...nextHistories[state.userClubId],
+        internationalTitles:
+          nextHistories[state.userClubId].internationalTitles + trophiesList.length,
+      };
+    }
+  }
+
+  const leagueClubs = getClubsForLeague(nextClubs, state.leagueId);
+  const standings = computeStandings(leagueClubs, state.fixtures);
+  const userDomRank = standings.find((r) => r.clubId === state.userClubId)?.rank ?? 5;
+  const userClub = nextClubs[state.userClubId];
+
+  let nextManager = recordManagerMatchResult(
+    ensureManagerProfile(state),
+    outcome.userGoals,
+    outcome.oppGoals,
+    Boolean(liveResult.isDerby),
+    userDomRank,
+    userClub.objective.targetMaxRank
+  );
+  if (trophiesList.length > 0 && nextManager.contract) {
+    nextManager = {
+      ...nextManager,
+      reputation: Math.min(99, nextManager.reputation + outcome.competitionDef.reputationBoost),
+      contract: {
+        ...nextManager.contract,
+        jobSecurity: Math.min(99, nextManager.contract.jobSecurity + 10),
+      },
+    };
+  }
+
+  const nextDressingRoom = buildDressingRoom(userClub, state.dressingRoom);
+  const nextReps = {
+    ...(state.clubReputations ??
+      buildInitialClubReputations(
+        nextClubs,
+        nextHistories,
+        state.userClubId,
+        state.clubManagement,
+        state.youthAcademy?.facilityLevel ?? 1
+      )),
+  };
+  if (nextReps[state.userClubId]) {
+    const curRep = nextReps[state.userClubId];
+    const intlBonus = trophiesList.length > 0 ? outcome.competitionDef.reputationBoost : 0;
+    const winDelta = outcome.userGoals > outcome.oppGoals ? 1 : 0;
+    const nextIntlRep = Math.min(99, curRep.internationalRep + winDelta + intlBonus);
+    const nextOverallRep = Math.round((curRep.domesticRep * 0.52 + nextIntlRep * 0.48));
+    nextReps[state.userClubId] = {
+      ...curRep,
+      internationalRep: nextIntlRep,
+      overallRep: nextOverallRep,
+    };
+  }
+
+  const liveRankings = computeGlobalRankings(
+    nextClubs,
+    state.userClubId,
+    state.season,
+    nextIntl,
+    state.seasonComplete ? standings[0]?.clubId : undefined,
+    state.matchday
+  );
+  const nextGlobalAwards = {
+    ...(state.globalAwards ??
+      createInitialGlobalAwardsState(nextClubs, state.userClubId, state.season, nextIntl)),
+    currentRankings: liveRankings,
+  };
+
+  return {
+    ...state,
+    clubs: nextClubs,
+    finances: [...financeEntries, ...state.finances],
+    clubHistories: nextHistories,
+    clubReputations: nextReps,
+    dressingRoom: nextDressingRoom,
+    trophiesWon: nextTrophiesWon,
+    manager: nextManager,
+    internationalCompetitions: nextIntl,
+    globalAwards: nextGlobalAwards,
+  };
+}
+
+export function simulateUserInternationalMatch(
+  state: CareerState,
+  matchId: string,
+  rng: () => number = Math.random
+): CareerState {
+  const intl = state.internationalCompetitions;
+  if (!intl) return state;
+
+  let targetMatch: ReturnType<typeof Object.values<typeof intl.editions[keyof typeof intl.editions]>>[number]['matches'][number] | undefined;
+  let targetMatches: typeof intl.editions[keyof typeof intl.editions]['matches'] = [];
+  for (const ed of Object.values(intl.editions)) {
+    const found = ed.matches.find((m) => m.id === matchId);
+    if (found) {
+      targetMatch = found;
+      targetMatches = ed.matches;
+      break;
+    }
+  }
+  if (!targetMatch || targetMatch.played) return state;
+
+  const built = buildInternationalMatchSimContext(
+    targetMatch,
+    targetMatches,
+    state.clubs,
+    state.rivalries ?? [],
+    state.userClubId,
+    Boolean(state.autoSubMinorInjuries),
+    rng
+  );
+  if (!built) return state;
+
+  const finished = simulateFullFixture(
+    built.fixture,
+    built.homeClub,
+    built.awayClub,
+    rng,
+    built.simContext
+  );
+
+  return commitInternationalMatch(state, matchId, finished, rng);
 }
 
 export function buyMarketPlayer(
@@ -1123,6 +1312,9 @@ export function sellSquadPlayer(
   if (idx === -1) return { state, error: 'Player not found.' };
 
   const player = userClub.squad[idx];
+  if (player.loanInfo) {
+    return { state, error: 'You cannot sell a player who is currently on loan at your club.' };
+  }
   const saleFee = Math.round((player.value * 0.92) / 100_000) * 100_000;
   const remaining = userClub.squad.filter((p) => p.id !== playerId);
 
@@ -1531,7 +1723,14 @@ export function advanceToNewSeason(
     clubs: agedClubs,
     fixtures: nextFixtures,
     leagueFixtures: nextLeagueFixtures,
-    transferMarket: nextMarket,
+    transferMarket: [
+      ...nextMarket,
+      ...afterLoans.transferMarket.filter(
+        (t) =>
+          t.id.startsWith('mkt-ret-') &&
+          !nextMarket.some((nm) => nm.player.id === t.player.id)
+      ),
+    ],
     finances: [...newFinances, ...state.finances],
     history: [historyEntry, ...state.history],
     seasonComplete: false,
@@ -1543,6 +1742,8 @@ export function advanceToNewSeason(
     clubHistories: nextClubHistories,
     fans: nextFans,
     activeLoans: afterLoans.activeLoans ?? [],
+    loanHistory: afterLoans.loanHistory ?? state.loanHistory ?? [],
+    notifications: afterLoans.notifications ?? state.notifications ?? [],
     clubReputations: nextReputations,
     youthAcademy: nextYouthAcademy,
     dressingRoom: buildDressingRoom(agedClubs[state.userClubId], state.dressingRoom),
@@ -1616,6 +1817,34 @@ export function applySquadManagementPreferences(
     autoLineupEnabled,
     squadRotationEnabled,
     autoSubMinorInjuries,
+  };
+}
+
+export interface PostMatchFlowResolution {
+  state: CareerState;
+  nextTab: 'dashboard';
+  openSeasonEnd: boolean;
+}
+
+export function resolvePostMatchTransition(
+  prevState: CareerState,
+  target: { kind: 'domestic' } | { kind: 'international'; matchId: string },
+  result: LiveMatchState,
+  rng: () => number = Math.random
+): PostMatchFlowResolution {
+  const nextState =
+    target.kind === 'international'
+      ? commitInternationalMatch(prevState, target.matchId, result, rng)
+      : commitMatchday(prevState, result, rng);
+
+  const openSeasonEnd = Boolean(
+    nextState.seasonComplete && !getNextPlayableUserInternationalMatch(nextState)
+  );
+
+  return {
+    state: nextState,
+    nextTab: 'dashboard',
+    openSeasonEnd,
   };
 }
 

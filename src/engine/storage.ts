@@ -8,9 +8,13 @@ import {
 } from './commentarySync';
 import { LEAGUES, getClubsForLeague } from './data';
 import { buildInitialFanStates, buildInitialRivalries } from './fansAndRivals';
-import { assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
+import { assignAvailableShirtNumber, assignSquadShirtNumbers, buildInitialHallOfFameAndRetired } from './hallOfFame';
 import { buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
-import { createInitialInternationalCompetitions } from './internationalCompetitions';
+import {
+  INTERNATIONAL_COMPETITIONS,
+  computeCompetitionGroups,
+  createInitialInternationalCompetitions,
+} from './internationalCompetitions';
 import { ensureManagerContract, ensureManagerProfile } from './managerEngine';
 import { ensurePlayerNationalityProfile } from './nationality';
 import { ensurePlayerCareerProfile } from './retirement';
@@ -182,6 +186,91 @@ export function migrateCareerState(parsed: CareerState): CareerState {
   if (!Array.isArray(parsed.activeLoans)) {
     parsed.activeLoans = [];
   }
+  if (!Array.isArray(parsed.loanHistory)) {
+    parsed.loanHistory = [];
+  }
+  parsed.activeLoans = parsed.activeLoans.map((deal) => {
+    const pid = deal.playerId ?? deal.player.id;
+    const duration = Math.max(1, deal.durationSeasons ?? deal.seasonsRemaining ?? 1);
+    const startedSeason = deal.startedSeason ?? parsed.season ?? 1;
+    const startMatchday = deal.startMatchday ?? 1;
+    const endSeason = deal.endSeason ?? startedSeason + duration - 1;
+    const endMatchday = deal.endMatchday ?? 18;
+    const originalContractYears = Math.max(
+      2,
+      deal.originalContractYears ?? deal.player.contractYears ?? 3
+    );
+
+    const loanInfo = {
+      loanId: deal.id,
+      parentClubId: deal.fromClubId,
+      parentClubName: deal.fromClubName,
+      loanClubId: deal.toClubId,
+      loanClubName: deal.toClubName,
+      startSeason: startedSeason,
+      startMatchday,
+      endSeason,
+      endMatchday,
+      durationSeasons: duration,
+      originalContractYears,
+    };
+
+    const toClub = parsed.clubs[deal.toClubId];
+    const fromClub = parsed.clubs[deal.fromClubId];
+
+    // Prevent duplicate registration if player somehow remained in fromClub
+    if (fromClub && toClub) {
+      fromClub.squad = fromClub.squad.filter((p) => p.id !== pid);
+    }
+
+    // Heal old saves where loanOutSquadPlayer left the player out of destination club's squad
+    let syncedPlayer = deal.player;
+    if (toClub) {
+      const existingIdx = toClub.squad.findIndex((p) => p.id === pid);
+      if (existingIdx >= 0) {
+        const liveWithLoan = {
+          ...toClub.squad[existingIdx],
+          loanInfo: toClub.squad[existingIdx].loanInfo ?? loanInfo,
+        };
+        toClub.squad[existingIdx] = liveWithLoan;
+        syncedPlayer = liveWithLoan;
+      } else {
+        const retired = parsed.retiredNumbers?.[toClub.id] ?? [];
+        const assignedNo = assignAvailableShirtNumber(
+          toClub.squad.map((p) => p.shirtNumber),
+          retired,
+          deal.player.position
+        );
+        const healedPlayer = {
+          ...deal.player,
+          shirtNumber: assignedNo,
+          loanInfo,
+        };
+        toClub.squad = [...toClub.squad, healedPlayer];
+        syncedPlayer = healedPlayer;
+      }
+    }
+
+    return {
+      ...deal,
+      playerId: pid,
+      player: syncedPlayer,
+      direction: deal.toClubId === parsed.userClubId ? 'in' : deal.fromClubId === parsed.userClubId ? 'out' : deal.direction,
+      durationSeasons: duration,
+      startMatchday,
+      endSeason,
+      endMatchday,
+      status: deal.status ?? 'active',
+      wageCoveredPct: deal.wageCoveredPct ?? 100,
+      originalContractYears,
+      conditions:
+        deal.conditions ??
+        `${duration}-season loan · Automatic return at S${endSeason} end`,
+      conditionsFa:
+        deal.conditionsFa ??
+        `قرارداد قرضی ${duration} فصله · بازگشت خودکار در پایان فصل ${endSeason}`,
+    };
+  });
   if (!Array.isArray(parsed.transferNews)) {
     parsed.transferNews = [];
   }
@@ -213,6 +302,17 @@ export function migrateCareerState(parsed: CareerState): CareerState {
       parsed.userClubId,
       parsed.season ?? 1
     );
+  } else if (parsed.internationalCompetitions) {
+    for (const [compId, ed] of Object.entries(parsed.internationalCompetitions.editions)) {
+      const def = INTERNATIONAL_COMPETITIONS[compId as keyof typeof INTERNATIONAL_COMPETITIONS];
+      if (!def || !ed) continue;
+      ed.format = ed.format ?? def.format;
+      ed.topAssisters = ed.topAssisters ?? [];
+      ed.playerStats = ed.playerStats ?? [];
+      if (ed.format === 'group-stage' && !ed.groups) {
+        ed.groups = computeCompetitionGroups(ed.participants, ed.matches);
+      }
+    }
   }
   if (!parsed.globalAwards && userClub) {
     parsed.globalAwards = createInitialGlobalAwardsState(

@@ -31,6 +31,9 @@ interface LeagueHubViewProps {
   subTab: LeagueSubTab;
   resetSignal?: number;
   onChangeSubTab: (tab: LeagueSubTab) => void;
+  onPlayIntlMatch?: (matchId: string) => void;
+  onSimulateIntlMatch?: (matchId: string) => void;
+  onPrepareSquad?: () => void;
 }
 
 const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
@@ -38,6 +41,9 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
   subTab,
   resetSignal = 0,
   onChangeSubTab,
+  onPlayIntlMatch,
+  onSimulateIntlMatch,
+  onPrepareSquad,
 }) => {
   const { lang, t } = useLanguage();
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
@@ -126,7 +132,13 @@ const LeagueHubViewInner: React.FC<LeagueHubViewProps> = ({
         {subTab === 'fixtures' ? (
           <FixturesView career={career} onSelectClub={handleOpenClub} />
         ) : subTab === 'international' ? (
-          <InternationalCompetitionsView career={career} onSelectClub={handleOpenClub} />
+          <InternationalCompetitionsView
+            career={career}
+            onSelectClub={handleOpenClub}
+            onPlayMatch={onPlayIntlMatch}
+            onSimulateMatch={onSimulateIntlMatch}
+            onPrepareSquad={onPrepareSquad}
+          />
         ) : subTab === 'awards' ? (
           <AwardsHubView
             career={career}

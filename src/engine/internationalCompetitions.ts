@@ -1,18 +1,38 @@
 import { getClubsForLeague, getLeagueDef, LEAGUES } from './data';
-import { computeStandings } from './season';
+import { findRivalry } from './fansAndRivals';
+import { autoPickLineup, FORMATIONS, isPlayerAvailableForSelection } from './formations';
+import {
+  applyPostMatchdayConditionUpdate,
+  ensurePlayerCondition,
+  updateSquadMoraleAfterMatch,
+} from './injuriesAndMorale';
+import { simulateFullFixture, type MatchSimContext } from './matchSim';
+import { ensurePlayerNationalityProfile } from './nationality';
+import { ensurePlayerCareerProfile } from './retirement';
+import { createDefaultClubTactics, ensureClubTactics } from './tacticsEngine';
 import type {
+  CareerState,
   Club,
   CompetitionEdition,
+  CompetitionFormat,
+  CompetitionGroup,
   CompetitionHistoryRecord,
   CompetitionMatch,
+  CompetitionMatchReport,
   CompetitionScorerEntry,
+  CompetitionStage,
   CompetitionStandingsRow,
   ConfederationId,
+  FinanceRecord,
+  Fixture,
   InternationalClubSummary,
   InternationalCompetitionId,
   InternationalCompetitionsState,
   LeagueId,
+  LiveMatchState,
+  Player,
   Position,
+  RivalryRecord,
 } from './types';
 
 export interface InternationalCompetitionDef {
@@ -23,6 +43,7 @@ export interface InternationalCompetitionDef {
   confederation: ConfederationId;
   regionGroup: 'europe' | 'asia' | 'americas-africa';
   tier: 1 | 2 | 3;
+  format: CompetitionFormat;
   isSuperCup?: boolean;
   accentColor: string;
   qualificationEn: string;
@@ -50,6 +71,7 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'UEFA',
     regionGroup: 'europe',
     tier: 1,
+    format: 'league-phase',
     accentColor: '#f97316',
     qualificationEn: 'Top 2 clubs from each European domestic league',
     qualificationFa: '۲ تیم برتر هر لیگ اروپایی',
@@ -71,6 +93,7 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'UEFA',
     regionGroup: 'europe',
     tier: 2,
+    format: 'league-phase',
     accentColor: '#ea580c',
     qualificationEn: '3rd & 4th placed clubs across European leagues',
     qualificationFa: 'تیم‌های سوم و چهارم لیگ‌های اروپایی',
@@ -92,7 +115,8 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'UEFA',
     regionGroup: 'europe',
     tier: 3,
-    accentColor: '#fb923c',
+    format: 'league-phase',
+    accentColor: '#10b981',
     qualificationEn: '5th & 6th placed clubs across European leagues',
     qualificationFa: 'تیم‌های پنجم و ششم لیگ‌های اروپایی',
     participationPrize: 3_100_000,
@@ -113,6 +137,7 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'UEFA',
     regionGroup: 'europe',
     tier: 1,
+    format: 'super-cup',
     isSuperCup: true,
     accentColor: '#f59e0b',
     qualificationEn: 'UEFA Champions League Winner vs UEFA Europa League Winner',
@@ -135,9 +160,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'AFC',
     regionGroup: 'asia',
     tier: 1,
+    format: 'group-stage',
     accentColor: '#f97316',
-    qualificationEn: 'Champions & elite runners-up from West & East Asia',
-    qualificationFa: 'قهرمانان و نایب‌قهرمانان لیگ‌های غرب و شرق آسیا',
+    qualificationEn: 'Champions & elite runners-up from West & East Asia (Groups A & B)',
+    qualificationFa: 'قهرمانان و نایب‌قهرمانان لیگ‌های غرب و شرق آسیا (گروه‌های A و B)',
     participationPrize: 4_500_000,
     winPrize: 550_000,
     qfPrize: 1_800_000,
@@ -156,9 +182,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'AFC',
     regionGroup: 'asia',
     tier: 2,
+    format: 'group-stage',
     accentColor: '#fb923c',
-    qualificationEn: 'Cup winners & top continental qualifiers across Asia',
-    qualificationFa: 'قهرمانان جام حذفی و برترین‌های مرحله دوم آسیا',
+    qualificationEn: 'Cup winners & top continental qualifiers across Asia (Groups A & B)',
+    qualificationFa: 'قهرمانان جام حذفی و برترین‌های مرحله دوم آسیا (گروه‌های A و B)',
     participationPrize: 1_500_000,
     winPrize: 220_000,
     qfPrize: 650_000,
@@ -177,9 +204,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'CONMEBOL',
     regionGroup: 'americas-africa',
     tier: 1,
+    format: 'group-stage',
     accentColor: '#f59e0b',
-    qualificationEn: 'Top domestic champions from South America (CONMEBOL)',
-    qualificationFa: 'برترین قهرمانان لیگ‌های آمریکای جنوبی',
+    qualificationEn: 'Top domestic champions from South America (CONMEBOL Groups)',
+    qualificationFa: 'برترین قهرمانان لیگ‌های آمریکای جنوبی (مرحله گروهی)',
     participationPrize: 6_000_000,
     winPrize: 800_000,
     qfPrize: 2_500_000,
@@ -198,9 +226,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'CONMEBOL',
     regionGroup: 'americas-africa',
     tier: 2,
+    format: 'group-stage',
     accentColor: '#ea580c',
-    qualificationEn: 'Continental challengers from South American leagues',
-    qualificationFa: 'مدعیان قاره‌ای لیگ‌های آمریکای جنوبی',
+    qualificationEn: 'Continental challengers from South American leagues (Groups A & B)',
+    qualificationFa: 'مدعیان قاره‌ای لیگ‌های آمریکای جنوبی (گروه‌های A و B)',
     participationPrize: 2_200_000,
     winPrize: 300_000,
     qfPrize: 1_000_000,
@@ -219,9 +248,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'CAF',
     regionGroup: 'americas-africa',
     tier: 1,
+    format: 'group-stage',
     accentColor: '#d97706',
-    qualificationEn: 'Premier domestic champions across Africa (CAF)',
-    qualificationFa: 'قهرمانان برتر لیگ‌های قاره آفریقا',
+    qualificationEn: 'Premier domestic champions across Africa (CAF Groups)',
+    qualificationFa: 'قهرمانان برتر لیگ‌های قاره آفریقا (مرحله گروهی)',
     participationPrize: 1_800_000,
     winPrize: 260_000,
     qfPrize: 900_000,
@@ -240,9 +270,10 @@ export const INTERNATIONAL_COMPETITIONS: Record<
     confederation: 'CONCACAF',
     regionGroup: 'americas-africa',
     tier: 1,
+    format: 'knockout-bracket',
     accentColor: '#fb923c',
-    qualificationEn: 'Top clubs from MLS, Liga MX & Central America',
-    qualificationFa: 'تیم‌های برتر آمریکا، مکزیک و آمریکای مرکزی',
+    qualificationEn: 'Direct 8-club two-legged knockout cup across North & Central America',
+    qualificationFa: 'حذفی مستقیم ۸ تیمی رفت‌وبرگشت از آمریکای شمالی و مرکزی',
     participationPrize: 2_000_000,
     winPrize: 300_000,
     qfPrize: 1_000_000,
@@ -1175,6 +1206,165 @@ function clubToInternationalSummary(club: Club): InternationalClubSummary {
   };
 }
 
+const SYNTHETIC_CLUB_CACHE = new Map<string, Club>();
+
+const SYNTHETIC_POOLS: Record<Exclude<ConfederationId, 'UEFA'>, { first: string[]; last: string[] }> = {
+  AFC: {
+    first: ['Ali', 'Hassan', 'Tariq', 'Koji', 'Min-jae', 'Reza', 'Saeed', 'Yuto', 'Omar', 'Faisal', 'Takumi', 'Amir'],
+    last: ['Al-Ghamdi', 'Moradi', 'Tanaka', 'Kim', 'Al-Mansour', 'Karimi', 'Watanabe', 'Park', 'Al-Harbi', 'Sato', 'Rostami', 'Choi'],
+  },
+  CONMEBOL: {
+    first: ['Lucas', 'Mateo', 'Gabriel', 'Matías', 'Bruno', 'Enzo', 'Thiago', 'Nicolás', 'Rafael', 'Joaquín', 'Rodrigo', 'Franco'],
+    last: ['Silva', 'Gómez', 'Oliveira', 'Rodríguez', 'Santos', 'Fernández', 'Pereira', 'Martínez', 'Costa', 'Álvarez', 'Ribeiro', 'Acuña'],
+  },
+  CAF: {
+    first: ['Mohamed', 'Youssef', 'Chancel', 'Ibrahim', 'Percy', 'Hamza', 'Moussa', 'Karim', 'Samuel', 'Achraf', 'Sadio', 'Amadou'],
+    last: ['El-Shenawy', 'Diallo', 'Tau', 'Benali', 'Mensah', 'Bennani', 'Kamara', 'Mabrouk', 'Zungu', 'Traoré', 'Kouyaté', 'Ndiaye'],
+  },
+  CONCACAF: {
+    first: ['Diego', 'Carlos', 'Tyler', 'Jonathan', 'Mateo', 'Luis', 'Kevin', 'Alejandro', 'Jordan', 'Jesús', 'Christian', 'Brandon'],
+    last: ['Vega', 'Reyes', 'Adams', 'Morales', 'Hernández', 'Gutiérrez', 'Moore', 'Sánchez', 'Miller', 'Castillo', 'Flores', 'Cruz'],
+  },
+};
+
+function hashStringDeterministic(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0);
+}
+
+export function findInternationalClubSummary(
+  clubId: string,
+  participants?: InternationalClubSummary[]
+): InternationalClubSummary | undefined {
+  const fromParticipants = participants?.find((p) => p.id === clubId);
+  if (fromParticipants) return fromParticipants;
+  for (const list of Object.values(GLOBAL_NON_UEFA_CLUBS)) {
+    const found = list.find((c) => c.id === clubId);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * Resolves any domestic or global club into a full playable 21-man Club object
+ * ready for matchSim.ts and LiveMatchView.tsx.
+ */
+export function resolvePlayableInternationalClub(
+  clubId: string,
+  clubs: Record<string, Club>,
+  participants?: InternationalClubSummary[]
+): Club | null {
+  if (clubs[clubId]) return clubs[clubId];
+  const summary = findInternationalClubSummary(clubId, participants);
+  if (!summary) return null;
+
+  const cacheKey = `${summary.id}:${summary.ovr}:${summary.starPlayerOvr}`;
+  const cached = SYNTHETIC_CLUB_CACHE.get(cacheKey);
+  if (cached) return cached;
+
+  const conf: Exclude<ConfederationId, 'UEFA'> =
+    summary.confederation === 'UEFA' ? 'AFC' : summary.confederation;
+  const pool = SYNTHETIC_POOLS[conf];
+  const slotsNeeded: Position[] = [
+    'GK', 'DEF', 'DEF', 'DEF', 'DEF', 'MID', 'MID', 'MID', 'FWD', 'FWD', 'FWD',
+    'GK', 'DEF', 'DEF', 'MID', 'MID', 'MID', 'MID', 'FWD', 'FWD', 'FWD',
+  ];
+  const rolesByPos: Record<Position, string[]> = {
+    GK: ['Shot Stopper', 'Sweeper Keeper'],
+    DEF: ['Ball-Playing CB', 'Full-Back', 'Stopper'],
+    MID: ['Deep-Lying Playmaker', 'Box-to-Box', 'Attacking Mid'],
+    FWD: ['Inside Forward', 'Target Striker', 'Inverted Winger'],
+  };
+
+  let starPlaced = false;
+  const squad: Player[] = slotsNeeded.map((pos, idx) => {
+    const seed = hashStringDeterministic(`${summary.id}-${idx}`);
+    const useStar = !starPlaced && pos === summary.starPlayerPos;
+    if (useStar) {
+      starPlaced = true;
+      return ensurePlayerNationalityProfile(
+        ensurePlayerCondition(
+          ensurePlayerCareerProfile({
+            id: `${summary.id}-star`,
+            name: summary.starPlayerName,
+            age: summary.starPlayerAge,
+            position: summary.starPlayerPos,
+            role: rolesByPos[summary.starPlayerPos][0],
+            rating: summary.starPlayerOvr,
+            nationality: summary.starPlayerNat,
+            shirtNumber: summary.starPlayerPos === 'GK' ? 1 : summary.starPlayerPos === 'FWD' ? 10 : 8,
+            value: 18_000_000,
+            wage: 95_000,
+            goals: 0,
+            assists: 0,
+            appearances: 0,
+            yellowCards: 0,
+            monthsAtClub: 36,
+            availabilityStatus: 'not-for-sale',
+          })
+        )
+      );
+    }
+
+    const first = pool.first[(seed + idx * 3) % pool.first.length];
+    const last = pool.last[(seed + idx * 5) % pool.last.length];
+    const isStarter = idx < 11;
+    const ratingDelta = isStarter ? (seed % 5) - 2 : -((seed % 5) + 2);
+    const rating = Math.max(64, Math.min(89, summary.ovr + ratingDelta));
+    const age = 20 + (seed % 13);
+    const roleList = rolesByPos[pos];
+    return ensurePlayerNationalityProfile(
+      ensurePlayerCondition(
+        ensurePlayerCareerProfile({
+          id: `${summary.id}-p${idx}`,
+          name: `${first} ${last}`,
+          age,
+          position: pos,
+          role: roleList[seed % roleList.length],
+          rating,
+          nationality: summary.starPlayerNat,
+          shirtNumber: idx === 0 ? 1 : idx + 2,
+          value: Math.max(1_200_000, (rating - 60) * 850_000),
+          wage: Math.max(12_000, (rating - 60) * 3_500),
+          goals: 0,
+          assists: 0,
+          appearances: 0,
+          yellowCards: 0,
+          monthsAtClub: 18 + (seed % 30),
+          availabilityStatus: 'not-for-sale',
+        })
+      )
+    );
+  });
+
+  const baseClub: Club = {
+    id: summary.id,
+    name: summary.name,
+    shortName: summary.shortName,
+    leagueId: 'premier-league',
+    primaryColor: summary.primaryColor,
+    secondaryColor: summary.secondaryColor,
+    stadium: `${summary.name} Arena`,
+    budget: 45_000_000,
+    baseOvr: summary.ovr,
+    objective: {
+      label: 'Continental Contender',
+      targetMaxRank: 2,
+      prizeBonus: 5_000_000,
+    },
+    formation: '4-3-3',
+    mentality: summary.ovr >= 79 ? 'attacking' : 'balanced',
+    squad: autoPickLineup(squad, '4-3-3'),
+  };
+  baseClub.tactics = createDefaultClubTactics(baseClub);
+  SYNTHETIC_CLUB_CACHE.set(cacheKey, baseClub);
+  return baseClub;
+}
+
 /**
  * Generate a 6-round league phase for 8 clubs (no duplicate fixtures, balanced 3H/3A).
  * Scheduled on domestic matchdays 2, 4, 6, 8, 10, 12.
@@ -1227,9 +1417,148 @@ function buildLeaguePhaseMatches(
   return matches;
 }
 
+/**
+ * Split 8 clubs into Group A & Group B (4 each), generating a 6-round double round-robin
+ * aligned with matchdays 2, 4, 6, 8, 10, 12.
+ */
+function buildGroupStageMatches(
+  competitionId: InternationalCompetitionId,
+  season: number,
+  participants: InternationalClubSummary[]
+): CompetitionMatch[] {
+  const teams = participants.slice(0, 8);
+  if (teams.length < 8) return buildLeaguePhaseMatches(competitionId, season, teams);
+
+  const groupA = [teams[0], teams[3], teams[4], teams[7]];
+  const groupB = [teams[1], teams[2], teams[5], teams[6]];
+  const scheduledMatchdays = [2, 4, 6, 8, 10, 12];
+  const matches: CompetitionMatch[] = [];
+
+  const buildFourClubDoubleRR = (groupId: 'A' | 'B', grp: InternationalClubSummary[]) => {
+    const fixed = grp[0];
+    const rotating = grp.slice(1);
+    const firstLegRounds: Array<Array<[InternationalClubSummary, InternationalClubSummary]>> = [];
+    for (let r = 0; r < 3; r++) {
+      const order = [fixed, ...rotating];
+      firstLegRounds.push([
+        r % 2 === 0 ? [order[0], order[3]] : [order[3], order[0]],
+        r % 2 === 1 ? [order[1], order[2]] : [order[2], order[1]],
+      ]);
+      rotating.unshift(rotating.pop()!);
+    }
+
+    const allRounds = [
+      ...firstLegRounds,
+      ...firstLegRounds.map((pairs) =>
+        pairs.map(([h, a]): [InternationalClubSummary, InternationalClubSummary] => [a, h])
+      ),
+    ];
+
+    allRounds.forEach((pairs, roundIdx) => {
+      const md = scheduledMatchdays[roundIdx] ?? (roundIdx + 1) * 2;
+      pairs.forEach(([home, away], matchIdx) => {
+        matches.push({
+          id: `${competitionId}-s${season}-g${groupId}-r${roundIdx + 1}-${matchIdx}`,
+          competitionId,
+          stage: 'league-phase',
+          groupId,
+          roundNumber: roundIdx + 1,
+          scheduledMatchday: md,
+          homeClubId: home.id,
+          homeClubName: home.name,
+          homeShortName: home.shortName,
+          homeColor: home.primaryColor,
+          awayClubId: away.id,
+          awayClubName: away.name,
+          awayShortName: away.shortName,
+          awayColor: away.primaryColor,
+          played: false,
+          homeGoals: 0,
+          awayGoals: 0,
+          scorers: [],
+        });
+      });
+    });
+  };
+
+  buildFourClubDoubleRR('A', groupA);
+  buildFourClubDoubleRR('B', groupB);
+  return matches;
+}
+
+/**
+ * Direct 8-club two-legged Knockout Bracket (QF Leg 1 MD 6, QF Leg 2 MD 8).
+ */
+function buildKnockoutBracketMatches(
+  competitionId: InternationalCompetitionId,
+  season: number,
+  participants: InternationalClubSummary[]
+): CompetitionMatch[] {
+  const teams = participants.slice(0, 8);
+  const pairs: [number, number][] = [
+    [0, 7],
+    [3, 4],
+    [1, 6],
+    [2, 5],
+  ];
+  const matches: CompetitionMatch[] = [];
+  pairs.forEach(([hi, lo], idx) => {
+    const high = teams[hi];
+    const low = teams[lo];
+    if (!high || !low) return;
+    const tieId = `${competitionId}-s${season}-qf${idx + 1}`;
+    matches.push(
+      {
+        id: `${tieId}-leg1`,
+        competitionId,
+        stage: 'quarter-finals',
+        roundNumber: 7,
+        scheduledMatchday: 6,
+        leg: 1,
+        tieId,
+        homeClubId: low.id,
+        homeClubName: low.name,
+        homeShortName: low.shortName,
+        homeColor: low.primaryColor,
+        awayClubId: high.id,
+        awayClubName: high.name,
+        awayShortName: high.shortName,
+        awayColor: high.primaryColor,
+        played: false,
+        homeGoals: 0,
+        awayGoals: 0,
+        scorers: [],
+      },
+      {
+        id: `${tieId}-leg2`,
+        competitionId,
+        stage: 'quarter-finals',
+        roundNumber: 8,
+        scheduledMatchday: 8,
+        leg: 2,
+        tieId,
+        homeClubId: high.id,
+        homeClubName: high.name,
+        homeShortName: high.shortName,
+        homeColor: high.primaryColor,
+        awayClubId: low.id,
+        awayClubName: low.name,
+        awayShortName: low.shortName,
+        awayColor: low.primaryColor,
+        played: false,
+        homeGoals: 0,
+        awayGoals: 0,
+        scorers: [],
+      }
+    );
+  });
+  return matches;
+}
+
 export function computeCompetitionStandings(
   participants: InternationalClubSummary[],
-  matches: CompetitionMatch[]
+  matches: CompetitionMatch[],
+  qualifiedCutoff = 4
 ): CompetitionStandingsRow[] {
   const map = new Map<string, CompetitionStandingsRow>();
   for (const club of participants) {
@@ -1288,9 +1617,35 @@ export function computeCompetitionStandings(
   });
   rows.forEach((r, idx) => {
     r.rank = idx + 1;
-    r.qualified = idx < 4;
+    r.qualified = idx < qualifiedCutoff;
   });
   return rows;
+}
+
+export function computeCompetitionGroups(
+  participants: InternationalClubSummary[],
+  matches: CompetitionMatch[]
+): CompetitionGroup[] {
+  const teams = participants.slice(0, 8);
+  if (teams.length < 8) return [];
+  const groupATeams = [teams[0], teams[3], teams[4], teams[7]];
+  const groupBTeams = [teams[1], teams[2], teams[5], teams[6]];
+  const groupAMatches = matches.filter((m) => m.groupId === 'A');
+  const groupBMatches = matches.filter((m) => m.groupId === 'B');
+  return [
+    {
+      groupId: 'A',
+      nameEn: 'Group A',
+      nameFa: 'گروه A',
+      standings: computeCompetitionStandings(groupATeams, groupAMatches, 2),
+    },
+    {
+      groupId: 'B',
+      nameEn: 'Group B',
+      nameFa: 'گروه B',
+      standings: computeCompetitionStandings(groupBTeams, groupBMatches, 2),
+    },
+  ];
 }
 
 function buildSuperCupEdition(
@@ -1323,11 +1678,14 @@ function buildSuperCupEdition(
   return {
     competitionId: 'usc',
     season,
+    format: 'super-cup',
     phase: 'final',
     participants,
     standings: [],
     matches: [match],
     topScorers: [],
+    topAssisters: [],
+    playerStats: [],
     userParticipating,
     userStatus: userParticipating ? 'Super Cup Finalist' : 'Not Qualified',
     userStatusFa: userParticipating ? 'فینالیست سوپرجام اروپا' : 'غایب در این دوره',
@@ -1341,18 +1699,65 @@ function buildStandardEdition(
   participants: InternationalClubSummary[],
   userClubId: string
 ): CompetitionEdition {
-  const matches = buildLeaguePhaseMatches(competitionId, season, participants);
-  const standings = computeCompetitionStandings(participants, matches);
-  const userParticipating = participants.some((p) => p.id === userClubId);
   const def = INTERNATIONAL_COMPETITIONS[competitionId];
+  const userParticipating = participants.some((p) => p.id === userClubId);
+
+  if (def.format === 'group-stage') {
+    const matches = buildGroupStageMatches(competitionId, season, participants);
+    const groups = computeCompetitionGroups(participants, matches);
+    const standings = computeCompetitionStandings(participants, matches, 4);
+    return {
+      competitionId,
+      season,
+      format: 'group-stage',
+      phase: 'league-phase',
+      participants,
+      standings,
+      groups,
+      matches,
+      topScorers: [],
+      topAssisters: [],
+      playerStats: [],
+      userParticipating,
+      userStatus: userParticipating ? 'Group Stage' : 'Not Qualified',
+      userStatusFa: userParticipating ? 'مرحله گروهی' : 'عدم صعود',
+      userPrizeEarned: userParticipating ? def.participationPrize : 0,
+    };
+  }
+
+  if (def.format === 'knockout-bracket') {
+    const matches = buildKnockoutBracketMatches(competitionId, season, participants);
+    return {
+      competitionId,
+      season,
+      format: 'knockout-bracket',
+      phase: 'knockout-qf',
+      participants,
+      standings: [],
+      matches,
+      topScorers: [],
+      topAssisters: [],
+      playerStats: [],
+      userParticipating,
+      userStatus: userParticipating ? 'Quarter-Finals' : 'Not Qualified',
+      userStatusFa: userParticipating ? 'یک‌چهارم نهایی' : 'عدم صعود',
+      userPrizeEarned: userParticipating ? def.participationPrize : 0,
+    };
+  }
+
+  const matches = buildLeaguePhaseMatches(competitionId, season, participants);
+  const standings = computeCompetitionStandings(participants, matches, 8);
   return {
     competitionId,
     season,
+    format: 'league-phase',
     phase: 'league-phase',
     participants,
     standings,
     matches,
     topScorers: [],
+    topAssisters: [],
+    playerStats: [],
     userParticipating,
     userStatus: userParticipating ? 'League Phase' : 'Not Qualified',
     userStatusFa: userParticipating ? 'مرحله لیگی' : 'عدم صعود',
@@ -1486,112 +1891,159 @@ export function createInitialInternationalCompetitions(
   };
 }
 
-function pickScorerForInternationalClub(
-  clubSummary: InternationalClubSummary,
-  clubs: Record<string, Club>,
-  rng: () => number
-): { playerId: string; playerName: string; nationality: string } {
-  const domestic = clubs[clubSummary.id];
-  if (domestic && domestic.squad.length >= 11) {
-    const attackers = domestic.squad
-      .slice(0, 11)
-      .filter((p) => p.position === 'FWD' || p.position === 'MID');
-    const pool = attackers.length > 0 ? attackers : domestic.squad.slice(1, 11);
-    const weights = pool.map((p) => (p.position === 'FWD' ? 3.2 : 1.4) * (p.rating / 75));
-    const total = weights.reduce((a, b) => a + b, 0);
-    let r = rng() * total;
-    for (let i = 0; i < pool.length; i++) {
-      r -= weights[i];
-      if (r <= 0) {
-        return { playerId: pool[i].id, playerName: pool[i].name, nationality: pool[i].nationality };
-      }
-    }
-    const top = pool[0];
-    return { playerId: top.id, playerName: top.name, nationality: top.nationality };
-  }
-
-  // Non-UEFA club: star player scores ~52% of goals, squad teammates score the rest
-  if (rng() < 0.52) {
-    return {
-      playerId: `${clubSummary.id}-star`,
-      playerName: clubSummary.starPlayerName,
-      nationality: clubSummary.starPlayerNat,
-    };
-  }
-  const squadRoles = ['Attacking Mid', 'Winger', 'Striker'];
-  const idx = Math.floor(rng() * squadRoles.length);
+function buildCompetitionFixture(match: CompetitionMatch): Fixture {
   return {
-    playerId: `${clubSummary.id}-sq-${idx}`,
-    playerName: `${clubSummary.shortName} ${squadRoles[idx]}`,
-    nationality: clubSummary.starPlayerNat,
+    id: match.id,
+    matchday: match.scheduledMatchday,
+    homeClubId: match.homeClubId,
+    awayClubId: match.awayClubId,
+    played: false,
+    homeGoals: 0,
+    awayGoals: 0,
+    homeShots: 0,
+    awayShots: 0,
+    homeOnTarget: 0,
+    awayOnTarget: 0,
+    homePossession: 50,
+    events: [],
   };
 }
 
-function simulateInternationalMatch(
+export function buildInternationalMatchSimContext(
   match: CompetitionMatch,
-  participants: Map<string, InternationalClubSummary>,
+  allMatches: CompetitionMatch[],
   clubs: Record<string, Club>,
-  rng: () => number,
-  mustHaveWinner: boolean
-): CompetitionMatch {
-  const hInfo = participants.get(match.homeClubId);
-  const aInfo = participants.get(match.awayClubId);
-  const hOvr = hInfo?.ovr ?? 77;
-  const aOvr = aInfo?.ovr ?? 77;
+  rivalries: RivalryRecord[] = [],
+  userClubId?: string,
+  autoSubMinorInjuries = true,
+  rng: () => number = Math.random
+): {
+  fixture: Fixture;
+  homeClub: Club;
+  awayClub: Club;
+  simContext: MatchSimContext;
+  rivalry: RivalryRecord | null;
+  leg1Match?: CompetitionMatch;
+} | null {
+  const homeClub = resolvePlayableInternationalClub(match.homeClubId, clubs);
+  const awayClub = resolvePlayableInternationalClub(match.awayClubId, clubs);
+  if (!homeClub || !awayClub) return null;
 
-  const diff = (hOvr - aOvr) / 12;
-  const homeExp = Math.max(0.45, Math.min(3.3, 1.42 + diff + (mustHaveWinner ? 0 : 0.2)));
-  const awayExp = Math.max(0.4, Math.min(3.0, 1.15 - diff));
+  const def = INTERNATIONAL_COMPETITIONS[match.competitionId];
+  const leg1Match =
+    match.leg === 2 && match.tieId
+      ? allMatches.find((m) => m.tieId === match.tieId && m.leg === 1)
+      : undefined;
 
-  const sampleGoals = (lambda: number) => {
-    let goals = 0;
-    for (let i = 0; i < 6; i++) {
-      if (rng() < lambda / 6) goals++;
-    }
-    return goals;
+  const isFinal = match.stage === 'final' || match.stage === 'super-cup';
+  const mustHaveWinner = isFinal || match.leg === 2;
+  const aggregateHomeBase = leg1Match ? leg1Match.awayGoals : undefined;
+  const aggregateAwayBase = leg1Match ? leg1Match.homeGoals : undefined;
+  const rivalry = findRivalry(rivalries, homeClub.id, awayClub.id);
+
+  const competitionContext: NonNullable<LiveMatchState['competitionContext']> = {
+    competitionId: match.competitionId,
+    competitionNameEn: def.nameEn,
+    competitionNameFa: def.nameFa,
+    shortCode: def.shortCode,
+    accentColor: def.accentColor,
+    stage: match.stage,
+    leg: match.leg,
+    isFinal,
+    matchId: match.id,
   };
 
-  const homeGoals = sampleGoals(homeExp);
-  const awayGoals = sampleGoals(awayExp);
-  const scorers: CompetitionMatch['scorers'] = [];
+  return {
+    fixture: buildCompetitionFixture(match),
+    homeClub,
+    awayClub,
+    rivalry,
+    leg1Match,
+    simContext: {
+      userClubId,
+      rivalry,
+      autoSubMinorInjuries,
+      mustHaveWinner,
+      aggregateHomeBase,
+      aggregateAwayBase,
+      competitionContext,
+      rng,
+    },
+  };
+}
 
-  for (let i = 0; i < homeGoals; i++) {
-    const sc = hInfo
-      ? pickScorerForInternationalClub(hInfo, clubs, rng)
-      : { playerId: `${match.homeClubId}-s`, playerName: match.homeShortName, nationality: 'ENG' };
-    scorers.push({
-      clubId: match.homeClubId,
-      playerId: sc.playerId,
-      playerName: sc.playerName,
-      minute: Math.max(4, Math.min(90, Math.floor(rng() * 86) + 4)),
-    });
-  }
-  for (let i = 0; i < awayGoals; i++) {
-    const sc = aInfo
-      ? pickScorerForInternationalClub(aInfo, clubs, rng)
-      : { playerId: `${match.awayClubId}-s`, playerName: match.awayShortName, nationality: 'ENG' };
-    scorers.push({
-      clubId: match.awayClubId,
-      playerId: sc.playerId,
-      playerName: sc.playerName,
-      minute: Math.max(4, Math.min(90, Math.floor(rng() * 86) + 4)),
-    });
-  }
-  scorers.sort((a, b) => a.minute - b.minute);
+export function convertLiveResultToCompetitionMatch(
+  match: CompetitionMatch,
+  live: LiveMatchState
+): CompetitionMatch {
+  const goalEvents = live.events.filter((e) => e.type === 'goal');
+  const scorers: CompetitionMatch['scorers'] = goalEvents.map((ev, idx) => {
+    const linked = live.goalScorerIds[idx];
+    return {
+      clubId: ev.teamId ?? linked?.teamId ?? match.homeClubId,
+      playerId: ev.playerId ?? linked?.playerId,
+      playerName: ev.playerName ?? match.homeShortName,
+      assistId: linked?.assistId,
+      assistName: ev.assistName,
+      minute: ev.minute,
+    };
+  });
 
-  let penaltiesWinnerId: string | undefined;
-  if (mustHaveWinner && homeGoals === awayGoals) {
-    penaltiesWinnerId = rng() < 0.5 + (hOvr - aOvr) * 0.01 ? match.homeClubId : match.awayClubId;
+  let homeEtGoals: number | undefined;
+  let awayEtGoals: number | undefined;
+  if (live.extraTime) {
+    homeEtGoals = goalEvents.filter((e) => e.minute > 90 && e.teamId === match.homeClubId).length;
+    awayEtGoals = goalEvents.filter((e) => e.minute > 90 && e.teamId === match.awayClubId).length;
   }
+
+  const matchReport: CompetitionMatchReport = {
+    homePossession: live.homePossession,
+    awayPossession: 100 - live.homePossession,
+    homeShots: live.homeShots,
+    awayShots: live.awayShots,
+    homeOnTarget: live.homeOnTarget,
+    awayOnTarget: live.awayOnTarget,
+    homeXG: live.homeXG,
+    awayXG: live.awayXG,
+    refereeName: live.refereeReport?.refereeName ?? live.referee?.name,
+    refereeStyle: live.refereeReport?.refereeStyle ?? live.referee?.style,
+    refereeRating: live.refereeReport?.rating,
+    yellowCards: live.yellowCardIds.length,
+    redCards: (live.redCardIds ?? []).length,
+    homeFormation: live.homeEffectiveFormation,
+    awayFormation: live.awayEffectiveFormation,
+    events: live.events,
+  };
 
   return {
     ...match,
     played: true,
-    homeGoals,
-    awayGoals,
-    penaltiesWinnerId,
+    homeGoals: live.homeGoals,
+    awayGoals: live.awayGoals,
+    extraTime: Boolean(live.extraTime),
+    homeEtGoals,
+    awayEtGoals,
+    homePenalties: live.homePenalties,
+    awayPenalties: live.awayPenalties,
+    penaltiesWinnerId: live.penaltiesWinnerId,
+    penaltyShootout: live.penaltyShootout,
     scorers,
+    matchReport,
   };
+}
+
+function simulateAiInternationalMatch(
+  match: CompetitionMatch,
+  allMatches: CompetitionMatch[],
+  clubs: Record<string, Club>,
+  rng: () => number
+): CompetitionMatch {
+  const prep = buildInternationalMatchSimContext(match, allMatches, clubs, [], undefined, true, rng);
+  if (!prep) {
+    return { ...match, played: true };
+  }
+  const live = simulateFullFixture(prep.fixture, prep.homeClub, prep.awayClub, rng, prep.simContext);
+  return convertLiveResultToCompetitionMatch(match, live);
 }
 
 function resolveTwoLegWinner(
@@ -1600,13 +2052,19 @@ function resolveTwoLegWinner(
   participants: Map<string, InternationalClubSummary>,
   rng: () => number
 ): { winnerId: string; runnerUpId: string; penWinnerId?: string } {
-  // leg1: A (home) vs B (away), leg2: B (home) vs A (away)
   const teamA = leg1.homeClubId;
   const teamB = leg1.awayClubId;
   const aggA = leg1.homeGoals + leg2.awayGoals;
   const aggB = leg1.awayGoals + leg2.homeGoals;
   if (aggA > aggB) return { winnerId: teamA, runnerUpId: teamB };
   if (aggB > aggA) return { winnerId: teamB, runnerUpId: teamA };
+  if (leg2.penaltiesWinnerId === teamA || leg2.penaltiesWinnerId === teamB) {
+    return {
+      winnerId: leg2.penaltiesWinnerId,
+      runnerUpId: leg2.penaltiesWinnerId === teamA ? teamB : teamA,
+      penWinnerId: leg2.penaltiesWinnerId,
+    };
+  }
   const ovrA = participants.get(teamA)?.ovr ?? 78;
   const ovrB = participants.get(teamB)?.ovr ?? 78;
   const winnerId = rng() < 0.5 + (ovrA - ovrB) * 0.01 ? teamA : teamB;
@@ -1617,221 +2075,247 @@ function resolveTwoLegWinner(
   };
 }
 
-function aggregateTopScorers(
+function aggregateCompetitionPlayerLeaders(
   matches: CompetitionMatch[],
   participants: Map<string, InternationalClubSummary>,
   clubs: Record<string, Club>
-): CompetitionScorerEntry[] {
+): {
+  topScorers: CompetitionScorerEntry[];
+  topAssisters: CompetitionScorerEntry[];
+  playerStats: CompetitionScorerEntry[];
+} {
   const map = new Map<string, CompetitionScorerEntry>();
+  const ensureEntry = (
+    pid: string,
+    name: string,
+    clubId: string,
+    ratingHint?: number
+  ): CompetitionScorerEntry => {
+    const existing = map.get(pid);
+    if (existing) return existing;
+    const clubInfo = participants.get(clubId);
+    const domClub = clubs[clubId] ?? resolvePlayableInternationalClub(clubId, clubs, Array.from(participants.values()));
+    const domPlayer = domClub?.squad.find((p) => p.id === pid);
+    const created: CompetitionScorerEntry = {
+      playerId: pid,
+      playerName: name,
+      clubId,
+      clubName: clubInfo?.name ?? domClub?.name ?? clubId,
+      shortName: clubInfo?.shortName ?? domClub?.shortName ?? 'CLB',
+      nationality: domPlayer?.nationality ?? clubInfo?.starPlayerNat ?? 'ENG',
+      position: domPlayer?.position,
+      goals: 0,
+      assists: 0,
+      appearances: 0,
+      avgRating: ratingHint ?? (domPlayer ? Number((6.6 + (domPlayer.rating - 72) * 0.05).toFixed(2)) : 7.0),
+    };
+    map.set(pid, created);
+    return created;
+  };
+
   for (const m of matches) {
     if (!m.played) continue;
+    const matchedClubApp = new Set<string>();
     for (const s of m.scorers) {
       const pid = s.playerId ?? `${s.clubId}-${s.playerName}`;
-      const existing = map.get(pid);
-      if (existing) {
-        existing.goals += 1;
-      } else {
-        const clubInfo = participants.get(s.clubId);
-        const domClub = clubs[s.clubId];
-        const domPlayer = domClub?.squad.find((p) => p.id === pid);
-        map.set(pid, {
-          playerId: pid,
-          playerName: s.playerName,
-          clubId: s.clubId,
-          clubName: clubInfo?.name ?? domClub?.name ?? s.clubId,
-          shortName: clubInfo?.shortName ?? domClub?.shortName ?? 'CLB',
-          nationality: domPlayer?.nationality ?? clubInfo?.starPlayerNat ?? 'ENG',
-          goals: 1,
-          assists: 0,
-        });
+      const scorerEntry = ensureEntry(pid, s.playerName, s.clubId);
+      scorerEntry.goals += 1;
+      if (!matchedClubApp.has(pid)) {
+        scorerEntry.appearances = (scorerEntry.appearances ?? 0) + 1;
+        matchedClubApp.add(pid);
+      }
+
+      if (s.assistName) {
+        const aid = s.assistId ?? `${s.clubId}-ast-${s.assistName}`;
+        const assisterEntry = ensureEntry(aid, s.assistName, s.clubId);
+        assisterEntry.assists += 1;
+        if (!matchedClubApp.has(aid)) {
+          assisterEntry.appearances = (assisterEntry.appearances ?? 0) + 1;
+          matchedClubApp.add(aid);
+        }
       }
     }
   }
-  return Array.from(map.values())
-    .sort((a, b) => b.goals - a.goals || a.playerName.localeCompare(b.playerName))
+
+  // Refine appearances & avgRating from total matches played by each club
+  const clubPlayedCount = new Map<string, number>();
+  for (const m of matches) {
+    if (!m.played) continue;
+    clubPlayedCount.set(m.homeClubId, (clubPlayedCount.get(m.homeClubId) ?? 0) + 1);
+    clubPlayedCount.set(m.awayClubId, (clubPlayedCount.get(m.awayClubId) ?? 0) + 1);
+  }
+  for (const entry of map.values()) {
+    const clubApps = clubPlayedCount.get(entry.clubId) ?? entry.appearances ?? 1;
+    entry.appearances = Math.max(entry.appearances ?? 1, clubApps);
+    const contribPerGame = (entry.goals * 0.48 + entry.assists * 0.34) / Math.max(1, entry.appearances);
+    entry.avgRating = Number(Math.min(9.6, 6.85 + contribPerGame).toFixed(2));
+  }
+
+  const allEntries = Array.from(map.values());
+  const topScorers = allEntries
+    .filter((e) => e.goals > 0)
+    .sort((a, b) => b.goals - a.goals || b.assists - a.assists || a.playerName.localeCompare(b.playerName))
     .slice(0, 12);
+
+  const topAssisters = allEntries
+    .filter((e) => e.assists > 0)
+    .sort((a, b) => b.assists - a.assists || b.goals - a.goals || a.playerName.localeCompare(b.playerName))
+    .slice(0, 12);
+
+  const playerStats = [...allEntries]
+    .sort(
+      (a, b) =>
+        b.goals * 2 + b.assists * 1.4 - (a.goals * 2 + a.assists * 1.4) ||
+        (b.avgRating ?? 0) - (a.avgRating ?? 0)
+    )
+    .slice(0, 24);
+
+  return { topScorers, topAssisters, playerStats };
 }
 
-export interface InternationalMatchdayAdvanceResult {
-  internationalCompetitions: InternationalCompetitionsState;
+interface StageProgressionOutcome {
+  edition: CompetitionEdition;
   clubs: Record<string, Club>;
   userPrizeAwarded: number;
   prizeDescriptions: { description: string; amount: number }[];
-  userInternationalTrophiesWon: { competitionId: InternationalCompetitionId; nameEn: string; nameFa: string }[];
+  userTrophyWon?: { competitionId: InternationalCompetitionId; nameEn: string; nameFa: string };
+  historyRecord?: CompetitionHistoryRecord;
 }
 
 /**
- * Advances all 10 international competitions cleanly in sync with domestic matchday (1..18):
- * - MD 1: UEFA Super Cup
- * - MD 2, 4, 6, 8, 10, 12: League Phase Rounds 1..6 (all 9 league/knockout cups)
- * - MD 14: Quarter-Finals (2-legged ties among top 4 -> wait: 8 teams, top 4 go straight to Semi-Finals OR top 8 -> QF 1v8, 2v7, 3v6, 4v5!)
- *   Let's do FULL Quarter-Finals (MD 14, 2 legs: 1v8, 2v7, 3v6, 4v5) -> Semi-Finals (MD 16, 2 legs) -> Grand Final (MD 18)!
+ * Idempotently evaluates whether the current stage of a CompetitionEdition is 100% played
+ * and transitions to the next stage (QF -> SF -> Final -> Completed).
  */
-export function advanceInternationalCompetitionsForMatchday(
-  currentState: InternationalCompetitionsState,
+function tryProgressEditionStage(
+  inputEdition: CompetitionEdition,
   clubs: Record<string, Club>,
   userClubId: string,
-  matchday: number,
-  rng: () => number = Math.random
-): InternationalMatchdayAdvanceResult {
-  if (matchday <= currentState.lastProcessedMatchday) {
-    return {
-      internationalCompetitions: currentState,
-      clubs,
-      userPrizeAwarded: 0,
-      prizeDescriptions: [],
-      userInternationalTrophiesWon: [],
-    };
-  }
-
+  rng: () => number
+): StageProgressionOutcome {
+  const def = INTERNATIONAL_COMPETITIONS[inputEdition.competitionId];
+  const format = inputEdition.format ?? def.format;
+  let edition: CompetitionEdition = { ...inputEdition, format };
   let nextClubs = { ...clubs };
-  const nextEditions = { ...currentState.editions };
-  const newHistoryRecords: CompetitionHistoryRecord[] = [];
+  const pMap = new Map(edition.participants.map((p) => [p.id, p]));
   let userPrizeAwarded = 0;
   const prizeDescriptions: { description: string; amount: number }[] = [];
-  const userInternationalTrophiesWon: {
-    competitionId: InternationalCompetitionId;
-    nameEn: string;
-    nameFa: string;
-  }[] = [];
+  let userTrophyWon: StageProgressionOutcome['userTrophyWon'];
+  let historyRecord: CompetitionHistoryRecord | undefined;
 
-  const recordDomesticPlayerIntlGoals = (matchesPlayed: CompetitionMatch[]) => {
-    const goalCounts = new Map<string, Map<string, number>>();
-    for (const m of matchesPlayed) {
-      for (const s of m.scorers) {
-        if (!s.playerId || !nextClubs[s.clubId]) continue;
-        if (!goalCounts.has(s.clubId)) goalCounts.set(s.clubId, new Map());
-        const cmap = goalCounts.get(s.clubId)!;
-        cmap.set(s.playerId, (cmap.get(s.playerId) ?? 0) + 1);
-      }
-    }
-    for (const [cid, pmap] of goalCounts.entries()) {
-      const c = nextClubs[cid];
-      if (!c) continue;
-      nextClubs[cid] = {
-        ...c,
-        squad: c.squad.map((p) => {
-          const g = pmap.get(p.id) ?? 0;
-          if (!g) return p;
-          return {
-            ...p,
-            internationalGoals: (p.internationalGoals ?? 0) + g,
-            careerGoals: (p.careerGoals ?? p.goals) + g,
-          };
-        }),
-      };
-    }
+  const refreshTablesAndStats = (ed: CompetitionEdition): CompetitionEdition => {
+    const groups =
+      format === 'group-stage' ? computeCompetitionGroups(ed.participants, ed.matches) : ed.groups;
+    const standings = def.isSuperCup
+      ? []
+      : computeCompetitionStandings(
+          ed.participants,
+          ed.matches,
+          format === 'group-stage' ? 4 : 8
+        );
+    const { topScorers, topAssisters, playerStats } = aggregateCompetitionPlayerLeaders(
+      ed.matches,
+      pMap,
+      nextClubs
+    );
+    return {
+      ...ed,
+      format: ed.format ?? format,
+      groups,
+      standings,
+      topScorers,
+      topAssisters,
+      playerStats,
+    };
   };
 
-  for (const compId of Object.keys(nextEditions) as InternationalCompetitionId[]) {
-    const def = INTERNATIONAL_COMPETITIONS[compId];
-    let edition = { ...nextEditions[compId] };
-    const pMap = new Map(edition.participants.map((p) => [p.id, p]));
-    const newlyPlayed: CompetitionMatch[] = [];
+  edition = refreshTablesAndStats(edition);
 
-    // 1. UEFA Super Cup on Matchday 1
-    if (def.isSuperCup) {
-      if (matchday === 1 && edition.phase !== 'completed') {
-        const updatedMatches = edition.matches.map((m) => {
-          if (m.played) return m;
-          const res = simulateInternationalMatch(m, pMap, nextClubs, rng, true);
-          newlyPlayed.push(res);
-          return res;
-        });
-        const finalM = updatedMatches[0];
-        const champId =
-          finalM.homeGoals > finalM.awayGoals
-            ? finalM.homeClubId
-            : finalM.awayGoals > finalM.homeGoals
-              ? finalM.awayClubId
-              : finalM.penaltiesWinnerId ?? finalM.homeClubId;
-        const runnerId = champId === finalM.homeClubId ? finalM.awayClubId : finalM.homeClubId;
-        const champ = pMap.get(champId);
-        const runner = pMap.get(runnerId);
-        const scoreStr = `${finalM.homeGoals}-${finalM.awayGoals}${finalM.penaltiesWinnerId ? ' (P)' : ''}`;
-        const scorers = aggregateTopScorers(updatedMatches, pMap, nextClubs);
-
-        if (edition.userParticipating) {
-          const wonCup = champId === userClubId;
-          const bonus = wonCup ? def.winnerPrize : def.runnerUpPrize;
-          userPrizeAwarded += bonus;
-          edition.userPrizeEarned += bonus;
-          prizeDescriptions.push({
-            description: `${def.nameEn} ${wonCup ? 'Champions' : 'Runner-Up'} Prize`,
-            amount: bonus,
+  // 1. League Phase or Group Stage -> QF (league-phase) or SF (group-stage)
+  if (edition.phase === 'league-phase') {
+    const phaseMatches = edition.matches.filter((m) => m.stage === 'league-phase');
+    if (phaseMatches.length > 0 && phaseMatches.every((m) => m.played)) {
+      if (format === 'group-stage' && edition.groups && edition.groups.length === 2) {
+        const gA = edition.groups[0].standings;
+        const gB = edition.groups[1].standings;
+        const sfPairs: [InternationalClubSummary | undefined, InternationalClubSummary | undefined][] = [
+          [pMap.get(gB[1]?.clubId ?? ''), pMap.get(gA[0]?.clubId ?? '')], // B2 hosts leg 1 vs A1
+          [pMap.get(gA[1]?.clubId ?? ''), pMap.get(gB[0]?.clubId ?? '')], // A2 hosts leg 1 vs B1
+        ];
+        const hasExistingSf = edition.matches.some((m) => m.stage === 'semi-finals');
+        const sfMatches: CompetitionMatch[] = [];
+        if (!hasExistingSf) {
+          sfPairs.forEach(([low, high], idx) => {
+            if (!low || !high) return;
+            const tieId = `${edition.competitionId}-s${edition.season}-sf${idx + 1}`;
+            sfMatches.push(
+              {
+                id: `${tieId}-leg1`,
+                competitionId: edition.competitionId,
+                stage: 'semi-finals',
+                roundNumber: 9,
+                scheduledMatchday: 15,
+                leg: 1,
+                tieId,
+                homeClubId: low.id,
+                homeClubName: low.name,
+                homeShortName: low.shortName,
+                homeColor: low.primaryColor,
+                awayClubId: high.id,
+                awayClubName: high.name,
+                awayShortName: high.shortName,
+                awayColor: high.primaryColor,
+                played: false,
+                homeGoals: 0,
+                awayGoals: 0,
+                scorers: [],
+              },
+              {
+                id: `${tieId}-leg2`,
+                competitionId: edition.competitionId,
+                stage: 'semi-finals',
+                roundNumber: 10,
+                scheduledMatchday: 16,
+                leg: 2,
+                tieId,
+                homeClubId: high.id,
+                homeClubName: high.name,
+                homeShortName: high.shortName,
+                homeColor: high.primaryColor,
+                awayClubId: low.id,
+                awayClubName: low.name,
+                awayShortName: low.shortName,
+                awayColor: low.primaryColor,
+                played: false,
+                homeGoals: 0,
+                awayGoals: 0,
+                scorers: [],
+              }
+            );
           });
-          edition.userStatus = wonCup ? 'Champions!' : 'Runners-Up';
-          edition.userStatusFa = wonCup ? 'قهرمان سوپرجام!' : 'نایب‌قهرمان';
-          if (wonCup) {
-            userInternationalTrophiesWon.push({
-              competitionId: compId,
-              nameEn: def.nameEn,
-              nameFa: def.nameFa,
+        }
+
+        const qualifiedIds = new Set([gA[0]?.clubId, gA[1]?.clubId, gB[0]?.clubId, gB[1]?.clubId]);
+        if (edition.userParticipating) {
+          if (qualifiedIds.has(userClubId)) {
+            edition.userStatus = 'Semi-Finals';
+            edition.userStatusFa = 'نیمه‌نهایی';
+            userPrizeAwarded += def.sfPrize;
+            edition.userPrizeEarned += def.sfPrize;
+            prizeDescriptions.push({
+              description: `${def.nameEn} Semi-Final Qualification Bonus`,
+              amount: def.sfPrize,
             });
+          } else {
+            edition.userStatus = 'Eliminated in Group Stage';
+            edition.userStatusFa = 'حذف در مرحله گروهی';
           }
         }
-
-        edition = {
+        edition = refreshTablesAndStats({
           ...edition,
-          phase: 'completed',
-          matches: updatedMatches,
-          topScorers: scorers,
-          championId: champId,
-          championName: champ?.name ?? finalM.homeClubName,
-          runnerUpId: runnerId,
-          runnerUpName: runner?.name ?? finalM.awayClubName,
-          finalScore: scoreStr,
-        };
-        newHistoryRecords.push({
-          competitionId: compId,
-          season: edition.season,
-          championName: edition.championName!,
-          championCountry: champ?.country ?? 'Europe',
-          runnerUpName: edition.runnerUpName!,
-          finalScore: scoreStr,
-          topScorerName: scorers[0]?.playerName ?? champ?.starPlayerName ?? 'N/A',
-          topScorerGoals: scorers[0]?.goals ?? 1,
+          phase: 'knockout-sf',
+          matches: [...edition.matches, ...sfMatches],
         });
-      }
-      recordDomesticPlayerIntlGoals(newlyPlayed);
-      nextEditions[compId] = edition;
-      continue;
-    }
-
-    // 2. League Phase Rounds on MD 2, 4, 6, 8, 10, 12
-    if (edition.phase === 'league-phase') {
-      const updatedMatches = edition.matches.map((m) => {
-        if (m.played || m.stage !== 'league-phase' || m.scheduledMatchday !== matchday) return m;
-        const res = simulateInternationalMatch(m, pMap, nextClubs, rng, false);
-        newlyPlayed.push(res);
-        return res;
-      });
-
-      // Award user win bonuses in league phase
-      for (const pm of newlyPlayed) {
-        if (pm.homeClubId === userClubId && pm.homeGoals > pm.awayGoals) {
-          userPrizeAwarded += def.winPrize;
-          edition.userPrizeEarned += def.winPrize;
-          prizeDescriptions.push({
-            description: `${def.shortCode} Match Win Bonus vs ${pm.awayShortName}`,
-            amount: def.winPrize,
-          });
-        } else if (pm.awayClubId === userClubId && pm.awayGoals > pm.homeGoals) {
-          userPrizeAwarded += def.winPrize;
-          edition.userPrizeEarned += def.winPrize;
-          prizeDescriptions.push({
-            description: `${def.shortCode} Away Win Bonus at ${pm.homeShortName}`,
-            amount: def.winPrize,
-          });
-        }
-      }
-
-      const standings = computeCompetitionStandings(edition.participants, updatedMatches);
-      let nextPhase: CompetitionEdition['phase'] = edition.phase;
-      let allMatches = updatedMatches;
-
-      // After MD 12 (all 6 rounds done), seed two-legged Quarter-Finals (1v8, 2v7, 3v6, 4v5) for MD 14!
-      if (matchday >= 12 && standings.length >= 8) {
+      } else if (edition.standings.length >= 8 && !edition.matches.some((m) => m.stage === 'quarter-finals')) {
         const pairs: [number, number][] = [
           [0, 7],
           [3, 4],
@@ -1840,13 +2324,13 @@ export function advanceInternationalCompetitionsForMatchday(
         ];
         const qfMatches: CompetitionMatch[] = [];
         pairs.forEach(([hi, lo], idx) => {
-          const high = pMap.get(standings[hi].clubId)!;
-          const low = pMap.get(standings[lo].clubId)!;
-          const tieId = `${compId}-s${edition.season}-qf${idx + 1}`;
+          const high = pMap.get(edition.standings[hi].clubId)!;
+          const low = pMap.get(edition.standings[lo].clubId)!;
+          const tieId = `${edition.competitionId}-s${edition.season}-qf${idx + 1}`;
           qfMatches.push(
             {
               id: `${tieId}-leg1`,
-              competitionId: compId,
+              competitionId: edition.competitionId,
               stage: 'quarter-finals',
               roundNumber: 7,
               scheduledMatchday: 14,
@@ -1867,10 +2351,10 @@ export function advanceInternationalCompetitionsForMatchday(
             },
             {
               id: `${tieId}-leg2`,
-              competitionId: compId,
+              competitionId: edition.competitionId,
               stage: 'quarter-finals',
               roundNumber: 8,
-              scheduledMatchday: 14,
+              scheduledMatchday: 15,
               leg: 2,
               tieId,
               homeClubId: high.id,
@@ -1888,8 +2372,6 @@ export function advanceInternationalCompetitionsForMatchday(
             }
           );
         });
-        allMatches = [...updatedMatches, ...qfMatches];
-        nextPhase = 'knockout-qf';
         if (edition.userParticipating) {
           edition.userStatus = 'Quarter-Finals';
           edition.userStatusFa = 'یک‌چهارم نهایی';
@@ -1900,32 +2382,28 @@ export function advanceInternationalCompetitionsForMatchday(
             amount: def.qfPrize,
           });
         }
+        edition = refreshTablesAndStats({
+          ...edition,
+          phase: 'knockout-qf',
+          matches: [...edition.matches, ...qfMatches],
+        });
       }
+    }
+  }
 
-      edition = {
-        ...edition,
-        phase: nextPhase,
-        standings,
-        matches: allMatches,
-        topScorers: aggregateTopScorers(allMatches, pMap, nextClubs),
-      };
-    } else if (edition.phase === 'knockout-qf' && matchday >= 14) {
-      // Simulate both legs of QF and build two-legged Semi-Finals for MD 16
-      const updatedMatches = edition.matches.map((m) => {
-        if (m.played || m.stage !== 'quarter-finals') return m;
-        const res = simulateInternationalMatch(m, pMap, nextClubs, rng, false);
-        newlyPlayed.push(res);
-        return res;
-      });
-
+  // 2. Quarter-Finals -> Semi-Finals
+  if (edition.phase === 'knockout-qf') {
+    const qfMatches = edition.matches.filter((m) => m.stage === 'quarter-finals');
+    if (qfMatches.length >= 8 && qfMatches.every((m) => m.played)) {
+      const updatedMatches = edition.matches.map((m) => ({ ...m }));
       const qfWinners: InternationalClubSummary[] = [];
       for (let i = 1; i <= 4; i++) {
-        const tieId = `${compId}-s${edition.season}-qf${i}`;
+        const tieId = `${edition.competitionId}-s${edition.season}-qf${i}`;
         const leg1 = updatedMatches.find((m) => m.tieId === tieId && m.leg === 1);
         const leg2 = updatedMatches.find((m) => m.tieId === tieId && m.leg === 2);
         if (leg1 && leg2) {
           const outcome = resolveTwoLegWinner(leg1, leg2, pMap, rng);
-          if (outcome.penWinnerId) {
+          if (outcome.penWinnerId && !leg2.penaltiesWinnerId) {
             leg2.penaltiesWinnerId = outcome.penWinnerId;
           }
           const winClub = pMap.get(outcome.winnerId);
@@ -1933,56 +2411,61 @@ export function advanceInternationalCompetitionsForMatchday(
         }
       }
 
+      const hasSf = updatedMatches.some((m) => m.stage === 'semi-finals');
       const sfMatches: CompetitionMatch[] = [];
-      for (let i = 0; i < 2; i++) {
-        const a = qfWinners[i * 2];
-        const b = qfWinners[i * 2 + 1];
-        if (!a || !b) continue;
-        const tieId = `${compId}-s${edition.season}-sf${i + 1}`;
-        sfMatches.push(
-          {
-            id: `${tieId}-leg1`,
-            competitionId: compId,
-            stage: 'semi-finals',
-            roundNumber: 9,
-            scheduledMatchday: 16,
-            leg: 1,
-            tieId,
-            homeClubId: a.id,
-            homeClubName: a.name,
-            homeShortName: a.shortName,
-            homeColor: a.primaryColor,
-            awayClubId: b.id,
-            awayClubName: b.name,
-            awayShortName: b.shortName,
-            awayColor: b.primaryColor,
-            played: false,
-            homeGoals: 0,
-            awayGoals: 0,
-            scorers: [],
-          },
-          {
-            id: `${tieId}-leg2`,
-            competitionId: compId,
-            stage: 'semi-finals',
-            roundNumber: 10,
-            scheduledMatchday: 16,
-            leg: 2,
-            tieId,
-            homeClubId: b.id,
-            homeClubName: b.name,
-            homeShortName: b.shortName,
-            homeColor: b.primaryColor,
-            awayClubId: a.id,
-            awayClubName: a.name,
-            awayShortName: a.shortName,
-            awayColor: a.primaryColor,
-            played: false,
-            homeGoals: 0,
-            awayGoals: 0,
-            scorers: [],
-          }
-        );
+      if (!hasSf) {
+        const sfLeg1Md = format === 'knockout-bracket' ? 12 : 16;
+        const sfLeg2Md = format === 'knockout-bracket' ? 14 : 17;
+        for (let i = 0; i < 2; i++) {
+          const a = qfWinners[i * 2];
+          const b = qfWinners[i * 2 + 1];
+          if (!a || !b) continue;
+          const tieId = `${edition.competitionId}-s${edition.season}-sf${i + 1}`;
+          sfMatches.push(
+            {
+              id: `${tieId}-leg1`,
+              competitionId: edition.competitionId,
+              stage: 'semi-finals',
+              roundNumber: 9,
+              scheduledMatchday: sfLeg1Md,
+              leg: 1,
+              tieId,
+              homeClubId: a.id,
+              homeClubName: a.name,
+              homeShortName: a.shortName,
+              homeColor: a.primaryColor,
+              awayClubId: b.id,
+              awayClubName: b.name,
+              awayShortName: b.shortName,
+              awayColor: b.primaryColor,
+              played: false,
+              homeGoals: 0,
+              awayGoals: 0,
+              scorers: [],
+            },
+            {
+              id: `${tieId}-leg2`,
+              competitionId: edition.competitionId,
+              stage: 'semi-finals',
+              roundNumber: 10,
+              scheduledMatchday: sfLeg2Md,
+              leg: 2,
+              tieId,
+              homeClubId: b.id,
+              homeClubName: b.name,
+              homeShortName: b.shortName,
+              homeColor: b.primaryColor,
+              awayClubId: a.id,
+              awayClubName: a.name,
+              awayShortName: a.shortName,
+              awayColor: a.primaryColor,
+              played: false,
+              homeGoals: 0,
+              awayGoals: 0,
+              scorers: [],
+            }
+          );
+        }
       }
 
       if (edition.userParticipating) {
@@ -2002,30 +2485,27 @@ export function advanceInternationalCompetitionsForMatchday(
         }
       }
 
-      const allMatches = [...updatedMatches, ...sfMatches];
-      edition = {
+      edition = refreshTablesAndStats({
         ...edition,
         phase: 'knockout-sf',
-        matches: allMatches,
-        topScorers: aggregateTopScorers(allMatches, pMap, nextClubs),
-      };
-    } else if (edition.phase === 'knockout-sf' && matchday >= 16) {
-      // Simulate both legs of SF and create Grand Final for MD 18
-      const updatedMatches = edition.matches.map((m) => {
-        if (m.played || m.stage !== 'semi-finals') return m;
-        const res = simulateInternationalMatch(m, pMap, nextClubs, rng, false);
-        newlyPlayed.push(res);
-        return res;
+        matches: [...updatedMatches, ...sfMatches],
       });
+    }
+  }
 
+  // 3. Semi-Finals -> Grand Final
+  if (edition.phase === 'knockout-sf') {
+    const sfMatches = edition.matches.filter((m) => m.stage === 'semi-finals');
+    if (sfMatches.length >= 4 && sfMatches.every((m) => m.played)) {
+      const updatedMatches = edition.matches.map((m) => ({ ...m }));
       const finalists: InternationalClubSummary[] = [];
       for (let i = 1; i <= 2; i++) {
-        const tieId = `${compId}-s${edition.season}-sf${i}`;
+        const tieId = `${edition.competitionId}-s${edition.season}-sf${i}`;
         const leg1 = updatedMatches.find((m) => m.tieId === tieId && m.leg === 1);
         const leg2 = updatedMatches.find((m) => m.tieId === tieId && m.leg === 2);
         if (leg1 && leg2) {
           const outcome = resolveTwoLegWinner(leg1, leg2, pMap, rng);
-          if (outcome.penWinnerId) {
+          if (outcome.penWinnerId && !leg2.penaltiesWinnerId) {
             leg2.penaltiesWinnerId = outcome.penWinnerId;
           }
           const winClub = pMap.get(outcome.winnerId);
@@ -2034,10 +2514,10 @@ export function advanceInternationalCompetitionsForMatchday(
       }
 
       const finalMatches: CompetitionMatch[] = [];
-      if (finalists.length === 2) {
+      if (finalists.length === 2 && !updatedMatches.some((m) => m.stage === 'final')) {
         finalMatches.push({
-          id: `${compId}-s${edition.season}-final`,
-          competitionId: compId,
+          id: `${edition.competitionId}-s${edition.season}-final`,
+          competitionId: edition.competitionId,
           stage: 'final',
           roundNumber: 11,
           scheduledMatchday: 18,
@@ -2067,110 +2547,289 @@ export function advanceInternationalCompetitionsForMatchday(
         }
       }
 
-      const allMatches = [...updatedMatches, ...finalMatches];
-      edition = {
+      edition = refreshTablesAndStats({
         ...edition,
         phase: 'final',
-        matches: allMatches,
-        topScorers: aggregateTopScorers(allMatches, pMap, nextClubs),
-      };
-    } else if (edition.phase === 'final' && matchday >= 18) {
-      // Simulate the Grand Final!
-      const updatedMatches = edition.matches.map((m) => {
-        if (m.played || m.stage !== 'final') return m;
-        const res = simulateInternationalMatch(m, pMap, nextClubs, rng, true);
-        newlyPlayed.push(res);
-        return res;
+        matches: [...updatedMatches, ...finalMatches],
       });
-      const finalM = updatedMatches.find((m) => m.stage === 'final');
-      const scorers = aggregateTopScorers(updatedMatches, pMap, nextClubs);
-      if (finalM) {
-        const champId =
-          finalM.homeGoals > finalM.awayGoals
-            ? finalM.homeClubId
-            : finalM.awayGoals > finalM.homeGoals
-              ? finalM.awayClubId
-              : finalM.penaltiesWinnerId ?? finalM.homeClubId;
-        const runnerId = champId === finalM.homeClubId ? finalM.awayClubId : finalM.homeClubId;
-        const champ = pMap.get(champId);
-        const runner = pMap.get(runnerId);
-        const scoreStr = `${finalM.homeGoals}-${finalM.awayGoals}${finalM.penaltiesWinnerId ? ' (P)' : ''}`;
+    }
+  }
 
-        if (edition.userParticipating && (champId === userClubId || runnerId === userClubId)) {
-          const won = champId === userClubId;
-          const bonus = won ? def.winnerPrize : def.runnerUpPrize;
-          userPrizeAwarded += bonus;
-          edition.userPrizeEarned += bonus;
-          prizeDescriptions.push({
-            description: `${def.nameEn} ${won ? 'Champions' : 'Runner-Up'} Prize`,
-            amount: bonus,
-          });
-          edition.userStatus = won ? 'Champions!' : 'Runners-Up';
-          edition.userStatusFa = won ? 'قهرمان!' : 'نایب‌قهرمان';
-          if (won) {
-            userInternationalTrophiesWon.push({
-              competitionId: compId,
-              nameEn: def.nameEn,
-              nameFa: def.nameFa,
-            });
-          }
-        }
+  // 4. Final / Super Cup -> Completed & Champion Crowned
+  if (edition.phase === 'final') {
+    const finalM = edition.matches.find((m) => m.stage === 'final' || m.stage === 'super-cup');
+    if (finalM && finalM.played) {
+      const champId =
+        finalM.homeGoals > finalM.awayGoals
+          ? finalM.homeClubId
+          : finalM.awayGoals > finalM.homeGoals
+            ? finalM.awayClubId
+            : finalM.penaltiesWinnerId ?? finalM.homeClubId;
+      const runnerId = champId === finalM.homeClubId ? finalM.awayClubId : finalM.homeClubId;
+      const champ = pMap.get(champId);
+      const runner = pMap.get(runnerId);
+      const penTag =
+        typeof finalM.homePenalties === 'number' && typeof finalM.awayPenalties === 'number'
+          ? ` (${finalM.homePenalties}-${finalM.awayPenalties} P)`
+          : finalM.penaltiesWinnerId
+            ? ' (P)'
+            : '';
+      const aetTag = finalM.extraTime && !finalM.penaltiesWinnerId ? ' (AET)' : '';
+      const scoreStr = `${finalM.homeGoals}-${finalM.awayGoals}${aetTag}${penTag}`;
 
-        // Credit winning domestic club's squad with UCL/international trophy career achievements
-        const domChamp = nextClubs[champId];
-        if (domChamp) {
-          nextClubs[champId] = {
-            ...domChamp,
-            squad: domChamp.squad.map((p) => {
-              const ach = p.achievements ?? {
-                individualAwards: [],
-                goldenBoots: 0,
-                bestPlayerAwards: 0,
-                leagueTitles: 0,
-                championsLeagueTitles: 0,
-                internationalTrophies: 0,
-                personalRecords: [],
-                personalRecordsFa: [],
-              };
-              return {
-                ...p,
-                careerTrophies: (p.careerTrophies ?? 0) + 1,
-                achievements: {
-                  ...ach,
-                  championsLeagueTitles:
-                    ach.championsLeagueTitles + (compId === 'ucl' ? 1 : 0),
-                  internationalTrophies: ach.internationalTrophies + 1,
-                },
-              };
-            }),
+      if (edition.userParticipating && (champId === userClubId || runnerId === userClubId)) {
+        const won = champId === userClubId;
+        const bonus = won ? def.winnerPrize : def.runnerUpPrize;
+        userPrizeAwarded += bonus;
+        edition.userPrizeEarned += bonus;
+        prizeDescriptions.push({
+          description: `${def.nameEn} ${won ? 'Champions' : 'Runner-Up'} Prize`,
+          amount: bonus,
+        });
+        edition.userStatus = won ? 'Champions!' : 'Runners-Up';
+        edition.userStatusFa = won ? 'قهرمان!' : 'نایب‌قهرمان';
+        if (won) {
+          userTrophyWon = {
+            competitionId: edition.competitionId,
+            nameEn: def.nameEn,
+            nameFa: def.nameFa,
           };
         }
+      }
 
-        edition = {
-          ...edition,
-          phase: 'completed',
-          matches: updatedMatches,
-          topScorers: scorers,
-          championId: champId,
-          championName: champ?.name ?? finalM.homeClubName,
-          runnerUpId: runnerId,
-          runnerUpName: runner?.name ?? finalM.awayClubName,
-          finalScore: scoreStr,
+      const domChamp = nextClubs[champId];
+      if (domChamp) {
+        nextClubs[champId] = {
+          ...domChamp,
+          squad: domChamp.squad.map((p) => {
+            const ach = p.achievements ?? {
+              individualAwards: [],
+              goldenBoots: 0,
+              bestPlayerAwards: 0,
+              leagueTitles: 0,
+              championsLeagueTitles: 0,
+              internationalTrophies: 0,
+              personalRecords: [],
+              personalRecordsFa: [],
+            };
+            return {
+              ...p,
+              careerTrophies: (p.careerTrophies ?? 0) + 1,
+              achievements: {
+                ...ach,
+                championsLeagueTitles:
+                  ach.championsLeagueTitles + (edition.competitionId === 'ucl' ? 1 : 0),
+                internationalTrophies: ach.internationalTrophies + 1,
+              },
+            };
+          }),
         };
-        newHistoryRecords.push({
-          competitionId: compId,
-          season: edition.season,
-          championName: edition.championName!,
-          championCountry: champ?.country ?? 'International',
-          runnerUpName: edition.runnerUpName!,
-          finalScore: scoreStr,
-          topScorerName: scorers[0]?.playerName ?? champ?.starPlayerName ?? 'N/A',
-          topScorerGoals: scorers[0]?.goals ?? 4,
-        });
+      }
+
+      edition = refreshTablesAndStats({
+        ...edition,
+        phase: 'completed',
+        championId: champId,
+        championName: champ?.name ?? finalM.homeClubName,
+        runnerUpId: runnerId,
+        runnerUpName: runner?.name ?? finalM.awayClubName,
+        finalScore: scoreStr,
+      });
+
+      historyRecord = {
+        competitionId: edition.competitionId,
+        season: edition.season,
+        championName: edition.championName!,
+        championCountry: champ?.country ?? 'International',
+        runnerUpName: edition.runnerUpName!,
+        finalScore: scoreStr,
+        topScorerName: edition.topScorers[0]?.playerName ?? champ?.starPlayerName ?? 'N/A',
+        topScorerGoals: edition.topScorers[0]?.goals ?? 1,
+      };
+    }
+  }
+
+  return {
+    edition,
+    clubs: nextClubs,
+    userPrizeAwarded,
+    prizeDescriptions,
+    userTrophyWon,
+    historyRecord,
+  };
+}
+
+function recordDomesticPlayerIntlStats(
+  clubs: Record<string, Club>,
+  matchesPlayed: CompetitionMatch[]
+): Record<string, Club> {
+  if (matchesPlayed.length === 0) return clubs;
+  const nextClubs = { ...clubs };
+  const goalCounts = new Map<string, Map<string, number>>();
+  const assistCounts = new Map<string, Map<string, number>>();
+
+  for (const m of matchesPlayed) {
+    for (const s of m.scorers) {
+      if (s.playerId && nextClubs[s.clubId]) {
+        if (!goalCounts.has(s.clubId)) goalCounts.set(s.clubId, new Map());
+        const cmap = goalCounts.get(s.clubId)!;
+        cmap.set(s.playerId, (cmap.get(s.playerId) ?? 0) + 1);
+      }
+      if (s.assistId && nextClubs[s.clubId]) {
+        if (!assistCounts.has(s.clubId)) assistCounts.set(s.clubId, new Map());
+        const amap = assistCounts.get(s.clubId)!;
+        amap.set(s.assistId, (amap.get(s.assistId) ?? 0) + 1);
+      }
+    }
+  }
+
+  const touchedClubIds = new Set([...goalCounts.keys(), ...assistCounts.keys()]);
+  for (const cid of touchedClubIds) {
+    const c = nextClubs[cid];
+    if (!c) continue;
+    const gmap = goalCounts.get(cid);
+    const amap = assistCounts.get(cid);
+    nextClubs[cid] = {
+      ...c,
+      squad: c.squad.map((p) => {
+        const g = gmap?.get(p.id) ?? 0;
+        const a = amap?.get(p.id) ?? 0;
+        if (!g && !a) return p;
+        return {
+          ...p,
+          internationalGoals: (p.internationalGoals ?? 0) + g,
+          internationalAssists: (p.internationalAssists ?? 0) + a,
+          careerGoals: (p.careerGoals ?? p.goals) + g,
+          careerAssists: (p.careerAssists ?? p.assists) + a,
+        };
+      }),
+    };
+  }
+  return nextClubs;
+}
+
+export interface InternationalMatchdayAdvanceResult {
+  internationalCompetitions: InternationalCompetitionsState;
+  clubs: Record<string, Club>;
+  userPrizeAwarded: number;
+  prizeDescriptions: { description: string; amount: number }[];
+  userInternationalTrophiesWon: { competitionId: InternationalCompetitionId; nameEn: string; nameFa: string }[];
+}
+
+/**
+ * Advances all 10 international competitions for AI-controlled matches up to `matchday`.
+ * CRITICAL: Never simulates any match involving `userClubId` — user matches remain 100% playable.
+ */
+export function advanceInternationalCompetitionsForMatchday(
+  currentState: InternationalCompetitionsState,
+  clubs: Record<string, Club>,
+  userClubId: string,
+  matchday: number,
+  rng: () => number = Math.random
+): InternationalMatchdayAdvanceResult {
+  let nextClubs = { ...clubs };
+  const nextEditions = { ...currentState.editions };
+  let nextHistory = [...currentState.history];
+  let userPrizeAwarded = 0;
+  const prizeDescriptions: { description: string; amount: number }[] = [];
+  const userInternationalTrophiesWon: {
+    competitionId: InternationalCompetitionId;
+    nameEn: string;
+    nameFa: string;
+  }[] = [];
+
+  for (const compId of Object.keys(nextEditions) as InternationalCompetitionId[]) {
+    let edition = { ...nextEditions[compId] };
+    if (edition.phase === 'completed') {
+      nextEditions[compId] = edition;
+      continue;
+    }
+
+    const newlyPlayedAiMatches: CompetitionMatch[] = [];
+    const currentStageMatches = edition.matches.map((m) => {
+      if (m.played || m.scheduledMatchday > matchday) return m;
+      const involvesUser = m.homeClubId === userClubId || m.awayClubId === userClubId;
+      // STRICT GUARD: Never auto-simulate a match involving the user's club
+      if (involvesUser) return m;
+      // For two-legged ties, ensure Leg 2 waits until Leg 1 of the tie is played
+      if (m.leg === 2 && m.tieId) {
+        const leg1 = edition.matches.find((x) => x.tieId === m.tieId && x.leg === 1);
+        if (leg1 && !leg1.played) return m;
+      }
+      const res = simulateAiInternationalMatch(m, edition.matches, nextClubs, rng);
+      newlyPlayedAiMatches.push(res);
+      return res;
+    });
+
+    nextClubs = recordDomesticPlayerIntlStats(nextClubs, newlyPlayedAiMatches);
+
+    const progressed = tryProgressEditionStage(
+      { ...edition, matches: currentStageMatches },
+      nextClubs,
+      userClubId,
+      rng
+    );
+    edition = progressed.edition;
+    nextClubs = progressed.clubs;
+    userPrizeAwarded += progressed.userPrizeAwarded;
+    prizeDescriptions.push(...progressed.prizeDescriptions);
+    if (progressed.userTrophyWon) {
+      userInternationalTrophiesWon.push(progressed.userTrophyWon);
+    }
+    if (
+      progressed.historyRecord &&
+      !nextHistory.some(
+        (h) =>
+          h.competitionId === progressed.historyRecord!.competitionId &&
+          h.season === progressed.historyRecord!.season
+      )
+    ) {
+      nextHistory = [progressed.historyRecord, ...nextHistory];
+    }
+
+    // Check if progressing unlocked a new knockout stage that also has AI matches due <= matchday
+    // (e.g. direct knockout QF->SF if scheduled <= matchday)
+    let safety = 0;
+    while (safety < 2 && edition.phase !== 'completed') {
+      safety++;
+      const followPlayed: CompetitionMatch[] = [];
+      const followMatches = edition.matches.map((m) => {
+        if (m.played || m.scheduledMatchday > matchday) return m;
+        const involvesUser = m.homeClubId === userClubId || m.awayClubId === userClubId;
+        if (involvesUser) return m;
+        if (m.leg === 2 && m.tieId) {
+          const leg1 = edition.matches.find((x) => x.tieId === m.tieId && x.leg === 1);
+          if (leg1 && !leg1.played) return m;
+        }
+        const res = simulateAiInternationalMatch(m, edition.matches, nextClubs, rng);
+        followPlayed.push(res);
+        return res;
+      });
+      if (followPlayed.length === 0) break;
+      nextClubs = recordDomesticPlayerIntlStats(nextClubs, followPlayed);
+      const nextProg = tryProgressEditionStage(
+        { ...edition, matches: followMatches },
+        nextClubs,
+        userClubId,
+        rng
+      );
+      edition = nextProg.edition;
+      nextClubs = nextProg.clubs;
+      userPrizeAwarded += nextProg.userPrizeAwarded;
+      prizeDescriptions.push(...nextProg.prizeDescriptions);
+      if (nextProg.userTrophyWon) userInternationalTrophiesWon.push(nextProg.userTrophyWon);
+      if (
+        nextProg.historyRecord &&
+        !nextHistory.some(
+          (h) =>
+            h.competitionId === nextProg.historyRecord!.competitionId &&
+            h.season === nextProg.historyRecord!.season
+        )
+      ) {
+        nextHistory = [nextProg.historyRecord, ...nextHistory];
       }
     }
 
-    recordDomesticPlayerIntlGoals(newlyPlayed);
     nextEditions[compId] = edition;
   }
 
@@ -2178,13 +2837,265 @@ export function advanceInternationalCompetitionsForMatchday(
     internationalCompetitions: {
       ...currentState,
       editions: nextEditions,
-      history: [...newHistoryRecords, ...currentState.history],
-      lastProcessedMatchday: matchday,
+      history: nextHistory,
+      lastProcessedMatchday: Math.max(currentState.lastProcessedMatchday, matchday),
     },
     clubs: nextClubs,
     userPrizeAwarded,
     prizeDescriptions,
     userInternationalTrophiesWon,
+  };
+}
+
+export interface PlayableUserInternationalMatch {
+  edition: CompetitionEdition;
+  match: CompetitionMatch;
+  def: InternationalCompetitionDef;
+}
+
+/**
+ * Returns all upcoming/unplayed international matches for the user club (ordered chronologically).
+ * Leg 2 of a tie is only marked `playableNow` once Leg 1 is complete.
+ */
+export function getUpcomingUserInternationalMatches(
+  career: CareerState
+): PlayableUserInternationalMatch[] {
+  const intl = career.internationalCompetitions;
+  if (!intl) return [];
+  const results: PlayableUserInternationalMatch[] = [];
+
+  for (const compId of Object.keys(intl.editions) as InternationalCompetitionId[]) {
+    const edition = intl.editions[compId];
+    const def = INTERNATIONAL_COMPETITIONS[compId];
+    for (const m of edition.matches) {
+      if (m.played) continue;
+      if (m.homeClubId !== career.userClubId && m.awayClubId !== career.userClubId) continue;
+      if (m.leg === 2 && m.tieId) {
+        const leg1 = edition.matches.find((x) => x.tieId === m.tieId && x.leg === 1);
+        if (leg1 && !leg1.played) continue;
+      }
+      results.push({ edition, match: m, def });
+    }
+  }
+
+  results.sort((a, b) => {
+    if (a.match.scheduledMatchday !== b.match.scheduledMatchday) {
+      return a.match.scheduledMatchday - b.match.scheduledMatchday;
+    }
+    if ((a.match.leg ?? 1) !== (b.match.leg ?? 1)) {
+      return (a.match.leg ?? 1) - (b.match.leg ?? 1);
+    }
+    return a.def.tier - b.def.tier;
+  });
+
+  return results;
+}
+
+/**
+ * Returns the next playable user international match due on or before the current matchday
+ * (or any pending user match if domestic season is at MD 18 / completed).
+ */
+export function getNextPlayableUserInternationalMatch(
+  career: CareerState,
+  includeFuture = false
+): PlayableUserInternationalMatch | null {
+  const all = getUpcomingUserInternationalMatches(career);
+  if (all.length === 0) return null;
+  if (includeFuture || career.seasonComplete) return all[0];
+  return all.find((item) => item.match.scheduledMatchday <= career.matchday) ?? null;
+}
+
+/**
+ * Applies a finished LiveMatchState (user-played or explicitly user-simulated) for an international match,
+ * updating clubs, stats, prizes, trophies, and triggering stage progression if the round is complete.
+ */
+export function applyUserInternationalMatchResult(
+  state: CareerState,
+  matchId: string,
+  liveResult: LiveMatchState,
+  rng: () => number = Math.random
+): {
+  internationalCompetitions: InternationalCompetitionsState;
+  clubs: Record<string, Club>;
+  competitionDef: InternationalCompetitionDef;
+  updatedMatch: CompetitionMatch;
+  userPrizeAwarded: number;
+  prizeDescriptions: { description: string; amount: number }[];
+  userTrophyWon?: { competitionId: InternationalCompetitionId; nameEn: string; nameFa: string };
+  userGoals: number;
+  oppGoals: number;
+} | null {
+  const intl =
+    state.internationalCompetitions ??
+    createInitialInternationalCompetitions(state.clubs, state.leagueId, state.userClubId, state.season);
+
+  let targetEdition: CompetitionEdition | null = null;
+  let targetMatch: CompetitionMatch | null = null;
+  for (const ed of Object.values(intl.editions)) {
+    const found = ed.matches.find((m) => m.id === matchId);
+    if (found) {
+      targetEdition = ed;
+      targetMatch = found;
+      break;
+    }
+  }
+  if (!targetEdition || !targetMatch || targetMatch.played) return null;
+
+  const def = INTERNATIONAL_COMPETITIONS[targetEdition.competitionId];
+  const converted = convertLiveResultToCompetitionMatch(targetMatch, liveResult);
+  const trainingLevels: Record<string, number> = {};
+  for (const [cid, rep] of Object.entries(state.clubReputations ?? {})) {
+    trainingLevels[cid] = rep.trainingLevel;
+  }
+
+  let nextClubs = { ...state.clubs };
+  const redSet = new Set(liveResult.redCardIds ?? []);
+  const injuries = liveResult.injuredPlayers ?? [];
+
+  const updateDomesticClubAfterIntl = (clubId: string, isHome: boolean) => {
+    const club = nextClubs[clubId];
+    if (!club) return;
+    const starterIds = new Set(club.squad.slice(0, 11).map((p) => p.id));
+    const subInIds = new Set((isHome ? liveResult.homeSubInIds : liveResult.awaySubInIds) ?? []);
+    const playedIds = new Set<string>([...starterIds, ...subInIds]);
+
+    const goalsMap = new Map<string, number>();
+    const assistsMap = new Map<string, number>();
+    for (const g of liveResult.goalScorerIds) {
+      if (g.teamId === clubId) {
+        goalsMap.set(g.playerId, (goalsMap.get(g.playerId) ?? 0) + 1);
+        if (g.assistId) assistsMap.set(g.assistId, (assistsMap.get(g.assistId) ?? 0) + 1);
+      }
+    }
+
+    const gf = isHome ? liveResult.homeGoals : liveResult.awayGoals;
+    const ga = isHome ? liveResult.awayGoals : liveResult.homeGoals;
+    const keptCleanSheet = ga === 0;
+    const teamWinBonus = gf > ga ? 0.35 : gf === ga ? 0.05 : -0.22;
+
+    const withStats: Club = {
+      ...club,
+      squad: club.squad.map((p) => {
+        const played = playedIds.has(p.id);
+        const started = starterIds.has(p.id);
+        const g = goalsMap.get(p.id) ?? 0;
+        const a = assistsMap.get(p.id) ?? 0;
+        const csInc = started && keptCleanSheet && (p.position === 'GK' || p.position === 'DEF') ? 1 : 0;
+        const matchRating = played
+          ? Math.max(
+              5.2,
+              Math.min(
+                9.9,
+                6.65 + (p.rating - 75) * 0.045 + teamWinBonus + g * 0.85 + a * 0.55 + csInc * 0.5
+              )
+            )
+          : 0;
+        return {
+          ...p,
+          appearances: played ? p.appearances + 1 : p.appearances,
+          careerAppearances: played ? (p.careerAppearances ?? p.appearances) + 1 : p.careerAppearances,
+          internationalGoals: (p.internationalGoals ?? 0) + g,
+          internationalAssists: (p.internationalAssists ?? 0) + a,
+          careerGoals: (p.careerGoals ?? p.goals) + g,
+          careerAssists: (p.careerAssists ?? p.assists) + a,
+          cleanSheets: (p.cleanSheets ?? 0) + csInc,
+          careerCleanSheets: (p.careerCleanSheets ?? 0) + csInc,
+          matchRatingSum: Number(((p.matchRatingSum ?? 0) + matchRating).toFixed(2)),
+        };
+      }),
+    };
+
+    const tactics = ensureClubTactics(withStats);
+    const activeStyle =
+      (isHome ? liveResult.homeTacticalStyle : liveResult.awayTacticalStyle) ??
+      (isHome ? tactics.home.style : tactics.away.style);
+    const sideInjuries = injuries
+      .filter((i) => i.teamId === clubId)
+      .map((i) => ({ playerId: i.playerId, type: i.type }));
+
+    const withCond = applyPostMatchdayConditionUpdate(
+      withStats,
+      playedIds,
+      sideInjuries,
+      redSet,
+      activeStyle,
+      tactics.trainingIntensity,
+      targetMatch!.scheduledMatchday,
+      state.season,
+      trainingLevels[clubId] ?? 1,
+      rng
+    );
+
+    const outcome: 'W' | 'D' | 'L' = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
+    const withMorale = updateSquadMoraleAfterMatch(withCond, playedIds, outcome, Boolean(liveResult.isDerby));
+    nextClubs[clubId] = {
+      ...withMorale,
+      tactics: {
+        ...tactics,
+        familiarity: Math.min(100, tactics.familiarity + 2),
+      },
+    };
+  };
+
+  updateDomesticClubAfterIntl(targetMatch.homeClubId, true);
+  updateDomesticClubAfterIntl(targetMatch.awayClubId, false);
+
+  let userPrizeAwarded = 0;
+  const prizeDescriptions: { description: string; amount: number }[] = [];
+
+  const updatedMatches = targetEdition.matches.map((m) => (m.id === matchId ? converted : m));
+  let updatedEdition: CompetitionEdition = { ...targetEdition, matches: updatedMatches };
+
+  const userWasHome = targetMatch.homeClubId === state.userClubId;
+  const userGoals = userWasHome ? converted.homeGoals : converted.awayGoals;
+  const oppGoals = userWasHome ? converted.awayGoals : converted.homeGoals;
+
+  if (converted.stage === 'league-phase' && def.winPrize > 0 && userGoals > oppGoals) {
+    userPrizeAwarded += def.winPrize;
+    updatedEdition.userPrizeEarned += def.winPrize;
+    prizeDescriptions.push({
+      description: `${def.shortCode} Match Win Bonus vs ${
+        userWasHome ? converted.awayShortName : converted.homeShortName
+      }`,
+      amount: def.winPrize,
+    });
+  }
+
+  const progressed = tryProgressEditionStage(updatedEdition, nextClubs, state.userClubId, rng);
+  updatedEdition = progressed.edition;
+  nextClubs = progressed.clubs;
+  userPrizeAwarded += progressed.userPrizeAwarded;
+  prizeDescriptions.push(...progressed.prizeDescriptions);
+
+  let nextHistory = [...intl.history];
+  if (
+    progressed.historyRecord &&
+    !nextHistory.some(
+      (h) =>
+        h.competitionId === progressed.historyRecord!.competitionId &&
+        h.season === progressed.historyRecord!.season
+    )
+  ) {
+    nextHistory = [progressed.historyRecord, ...nextHistory];
+  }
+
+  return {
+    internationalCompetitions: {
+      ...intl,
+      editions: {
+        ...intl.editions,
+        [targetEdition.competitionId]: updatedEdition,
+      },
+      history: nextHistory,
+    },
+    clubs: nextClubs,
+    competitionDef: def,
+    updatedMatch: converted,
+    userPrizeAwarded,
+    prizeDescriptions,
+    userTrophyWon: progressed.userTrophyWon,
+    userGoals,
+    oppGoals,
   };
 }
 

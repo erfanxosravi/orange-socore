@@ -53,8 +53,9 @@ interface TransfersViewProps {
     targetId: string,
     offer: ContractOffer
   ) => { accepted: boolean; reasonEn: string; reasonFa: string; error?: string };
-  onLoanOut?: (playerId: string) => { toClubName?: string; error?: string };
+  onLoanOut?: (playerId: string, durationSeasons?: number) => { toClubName?: string; error?: string };
   onRecallLoan?: (loanId: string) => string | undefined;
+  onExtendLoan?: (loanId: string, extraSeasons?: number) => string | undefined;
   onExerciseBuyOption?: (loanId: string) => string | undefined;
   onSetAvailability?: (
     playerId: string,
@@ -114,6 +115,7 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   onNegotiateTransfer,
   onLoanOut,
   onRecallLoan,
+  onExtendLoan,
   onExerciseBuyOption,
   onSetAvailability,
   onToggleShortlist,
@@ -143,6 +145,8 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   const [bidFee, setBidFee] = useState<number>(10_000_000);
   const [bidWage, setBidWage] = useState<number>(40_000);
   const [bidYears, setBidYears] = useState<number>(3);
+  const [bidLoanDuration, setBidLoanDuration] = useState<number>(1);
+  const [listLoanDuration, setListLoanDuration] = useState<number>(1);
   const [bidBuyClause, setBidBuyClause] = useState<number>(0);
   const [includeBuyClause, setIncludeBuyClause] = useState<boolean>(true);
   const [exchangePlayerId, setExchangePlayerId] = useState<string>('');
@@ -167,6 +171,11 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   const userClub = career.clubs[career.userClubId];
   const harmony = useMemo(() => getClubHarmony(userClub), [userClub]);
   const loans = career.activeLoans ?? [];
+  const userActiveLoans = useMemo(
+    () => loans.filter((d) => d.fromClubId === userClub.id || d.toClubId === userClub.id),
+    [loans, userClub.id]
+  );
+  const loanHistory = career.loanHistory ?? [];
   const news = career.transferNews ?? [];
   const offers = career.transferOffers ?? [];
   const historyLog = career.transferHistoryLog ?? [];
@@ -349,6 +358,7 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
     setBidFee(item.askingPrice);
     setBidWage(Math.max(10_000, Math.round((item.player.wage * 1.1) / 1_000) * 1_000));
     setBidYears(3);
+    setBidLoanDuration(1);
     setBidBuyClause(item.buyOptionFee);
     setIncludeBuyClause(true);
     setExchangePlayerId('');
@@ -362,7 +372,8 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
         dealType: bidDealType,
         fee: bidFee,
         proposedWage: bidWage,
-        contractYears: bidDealType === 'loan' ? 1 : bidYears,
+        contractYears: bidDealType === 'loan' ? bidLoanDuration : bidYears,
+        loanDurationSeasons: bidDealType === 'loan' ? bidLoanDuration : undefined,
         buyOptionFee: bidDealType === 'loan' && includeBuyClause ? bidBuyClause : undefined,
         exchangePlayerId: bidDealType === 'permanent' && exchangePlayerId ? exchangePlayerId : undefined,
       });
@@ -387,10 +398,11 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
       const res = onNegotiateTransfer(requestTarget.marketTargetId, {
         transferFee: bidFee,
         weeklyWage: bidWage,
-        contractYears: bidDealType === 'loan' ? 1 : bidYears,
+        contractYears: bidDealType === 'loan' ? bidLoanDuration : bidYears,
         signingBonus: Math.round((bidFee * 0.05) / 50_000) * 50_000,
         releaseClause: Math.round((bidFee * 1.6) / 500_000) * 500_000,
         isLoan: bidDealType === 'loan',
+        loanDurationSeasons: bidDealType === 'loan' ? bidLoanDuration : undefined,
         buyOptionFee: bidDealType === 'loan' && includeBuyClause ? bidBuyClause : undefined,
       });
       setFeedback({
@@ -421,12 +433,16 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
 
   const handleLoanOut = (playerId: string, name: string) => {
     if (!onLoanOut) return;
-    const res = onLoanOut(playerId);
+    const res = onLoanOut(playerId, listLoanDuration);
     if (res.error) setFeedback({ type: 'err', text: res.error });
     else
       setFeedback({
         type: 'ok',
-        text: t('transfers.loanedOutFeedback', { name, club: res.toClubName ?? '' }),
+        text: t('transfers.loanedOutDurationFeedback', {
+          name,
+          club: res.toClubName ?? '',
+          seasons: listLoanDuration,
+        }),
       });
   };
 
@@ -435,6 +451,13 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
     const err = onRecallLoan(loanId);
     if (err) setFeedback({ type: 'err', text: err });
     else setFeedback({ type: 'ok', text: t('transfers.recalledFeedback') });
+  };
+
+  const handleExtendLoan = (loanId: string) => {
+    if (!onExtendLoan) return;
+    const err = onExtendLoan(loanId, 1);
+    if (err) setFeedback({ type: 'err', text: err });
+    else setFeedback({ type: 'ok', text: t('tr.loanExtendedFeedback') });
   };
 
   const handleBuyOption = (loanId: string) => {
@@ -530,7 +553,7 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
     { id: 'incoming', label: t('tr.tabIncoming'), badge: pendingIncomingCount },
     { id: 'outgoing', label: t('tr.tabOutgoing'), badge: activeOutgoingCount },
     { id: 'list', label: t('tr.tabList') },
-    { id: 'loans', label: t('tr.tabLoans'), badge: loans.length },
+    { id: 'loans', label: t('tr.tabLoans'), badge: userActiveLoans.length },
     { id: 'shortlist', label: t('tr.tabShortlist'), badge: shortlistIds.size },
     { id: 'history', label: t('tr.tabHistory') },
     { id: 'jobs', label: t('tr.tabJobs'), badge: pendingJobsCount },
@@ -778,7 +801,28 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                 </div>
               </>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-neutral-500 dark:text-neutral-400">
+                    {t('tr.loanDuration')}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2].map((yr) => (
+                      <button
+                        key={yr}
+                        type="button"
+                        onClick={() => setBidLoanDuration(yr)}
+                        className={`min-h-[34px] px-3 rounded-lg font-mono-num font-bold cursor-pointer ${
+                          bidLoanDuration === yr
+                            ? 'bg-orange-500 text-white'
+                            : 'bg-neutral-100 dark:bg-neutral-800'
+                        }`}
+                      >
+                        {t('tr.seasonsUnit', { count: yr })}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="flex items-center justify-between gap-2">
                   <label className="inline-flex items-center gap-2 font-medium cursor-pointer">
                     <input
@@ -1270,11 +1314,31 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
           </div>
 
           <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
-            <div className="px-4 py-3 font-semibold text-sm">{t('tr.transferListTitle')}</div>
+            <div className="px-4 py-3 flex items-center justify-between gap-2">
+              <span className="font-semibold text-sm">{t('tr.transferListTitle')}</span>
+              <div className="flex items-center gap-1 text-[11px]">
+                <span className="text-neutral-500 dark:text-neutral-400">{t('tr.loanDuration')}:</span>
+                {[1, 2].map((yr) => (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => setListLoanDuration(yr)}
+                    className={`min-h-[28px] px-2 rounded-lg font-mono-num font-bold cursor-pointer ${
+                      listLoanDuration === yr
+                        ? 'bg-sky-500 text-white'
+                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
+                    }`}
+                  >
+                    {yr}S
+                  </button>
+                ))}
+              </div>
+            </div>
             {filteredSquad.map((player) => {
               const squadIdx = squadIndexMap.get(player.id) ?? -1;
               const isBench = squadIdx >= 11;
               const minReached = userClub.squad.length <= 16;
+              const isLoanedIn = Boolean(player.loanInfo);
               const chem = getPlayerChemistryInfo(player);
               const avail = getPlayerAvailabilityStatus(player);
               const askPrice =
@@ -1291,68 +1355,80 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                         </span>
                         <NationalityBadge nationality={player.nationality} compact />
                         <span className="font-semibold text-sm truncate">{player.name}</span>
+                        {isLoanedIn && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
+                            {t('player.onLoanBadge')}
+                          </span>
+                        )}
                         <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
                           {player.rating} {t('setup.ovr')}
                         </span>
                       </div>
                       <div className="text-xs text-neutral-500 dark:text-neutral-400">
                         {player.role} · {t('setup.ageUnit', { age: player.age })} ·{' '}
-                        {translateChemShort(player.monthsAtClub, chem.bonus, lang)}
+                        {isLoanedIn && player.loanInfo
+                          ? t('player.onLoanDetail', {
+                              club: player.loanInfo.parentClubName,
+                              season: player.loanInfo.endSeason,
+                            })
+                          : translateChemShort(player.monthsAtClub, chem.bonus, lang)}
                       </div>
                     </div>
                   </div>
 
                   {/* Availability Selector & Asking Price */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <select
-                      aria-label={`${player.name} ${t('player.availabilityStatus')}`}
-                      value={avail}
-                      onChange={(e) => {
-                        const nextStatus = e.target.value as TransferAvailabilityStatus;
-                        const err = onSetAvailability?.(player.id, nextStatus, askPrice);
-                        if (err) setFeedback({ type: 'err', text: err });
-                      }}
-                      className="min-h-[36px] px-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs font-semibold cursor-pointer"
-                    >
-                      <option value="not-for-sale">{statusLabel('not-for-sale')}</option>
-                      <option value="available-transfer">{statusLabel('available-transfer')}</option>
-                      <option value="available-loan">{statusLabel('available-loan')}</option>
-                      <option value="listed-by-request">{statusLabel('listed-by-request')}</option>
-                      <option value="wants-to-leave">{statusLabel('wants-to-leave')}</option>
-                      <option value="unhappy">{statusLabel('unhappy')}</option>
-                    </select>
+                  {!isLoanedIn && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <select
+                        aria-label={`${player.name} ${t('player.availabilityStatus')}`}
+                        value={avail}
+                        onChange={(e) => {
+                          const nextStatus = e.target.value as TransferAvailabilityStatus;
+                          const err = onSetAvailability?.(player.id, nextStatus, askPrice);
+                          if (err) setFeedback({ type: 'err', text: err });
+                        }}
+                        className="min-h-[36px] px-2.5 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-xs font-semibold cursor-pointer"
+                      >
+                        <option value="not-for-sale">{statusLabel('not-for-sale')}</option>
+                        <option value="available-transfer">{statusLabel('available-transfer')}</option>
+                        <option value="available-loan">{statusLabel('available-loan')}</option>
+                        <option value="listed-by-request">{statusLabel('listed-by-request')}</option>
+                        <option value="wants-to-leave">{statusLabel('wants-to-leave')}</option>
+                        <option value="unhappy">{statusLabel('unhappy')}</option>
+                      </select>
 
-                    {avail !== 'not-for-sale' && (
-                      <div className="flex items-center gap-1 font-mono-num text-xs">
-                        <span className="text-neutral-500 text-[11px]">{t('tr.askingPrice')}:</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSetAvailability?.(
-                              player.id,
-                              avail,
-                              Math.max(400_000, askPrice - 500_000)
-                            )
-                          }
-                          className="min-h-[30px] min-w-[30px] rounded-lg border border-neutral-200 dark:border-neutral-700 font-bold cursor-pointer"
-                        >
-                          -
-                        </button>
-                        <span className="font-bold text-orange-600 dark:text-orange-400 ltr-nums px-1">
-                          {formatMoney(askPrice)}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onSetAvailability?.(player.id, avail, askPrice + 500_000)}
-                          className="min-h-[30px] min-w-[30px] rounded-lg border border-neutral-200 dark:border-neutral-700 font-bold cursor-pointer"
-                        >
-                          +
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                      {avail !== 'not-for-sale' && (
+                        <div className="flex items-center gap-1 font-mono-num text-xs">
+                          <span className="text-neutral-500 text-[11px]">{t('tr.askingPrice')}:</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSetAvailability?.(
+                                player.id,
+                                avail,
+                                Math.max(400_000, askPrice - 500_000)
+                              )
+                            }
+                            className="min-h-[30px] min-w-[30px] rounded-lg border border-neutral-200 dark:border-neutral-700 font-bold cursor-pointer"
+                          >
+                            -
+                          </button>
+                          <span className="font-bold text-orange-600 dark:text-orange-400 ltr-nums px-1">
+                            {formatMoney(askPrice)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onSetAvailability?.(player.id, avail, askPrice + 500_000)}
+                            className="min-h-[30px] min-w-[30px] rounded-lg border border-neutral-200 dark:border-neutral-700 font-bold cursor-pointer"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  {avail !== 'not-for-sale' && (
+                  {!isLoanedIn && avail !== 'not-for-sale' && (
                     <div className="text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center flex-wrap gap-1.5">
                       <span>{t('tr.interestedClubs')}:</span>
                       {interested.length > 0 ? (
@@ -1373,16 +1449,16 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={minReached || !isBench}
+                      disabled={minReached || !isBench || isLoanedIn}
                       onClick={() => handleLoanOut(player.id, player.name)}
                       className="min-h-[38px] px-3 rounded-xl border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 disabled:opacity-35 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
                     >
                       <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{t('transfers.loanOut')}</span>
+                      <span>{t('transfers.loanOut')} ({listLoanDuration}S)</span>
                     </button>
                     <button
                       type="button"
-                      disabled={minReached}
+                      disabled={minReached || isLoanedIn}
                       aria-label={t('transfers.sellAria', { name: player.name })}
                       onClick={() => handleSell(player.id, player.name)}
                       className="min-h-[38px] px-3 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 disabled:opacity-35 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
@@ -1398,57 +1474,185 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
         </div>
       )}
 
-      {/* TAB: ACTIVE LOANS */}
+      {/* TAB: LOAN CENTRE (ACTIVE LOANS + LOAN HISTORY) */}
       {tab === 'loans' && (
-        <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
-          <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 font-semibold text-sm">
-            {t('transfers.activeLoansTitle')}
-          </div>
-          {loans.length === 0 ? (
-            <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
-              {t('transfers.noLoans')}
+        <div className="space-y-4">
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 font-semibold text-sm">
+              <span>{t('transfers.activeLoansTitle')}</span>
+              <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400">
+                {userActiveLoans.length}
+              </span>
             </div>
-          ) : (
-            <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-              {loans.map((deal) => (
-                <div key={deal.id} className="p-3.5 flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="font-semibold text-sm truncate flex items-center gap-1.5">
-                      <NationalityBadge nationality={deal.player.nationality} compact />
-                      <span className="truncate">{deal.player.name}</span>
-                      <span className="text-xs font-mono-num text-orange-600 dark:text-orange-400 shrink-0">
-                        {deal.player.rating} {t('setup.ovr')}
-                      </span>
+            {userActiveLoans.length === 0 ? (
+              <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                {t('transfers.noLoans')}
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+                {userActiveLoans.map((deal) => {
+                  const isIncoming = deal.toClubId === userClub.id;
+                  const liveClub = career.clubs[deal.toClubId];
+                  const livePlayer =
+                    liveClub?.squad.find((p) => p.id === (deal.playerId ?? deal.player.id)) ??
+                    deal.player;
+                  const duration = deal.durationSeasons ?? deal.seasonsRemaining;
+                  const endSeason = deal.endSeason ?? deal.startedSeason + duration - 1;
+                  const statusText =
+                    deal.status === 'extended' ? t('tr.loanStatusExtended') : t('tr.loanStatusActive');
+
+                  return (
+                    <div key={deal.id} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="font-semibold text-sm truncate flex items-center gap-1.5 flex-wrap">
+                            <NationalityBadge nationality={livePlayer.nationality} compact />
+                            <span className="truncate">{livePlayer.name}</span>
+                            <span className="text-xs font-mono-num text-orange-600 dark:text-orange-400 shrink-0">
+                              {livePlayer.rating} {livePlayer.position}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-bold">
+                              {statusText}
+                            </span>
+                          </div>
+                          <div className="text-xs text-neutral-600 dark:text-neutral-300">
+                            {isIncoming
+                              ? t('transfers.loanInFrom', { club: deal.fromClubName })
+                              : t('transfers.loanOutTo', { club: deal.toClubName })}
+                          </div>
+                        </div>
+                        <span className="font-mono-num text-[11px] font-bold px-2 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 shrink-0">
+                          {t('tr.loanRemaining', { rem: deal.seasonsRemaining, total: duration })}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-[11px] text-neutral-500 dark:text-neutral-400 bg-neutral-50 dark:bg-neutral-800/50 rounded-xl p-2.5">
+                        <div>
+                          <div className="font-semibold text-neutral-700 dark:text-neutral-300">
+                            {t('tr.loanStartEnd', {
+                              startSeason: deal.startedSeason,
+                              startMd: deal.startMatchday ?? 1,
+                              endSeason,
+                            })}
+                          </div>
+                          <div>
+                            {t('tr.loanDuration')}: {t('tr.seasonsUnit', { count: duration })}
+                          </div>
+                        </div>
+                        <div className="text-end font-mono-num">
+                          <div className="font-semibold text-neutral-700 dark:text-neutral-300">
+                            {t('tr.loanStatsLine', {
+                              apps: livePlayer.appearances,
+                              goals: livePlayer.goals,
+                              assists: livePlayer.assists,
+                            })}
+                          </div>
+                          {deal.loanFee > 0 && (
+                            <div className="ltr-nums">{formatMoney(deal.loanFee)}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      {(deal.conditions || deal.conditionsFa) && (
+                        <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          <span className="font-semibold text-neutral-700 dark:text-neutral-300">
+                            {t('tr.loanConditions')}:
+                          </span>{' '}
+                          {lang === 'fa' ? deal.conditionsFa ?? deal.conditions : deal.conditions}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        {!isIncoming && (
+                          <button
+                            type="button"
+                            onClick={() => handleRecall(deal.id)}
+                            className="flex-1 min-h-[38px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold cursor-pointer"
+                          >
+                            {t('transfers.recall')}
+                          </button>
+                        )}
+                        {onExtendLoan && (
+                          <button
+                            type="button"
+                            onClick={() => handleExtendLoan(deal.id)}
+                            className="flex-1 min-h-[38px] px-3 rounded-xl border border-sky-300 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-semibold cursor-pointer"
+                          >
+                            {t('tr.loanExtendBtn')}
+                          </button>
+                        )}
+                        {isIncoming && deal.buyOptionFee && (
+                          <button
+                            type="button"
+                            disabled={userClub.budget < deal.buyOptionFee}
+                            onClick={() => handleBuyOption(deal.id)}
+                            className="flex-1 min-h-[38px] px-3 rounded-xl bg-orange-500 text-white disabled:opacity-40 text-xs font-semibold cursor-pointer ltr-nums"
+                          >
+                            {t('transfers.triggerBuy', { fee: formatMoney(deal.buyOptionFee) })}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                      {deal.direction === 'in'
-                        ? t('transfers.loanInFrom', { club: deal.fromClubName })
-                        : t('transfers.loanOutTo', { club: deal.toClubName })}
-                    </div>
-                  </div>
-                  {deal.direction === 'out' ? (
-                    <button
-                      type="button"
-                      onClick={() => handleRecall(deal.id)}
-                      className="min-h-[40px] px-3 rounded-xl border border-neutral-300 dark:border-neutral-700 text-xs font-semibold shrink-0 cursor-pointer"
-                    >
-                      {t('transfers.recall')}
-                    </button>
-                  ) : deal.buyOptionFee ? (
-                    <button
-                      type="button"
-                      disabled={userClub.budget < deal.buyOptionFee}
-                      onClick={() => handleBuyOption(deal.id)}
-                      className="min-h-[40px] px-3 rounded-xl bg-orange-500 text-white disabled:opacity-40 text-xs font-semibold shrink-0 cursor-pointer ltr-nums"
-                    >
-                      {t('transfers.triggerBuy', { fee: formatMoney(deal.buyOptionFee) })}
-                    </button>
-                  ) : null}
-                </div>
-              ))}
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 overflow-hidden">
+            <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2 font-semibold text-sm">
+              <span className="inline-flex items-center gap-1.5">
+                <History className="w-4 h-4 text-orange-500" aria-hidden="true" />
+                <span>{t('tr.loanHistoryTitle')}</span>
+              </span>
+              <span className="font-mono-num text-xs font-bold text-neutral-500">
+                {loanHistory.length}
+              </span>
             </div>
-          )}
-        </section>
+            {loanHistory.length === 0 ? (
+              <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
+                {t('tr.noLoanHistory')}
+              </div>
+            ) : (
+              <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
+                {loanHistory.map((deal) => {
+                  const statusBadge =
+                    deal.status === 'converted-permanent'
+                      ? { label: t('tr.loanStatusPermanent'), cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' }
+                      : deal.status === 'cancelled'
+                        ? { label: t('tr.loanStatusCancelled'), cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300' }
+                        : deal.status === 'extended'
+                          ? { label: t('tr.loanStatusExtended'), cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300' }
+                          : { label: t('tr.loanStatusCompleted'), cls: 'bg-neutral-500/15 text-neutral-700 dark:text-neutral-300' };
+                  return (
+                    <div key={deal.id} className="p-3.5 space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <NationalityBadge nationality={deal.player.nationality} compact />
+                          <span className="font-semibold truncate">{deal.player.name}</span>
+                          <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${statusBadge.cls}`}>
+                            {statusBadge.label}
+                          </span>
+                        </div>
+                        <span className="font-mono-num text-[10px] text-neutral-400 shrink-0">
+                          S{deal.startedSeason}→S{deal.resolvedSeason ?? deal.endSeason ?? deal.startedSeason}
+                        </span>
+                      </div>
+                      <div className="text-neutral-500 dark:text-neutral-400 truncate">
+                        {deal.fromClubName} → {deal.toClubName}
+                      </div>
+                      {(deal.resolutionNote || deal.resolutionNoteFa) && (
+                        <div className="text-[11px] text-neutral-600 dark:text-neutral-300">
+                          {lang === 'fa' ? deal.resolutionNoteFa ?? deal.resolutionNote : deal.resolutionNote}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* TAB: GLOBAL SEARCH (ALL 60 CLUBS + REQUEST ANY PLAYER) */}
@@ -1591,6 +1795,11 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                             <span dir="auto" className="font-semibold text-sm truncate">
                               {item.player.name}
                             </span>
+                            {item.player.loanInfo && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
+                                {t('player.onLoanBadge')}
+                              </span>
+                            )}
                             <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
                               {item.player.rating} {t('setup.ovr')}
                             </span>
@@ -1602,7 +1811,12 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                             </span>
                           </div>
                           <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                            {statusLabel(item.availabilityStatus)}
+                            {item.player.loanInfo
+                              ? t('player.onLoanDetail', {
+                                  club: item.player.loanInfo.parentClubName,
+                                  season: item.player.loanInfo.endSeason,
+                                })
+                              : statusLabel(item.availabilityStatus)}
                           </div>
                         </div>
 
@@ -1627,28 +1841,34 @@ export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
                         )}
                       </div>
 
-                      <div className={`grid gap-2 ${marketMatch ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                        <button
-                          type="button"
-                          onClick={() => openWorldRequestModal(item)}
-                          className="min-h-[40px] px-3 rounded-xl border border-orange-600/40 text-orange-700 dark:text-orange-300 bg-orange-50/50 dark:bg-orange-950/25 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <Handshake className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{t('tr.requestTransferBtn')}</span>
-                        </button>
-
-                        {marketMatch && (
+                      {item.player.loanInfo ? (
+                        <div className="px-3 py-2 rounded-xl bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[11px] font-medium text-center">
+                          {t('player.onLoanLocked')}
+                        </div>
+                      ) : (
+                        <div className={`grid gap-2 ${marketMatch ? 'grid-cols-2' : 'grid-cols-1'}`}>
                           <button
                             type="button"
-                            disabled={userClub.budget < marketMatch.askingPrice}
-                            onClick={() => handleInstantMarketSign(marketMatch)}
-                            className="min-h-[40px] px-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:text-neutral-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            onClick={() => openWorldRequestModal(item)}
+                            className="min-h-[40px] px-3 rounded-xl border border-orange-600/40 text-orange-700 dark:text-orange-300 bg-orange-50/50 dark:bg-orange-950/25 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                           >
-                            <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{t('transfers.sign')}</span>
+                            <Handshake className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{t('tr.requestTransferBtn')}</span>
                           </button>
-                        )}
-                      </div>
+
+                          {marketMatch && (
+                            <button
+                              type="button"
+                              disabled={userClub.budget < marketMatch.askingPrice}
+                              onClick={() => handleInstantMarketSign(marketMatch)}
+                              className="min-h-[40px] px-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:text-neutral-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{t('transfers.sign')}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

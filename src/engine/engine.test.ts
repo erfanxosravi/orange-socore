@@ -32,6 +32,7 @@ import {
   getPlayerChemistryInfo,
 } from './harmony';
 import {
+  applyManualSubstitution,
   createLiveMatch,
   simulateFullFixture,
   simulateRemainingMatch,
@@ -47,12 +48,15 @@ import { generateDoubleRoundRobin } from './schedule';
 import {
   advanceToNewSeason,
   buyMarketPlayer,
+  commitInternationalMatch,
   commitMatchday,
   computeStandings,
   computeTopScorers,
   createNewCareer,
   evaluateBoardVerdict,
+  resolvePostMatchTransition,
   sellSquadPlayer,
+  simulateUserInternationalMatch,
 } from './season';
 import {
   buildBroadcastCommentaryLine,
@@ -142,8 +146,12 @@ import {
   toggleShortlistPlayer,
 } from './transferRequests';
 import {
+  buildInternationalMatchSimContext,
+  getNextPlayableUserInternationalMatch,
+  getUpcomingUserInternationalMatches,
   INTERNATIONAL_COMPETITIONS,
   INTERNATIONAL_COMPETITION_LIST,
+  resolvePlayableInternationalClub,
 } from './internationalCompetitions';
 import {
   computeGlobalRankings,
@@ -167,8 +175,10 @@ import {
 import {
   evaluateContractOffer,
   exerciseLoanBuyOption,
+  extendLoanDeal,
   loanOutSquadPlayer,
   negotiateMarketTransfer,
+  processMatchdayLoanChecks,
   recallLoanedOutPlayer,
   simulateAiTransferActivity,
 } from './transfersEngine';
@@ -1638,7 +1648,8 @@ test('Major Update: All 10 International Competitions run full season without du
     assert.ok(career.internationalCompetitions.editions[id], `Edition ${id} initialized`);
   }
 
-  // Play all 18 matchdays of Season 1
+  // Play all 18 domestic matchdays + playable user UCL matches along the way
+  let intlPlayedCount = 0;
   for (let md = 1; md <= 18; md++) {
     const userFx = career.fixtures.find(
       (f) =>
@@ -1658,10 +1669,36 @@ test('Major Update: All 10 International Competitions run full season without du
       rng
     );
     career = commitMatchday(career, finished, rng);
+
+    // User continental matches due on/before this matchday MUST remain unplayed until user plays/sims
+    let pendingIntl = getNextPlayableUserInternationalMatch(career);
+    while (pendingIntl) {
+      assert.equal(pendingIntl.match.played, false);
+      const ctx = buildInternationalMatchSimContext(
+        pendingIntl.match,
+        pendingIntl.edition.matches,
+        career.clubs,
+        career.rivalries ?? [],
+        career.userClubId,
+        true,
+        rng
+      )!;
+      const intlLive = simulateFullFixture(
+        ctx.fixture,
+        ctx.homeClub,
+        ctx.awayClub,
+        rng,
+        ctx.simContext
+      );
+      career = commitInternationalMatch(career, pendingIntl.match.id, intlLive, rng);
+      intlPlayedCount++;
+      pendingIntl = getNextPlayableUserInternationalMatch(career);
+    }
   }
 
   assert.equal(career.seasonComplete, true);
-  assert.equal(career.manager!.stats.matchesManaged, 18);
+  assert.ok(intlPlayedCount >= 6, `User played ${intlPlayedCount} continental matches personally`);
+  assert.equal(career.manager!.stats.matchesManaged, 18 + intlPlayedCount);
 
   // Every single one of the 10 competitions must crown a champion with zero duplicate match IDs
   for (const def of INTERNATIONAL_COMPETITION_LIST) {
@@ -2258,6 +2295,375 @@ test('Formation ratings WeakMap cache, awards projection cache, and deferred car
     (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
   }
 });
+
+test('Playable European & International Competitions: zero auto-sim for user matches, 4 distinct formats, ET/Penalties knockouts, manual subs, and migration', () => {
+  const rng = makeSeededRng(5566);
+  let career = createNewCareer('premier-league', 'ars', rng);
+
+  // 1. Verify all 4 authentic formats exist across the 10 competitions
+  assert.equal(career.internationalCompetitions!.editions.ucl.format, 'league-phase');
+  assert.equal(career.internationalCompetitions!.editions.uel.format, 'league-phase');
+  assert.equal(career.internationalCompetitions!.editions.uecl.format, 'league-phase');
+  assert.equal(career.internationalCompetitions!.editions.usc.format, 'super-cup');
+  assert.equal(career.internationalCompetitions!.editions.acle.format, 'group-stage');
+  assert.equal(career.internationalCompetitions!.editions.libertadores.format, 'group-stage');
+  assert.equal(career.internationalCompetitions!.editions['concacaf-cc'].format, 'knockout-bracket');
+  assert.equal(career.internationalCompetitions!.editions.acle.groups?.length, 2);
+
+  // Non-UEFA club resolution produces full 21-man playable squads
+  const alHilal = resolvePlayableInternationalClub(
+    'afc-hilal',
+    career.clubs,
+    career.internationalCompetitions!.editions.acle.participants
+  );
+  assert.ok(alHilal && alHilal.squad.length === 21);
+
+  // 2. Commit MD 1 & MD 2 domestically: AI UCL matches simulate, user's MD 2 UCL match MUST stay unplayed
+  for (let md = 1; md <= 2; md++) {
+    const fx = career.fixtures.find(
+      (f) => f.matchday === md && (f.homeClubId === 'ars' || f.awayClubId === 'ars')
+    )!;
+    const simmed = simulateFullFixture(
+      fx,
+      career.clubs[fx.homeClubId],
+      career.clubs[fx.awayClubId],
+      rng,
+      { userClubId: 'ars' }
+    );
+    career = commitMatchday(career, simmed, rng);
+  }
+
+  const upcomingUser = getUpcomingUserInternationalMatches(career);
+  assert.ok(upcomingUser.length >= 1);
+  const firstUserIntl = upcomingUser[0];
+  assert.equal(firstUserIntl.match.scheduledMatchday, 2);
+  assert.equal(firstUserIntl.match.played, false);
+
+  const md2AiMatches = career.internationalCompetitions!.editions.ucl.matches.filter(
+    (m) => m.scheduledMatchday === 2 && m.homeClubId !== 'ars' && m.awayClubId !== 'ars'
+  );
+  assert.ok(md2AiMatches.length > 0 && md2AiMatches.every((m) => m.played));
+
+  // 3. Test live manual substitution during user's playable European match
+  const ctx = buildInternationalMatchSimContext(
+    firstUserIntl.match,
+    firstUserIntl.edition.matches,
+    career.clubs,
+    career.rivalries ?? [],
+    'ars',
+    true,
+    rng
+  )!;
+  assert.ok(ctx.simContext.competitionContext?.shortCode === 'UCL');
+
+  let liveIntl = createLiveMatch(ctx.fixture, ctx.homeClub, ctx.awayClub, { ...ctx.simContext, rng });
+  const userIsHome = ctx.homeClub.id === 'ars';
+  const outId = (userIsHome ? liveIntl.homeActiveIds : liveIntl.awayActiveIds)![10];
+  const inId = (userIsHome ? liveIntl.homeBenchIds : liveIntl.awayBenchIds)![0];
+  liveIntl = applyManualSubstitution(liveIntl, ctx.homeClub, ctx.awayClub, 'ars', outId, inId);
+  assert.equal(userIsHome ? liveIntl.homeSubsUsed : liveIntl.awaySubsUsed, 1);
+  assert.ok(liveIntl.events.some((e) => e.type === 'substitution'));
+
+  const finishedIntl = simulateRemainingMatch(liveIntl, ctx.homeClub, ctx.awayClub, rng, ctx.simContext);
+  career = commitInternationalMatch(career, firstUserIntl.match.id, finishedIntl, rng);
+
+  const playedUserUcl = career.internationalCompetitions!.editions.ucl.matches.find(
+    (m) => m.id === firstUserIntl.match.id
+  )!;
+  assert.equal(playedUserUcl.played, true);
+  assert.ok(playedUserUcl.matchReport);
+  assert.ok((career.internationalCompetitions!.editions.ucl.playerStats?.length ?? 0) > 0);
+
+  // 4. Test explicit manual simulateUserInternationalMatch on MD 4 user match
+  for (let md = 3; md <= 4; md++) {
+    const fx = career.fixtures.find(
+      (f) => f.matchday === md && (f.homeClubId === 'ars' || f.awayClubId === 'ars')
+    )!;
+    const simmed = simulateFullFixture(
+      fx,
+      career.clubs[fx.homeClubId],
+      career.clubs[fx.awayClubId],
+      rng,
+      { userClubId: 'ars' }
+    );
+    career = commitMatchday(career, simmed, rng);
+  }
+  const md4Playable = getNextPlayableUserInternationalMatch(career)!;
+  assert.equal(md4Playable.match.scheduledMatchday, 4);
+  career = simulateUserInternationalMatch(career, md4Playable.match.id, rng);
+  const md4Updated = career.internationalCompetitions!.editions.ucl.matches.find(
+    (m) => m.id === md4Playable.match.id
+  )!;
+  assert.equal(md4Updated.played, true);
+
+  // 5. Legacy save migration backfills format, groups, topAssisters, and playerStats
+  const legacySnapshot = structuredClone(career);
+  delete legacySnapshot.internationalCompetitions!.editions.acle.format;
+  delete legacySnapshot.internationalCompetitions!.editions.acle.groups;
+  delete legacySnapshot.internationalCompetitions!.editions.acle.topAssisters;
+  delete legacySnapshot.internationalCompetitions!.editions.acle.playerStats;
+  const migrated = migrateCareerState(legacySnapshot);
+  assert.equal(migrated.internationalCompetitions!.editions.acle.format, 'group-stage');
+  assert.equal(migrated.internationalCompetitions!.editions.acle.groups?.length, 2);
+  assert.ok(Array.isArray(migrated.internationalCompetitions!.editions.acle.topAssisters));
+  assert.ok(Array.isArray(migrated.internationalCompetitions!.editions.acle.playerStats));
+});
+
+test('Loan System: 1-season & multi-season loans automatically return players, preserve stats/age/contract, notify, protect, and heal saves', () => {
+  const rng = makeSeededRng(5150);
+  let career = createNewCareer('premier-league', 'ars', rng);
+
+  // 1. Loan out a bench player for 1 season
+  const loPlayer = { ...career.clubs['ars'].squad[12] };
+  const origAge = loPlayer.age;
+  const origContract = Math.max(3, loPlayer.contractYears ?? 3);
+  career.clubs['ars'].squad[12].contractYears = origContract;
+
+  const loRes = loanOutSquadPlayer(career, loPlayer.id, rng, 1);
+  assert.equal(loRes.error, undefined);
+  career = loRes.state;
+  const outDeal = loRes.deal!;
+  assert.equal(outDeal.durationSeasons, 1);
+  assert.equal(outDeal.fromClubId, 'ars');
+  assert.equal(outDeal.status, 'active');
+
+  // Player must be registered at destination club, removed from parent club, and visible in Global Search
+  assert.equal(career.clubs['ars'].squad.some((p) => p.id === loPlayer.id), false);
+  const destPlayer = career.clubs[outDeal.toClubId].squad.find((p) => p.id === loPlayer.id);
+  assert.ok(destPlayer, 'Loaned-out player must be registered in destination club squad');
+  assert.equal(destPlayer!.loanInfo?.parentClubId, 'ars');
+  assert.equal(destPlayer!.loanInfo?.loanId, outDeal.id);
+
+  const searchHit = searchAllWorldPlayers(career, { query: loPlayer.name }, 'en').find(
+    (r) => r.player.id === loPlayer.id
+  );
+  assert.ok(searchHit, 'Loaned-out player must remain searchable in Global Search');
+
+  // Loaned player must be protected from outgoing bids, AI transfers, and mid-loan retirement
+  const blockedBid = submitOutgoingTransferOffer(career, {
+    playerId: loPlayer.id,
+    dealType: 'permanent',
+    fee: 50_000_000,
+    proposedWage: 120_000,
+    contractYears: 4,
+  });
+  assert.ok(blockedBid.error, 'Active loaned player cannot be transferred via outgoing bid');
+
+  // Simulate appearances/goals during loan spell + MD 16 pre-return reminder notification
+  career.clubs[outDeal.toClubId].squad = career.clubs[outDeal.toClubId].squad.map((p) =>
+    p.id === loPlayer.id ? { ...p, appearances: 14, goals: 6, assists: 4, age: origAge } : p
+  );
+  career = processMatchdayLoanChecks({ ...career, matchday: 16 });
+  assert.ok(
+    (career.notifications ?? []).some((n) => n.category === 'loan' && n.relatedId === outDeal.id),
+    'Pre-return notification must fire near end of loan season'
+  );
+
+  // 2. Also loan IN a player for 1 season from another club via submitOutgoingTransferOffer
+  const targetClub = career.clubs['che'];
+  const inCandidate = targetClub.squad[13];
+  const inAsk = Math.max(2_000_000, inCandidate.value * 2);
+  const loanInOffer = submitOutgoingTransferOffer(career, {
+    playerId: inCandidate.id,
+    dealType: 'loan',
+    fee: inAsk,
+    proposedWage: Math.max(40_000, inCandidate.wage),
+    contractYears: 1,
+    loanDurationSeasons: 1,
+    buyOptionFee: inCandidate.value,
+  });
+  assert.equal(loanInOffer.error, undefined);
+  assert.equal(loanInOffer.offer?.status, 'accepted');
+  career = loanInOffer.state;
+  const inDeal = career.activeLoans!.find((d) => d.playerId === inCandidate.id)!;
+  assert.ok(inDeal && inDeal.fromClubId === 'che' && inDeal.toClubId === 'ars');
+  assert.ok(career.clubs['ars'].squad.some((p) => p.id === inCandidate.id));
+
+  // Guard: loaned-in player cannot be sold by user club
+  const sellLoanIn = sellSquadPlayer(career, inCandidate.id);
+  assert.ok(sellLoanIn.error, 'Loaned-in player cannot be sold');
+
+  // 3. Also start a 2-season multi-season loan
+  const multiPlayer = career.clubs['ars'].squad[11];
+  const multiRes = loanOutSquadPlayer(career, multiPlayer.id, rng, 2);
+  assert.equal(multiRes.error, undefined);
+  career = multiRes.state;
+  const multiDeal = multiRes.deal!;
+  assert.equal(multiDeal.seasonsRemaining, 2);
+  assert.equal(multiDeal.endSeason, 2);
+
+  // Advance Season 1 -> Season 2
+  const s2 = advanceToNewSeason({ ...career, seasonComplete: true, matchday: 18 }, rng);
+  assert.equal(s2.season, 2);
+
+  // 1-season loaned-out player automatically returns to 'ars' with exact +1 age, intact stats, no duplicate at toClub
+  const returnedOut = s2.clubs['ars'].squad.find((p) => p.id === loPlayer.id);
+  assert.ok(returnedOut, '1-season loaned-out player must automatically return to parent club in Season 2');
+  assert.equal(returnedOut!.age, origAge + 1, 'Returning player must age exactly +1 year (no double aging)');
+  assert.equal(returnedOut!.loanInfo, undefined, 'loanInfo must be cleared upon return');
+  assert.ok((returnedOut!.careerAppearances ?? 0) >= 14, 'Loan appearances must fold into career stats');
+  assert.ok((returnedOut!.careerGoals ?? 0) >= 6, 'Loan goals must fold into career stats');
+  assert.equal(
+    s2.clubs[outDeal.toClubId].squad.some((p) => p.id === loPlayer.id),
+    false,
+    'Returned player must be removed from loan club (zero duplicates)'
+  );
+
+  // 1-season loaned-in player returns to parent club 'che' (NOT deleted from game!)
+  assert.equal(s2.clubs['ars'].squad.some((p) => p.id === inCandidate.id), false);
+  const returnedToChe = s2.clubs['che'].squad.find((p) => p.id === inCandidate.id);
+  assert.ok(returnedToChe, '1-season loaned-in player must return to parent club che and never disappear');
+  assert.equal(returnedToChe!.loanInfo, undefined);
+
+  // Completed loans recorded in loanHistory and notifications emitted
+  assert.ok((s2.loanHistory ?? []).some((h) => h.id === outDeal.id && h.status === 'completed'));
+  assert.ok((s2.loanHistory ?? []).some((h) => h.id === inDeal.id && h.status === 'completed'));
+  assert.ok((s2.notifications ?? []).some((n) => n.category === 'loan' && n.id.includes(outDeal.id)));
+
+  // Multi-season (2-season) loan MUST stay at destination club for Season 2
+  const activeMultiS2 = s2.activeLoans!.find((d) => d.id === multiDeal.id)!;
+  assert.ok(activeMultiS2 && activeMultiS2.seasonsRemaining === 1);
+  assert.ok(
+    s2.clubs[multiDeal.toClubId].squad.some((p) => p.id === multiPlayer.id),
+    'Multi-season loan must stay registered at loan club during Season 2'
+  );
+  assert.equal(s2.clubs['ars'].squad.some((p) => p.id === multiPlayer.id), false);
+
+  // Advance Season 2 -> Season 3: multi-season loan now expires and returns automatically
+  const s3 = advanceToNewSeason({ ...s2, seasonComplete: true, matchday: 18 }, rng);
+  assert.equal(s3.season, 3);
+  assert.ok(
+    s3.clubs['ars'].squad.some((p) => p.id === multiPlayer.id),
+    'Multi-season loaned-out player must return to parent club at end of Season 2'
+  );
+  assert.equal(s3.clubs[multiDeal.toClubId].squad.some((p) => p.id === multiPlayer.id), false);
+  assert.ok((s3.loanHistory ?? []).some((h) => h.id === multiDeal.id && h.status === 'completed'));
+
+  // 4. Test extendLoanDeal & broken-save healing via migrateCareerState
+  const extPlayer = s3.clubs['ars'].squad[12];
+  const extLoanStart = loanOutSquadPlayer(s3, extPlayer.id, rng, 1);
+  assert.equal(extLoanStart.error, undefined);
+  const extRes = extendLoanDeal(extLoanStart.state, extLoanStart.deal!.id, 1);
+  assert.equal(extRes.error, undefined);
+  assert.equal(extRes.deal!.seasonsRemaining, 2);
+  assert.equal(extRes.deal!.status, 'extended');
+
+  // Legacy broken save missing destination registration heals on migrateCareerState()
+  const brokenSave = structuredClone(extRes.state);
+  const brokenToId = extLoanStart.deal!.toClubId;
+  brokenSave.clubs[brokenToId].squad = brokenSave.clubs[brokenToId].squad.filter(
+    (p) => p.id !== extPlayer.id
+  );
+  const healed = migrateCareerState(brokenSave);
+  assert.ok(
+    healed.clubs[brokenToId].squad.some((p) => p.id === extPlayer.id && p.loanInfo),
+    'migrateCareerState must repair missing loaned player registration at loan club'
+  );
+});
+
+test('35. Post-match transition never auto-navigates to league or competition tables after non-domestic matches', () => {
+  let state = createNewCareer('premier-league', 'ars', makeSeededRng(420));
+  const intl = state.internationalCompetitions!;
+  const ucl = intl.editions.ucl;
+  const userMatch = ucl.matches.find(
+    (m) =>
+      !m.played &&
+      (m.homeClubId === state.userClubId || m.awayClubId === state.userClubId)
+  )!;
+  assert.ok(userMatch, 'User must have a playable UCL match');
+
+  // Advance domestic matchday so the international match is scheduled/ready
+  state = { ...state, matchday: Math.max(state.matchday, userMatch.scheduledMatchday) };
+  const built = buildInternationalMatchSimContext(
+    userMatch,
+    ucl.matches,
+    state.clubs,
+    state.rivalries ?? [],
+    state.userClubId,
+    true,
+    makeSeededRng(421)
+  )!;
+  assert.ok(built);
+
+  const liveResult = simulateFullFixture(
+    built.fixture,
+    built.homeClub,
+    built.awayClub,
+    makeSeededRng(422),
+    built.simContext
+  );
+
+  // Mid-season international match returns directly to dashboard flow (no league/international redirect)
+  const intlResolution = resolvePostMatchTransition(
+    state,
+    { kind: 'international', matchId: userMatch.id },
+    liveResult,
+    makeSeededRng(423)
+  );
+  assert.equal(intlResolution.nextTab, 'dashboard');
+  assert.equal(intlResolution.openSeasonEnd, false);
+  const committedMatch = intlResolution.state.internationalCompetitions!.editions.ucl.matches.find(
+    (m) => m.id === userMatch.id
+  )!;
+  assert.equal(committedMatch.played, true);
+  assert.equal(committedMatch.homeGoals, liveResult.homeGoals);
+  assert.equal(committedMatch.awayGoals, liveResult.awayGoals);
+
+  // Domestic match resolution uses the exact same normal post-match dashboard transition
+  const domFx = state.fixtures.find(
+    (f) =>
+      !f.played &&
+      f.matchday === state.matchday &&
+      (f.homeClubId === state.userClubId || f.awayClubId === state.userClubId)
+  )!;
+  const domResult = simulateFullFixture(
+    domFx,
+    state.clubs[domFx.homeClubId],
+    state.clubs[domFx.awayClubId],
+    makeSeededRng(424),
+    { userClubId: state.userClubId }
+  );
+  const domResolution = resolvePostMatchTransition(
+    state,
+    { kind: 'domestic' },
+    domResult,
+    makeSeededRng(425)
+  );
+  assert.equal(domResolution.nextTab, 'dashboard');
+  assert.equal(domResolution.openSeasonEnd, false);
+});
+
+test('36. Live match state remains bounded and produces clean shootout & referee data without corrupt arrays', () => {
+  const career = createNewCareer('premier-league', 'ars', makeSeededRng(501));
+  const fx = career.fixtures[0];
+  const home = career.clubs[fx.homeClubId];
+  const away = career.clubs[fx.awayClubId];
+
+  const live = createLiveMatch(fx, home, away, {
+    userClubId: career.userClubId,
+    mustHaveWinner: true,
+  });
+  const finished = simulateRemainingMatch(live, home, away, makeSeededRng(502), {
+    userClubId: career.userClubId,
+    mustHaveWinner: true,
+  });
+
+  assert.equal(finished.finished, true);
+  assert.ok(finished.minute >= 90);
+  assert.ok(finished.events.length > 0);
+  assert.ok(Number.isFinite(finished.homePossession));
+  assert.ok(Number.isFinite(finished.homeXG) && Number.isFinite(finished.awayXG));
+  assert.ok(finished.refereeReport, 'Finished match must include referee report');
+  if (finished.homeGoals === finished.awayGoals) {
+    assert.ok(
+      finished.penaltyShootout && finished.penaltyShootout.length >= 2 && finished.penaltiesWinnerId,
+      'Must-have-winner knockout ties ending level must resolve via penalty shootout'
+    );
+  }
+});
+
+
+
 
 
 

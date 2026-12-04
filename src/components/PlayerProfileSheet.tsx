@@ -113,9 +113,20 @@ export const PlayerProfileSheet: React.FC<PlayerProfileSheetProps> = ({
 
         {/* Availability Status & Follow Toggle */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
-            {t('player.availabilityStatus')}: {availLabel}
-          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {enriched.loanInfo ? (
+              <span className="px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[11px] font-semibold">
+                {t('player.onLoanDetail', {
+                  club: enriched.loanInfo.parentClubName,
+                  season: enriched.loanInfo.endSeason,
+                })}
+              </span>
+            ) : (
+              <span className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-[11px] font-semibold text-neutral-700 dark:text-neutral-300">
+                {t('player.availabilityStatus')}: {availLabel}
+              </span>
+            )}
+          </div>
           {onToggleShortlist && (
             <button
               type="button"

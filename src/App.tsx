@@ -53,6 +53,10 @@ import { inductPlayerToHallOfFame, retireShirtNumber } from './engine/hallOfFame
 import { translate, translateLeagueName, type TranslationKey } from './engine/i18n';
 import { setPlayerRehabPlan, setTeamCaptain } from './engine/injuriesAndMorale';
 import {
+  buildInternationalMatchSimContext,
+  getNextPlayableUserInternationalMatch,
+} from './engine/internationalCompetitions';
+import {
   acceptManagerJobOffer,
   extendManagerContract,
   negotiateManagerJobOffer,
@@ -64,11 +68,12 @@ import {
   advanceToNewSeason,
   applySquadManagementPreferences,
   buyMarketPlayer,
-  commitMatchday,
   computeStandings,
   createNewCareer,
   markNotificationsRead,
+  resolvePostMatchTransition,
   sellSquadPlayer,
+  simulateUserInternationalMatch,
 } from './engine/season';
 import {
   clearSavedCareer,
@@ -100,6 +105,7 @@ import {
 } from './engine/transferRequests';
 import {
   exerciseLoanBuyOption,
+  extendLoanDeal,
   loanOutSquadPlayer,
   negotiateMarketTransfer,
   recallLoanedOutPlayer,
@@ -132,6 +138,10 @@ import type {
   TrainingIntensity,
   TransferAvailabilityStatus,
 } from './engine/types';
+
+type ActiveLiveMatchTarget =
+  | { kind: 'domestic' }
+  | { kind: 'international'; matchId: string };
 
 const NAV_ITEMS: { id: NavTab; labelKey: TranslationKey; icon: React.FC<{ className?: string }> }[] = [
   { id: 'dashboard', labelKey: 'nav.home', icon: Home },
@@ -194,6 +204,9 @@ export default function App() {
   const [leagueSubTab, setLeagueSubTab] = useState<LeagueSubTab>('table');
   const [leagueResetTick, setLeagueResetTick] = useState<number>(0);
   const [inLiveMatch, setInLiveMatch] = useState<boolean>(false);
+  const [liveMatchTarget, setLiveMatchTarget] = useState<ActiveLiveMatchTarget>({
+    kind: 'domestic',
+  });
   const [showSeasonEnd, setShowSeasonEnd] = useState<boolean>(false);
 
   // Sync Tailwind dark class on <html> and browser theme-color meta
@@ -384,17 +397,33 @@ export default function App() {
     });
   };
 
+  const handlePlayDomesticMatch = () => {
+    setShowSeasonEnd(false);
+    setLiveMatchTarget({ kind: 'domestic' });
+    setInLiveMatch(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handlePlayInternationalMatch = (matchId: string) => {
+    setShowSeasonEnd(false);
+    setLiveMatchTarget({ kind: 'international', matchId });
+    setInLiveMatch(true);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
+  const handleSimulateInternationalMatch = (matchId: string) => {
+    setCareer((prev) => (prev ? simulateUserInternationalMatch(prev, matchId) : prev));
+  };
+
   const handleFinishMatchday = (result: LiveMatchState) => {
-    setCareer((prev) => {
-      if (!prev) return prev;
-      const updated = commitMatchday(prev, result);
-      if (updated.seasonComplete) {
-        setShowSeasonEnd(true);
-      }
-      return updated;
-    });
+    if (!career) return;
+    const resolution = resolvePostMatchTransition(career, liveMatchTarget, result);
+    setCareer(resolution.state);
+    setLiveMatchTarget({ kind: 'domestic' });
     setInLiveMatch(false);
-    setActiveTab('dashboard');
+    setShowSeasonEnd(resolution.openSeasonEnd);
+    setActiveTab(resolution.nextTab);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const handleBuyPlayer = (targetId: string): string | undefined => {
@@ -436,9 +465,12 @@ export default function App() {
     };
   };
 
-  const handleLoanOut = (playerId: string): { toClubName?: string; error?: string } => {
+  const handleLoanOut = (
+    playerId: string,
+    durationSeasons = 1
+  ): { toClubName?: string; error?: string } => {
     if (!career) return { error: 'No active career.' };
-    const res = loanOutSquadPlayer(career, playerId);
+    const res = loanOutSquadPlayer(career, playerId, Math.random, durationSeasons);
     if (!res.error) setCareer(res.state);
     return { toClubName: res.deal?.toClubName, error: res.error };
   };
@@ -446,6 +478,13 @@ export default function App() {
   const handleRecallLoan = (loanId: string): string | undefined => {
     if (!career) return 'No active career.';
     const res = recallLoanedOutPlayer(career, loanId);
+    if (!res.error) setCareer(res.state);
+    return res.error;
+  };
+
+  const handleExtendLoan = (loanId: string, extraSeasons = 1): string | undefined => {
+    if (!career) return 'No active career.';
+    const res = extendLoanDeal(career, loanId, extraSeasons);
     if (!res.error) setCareer(res.state);
     return res.error;
   };
@@ -788,7 +827,27 @@ export default function App() {
   const nextMatchRivalry = nextFixture
     ? findRivalry(career.rivalries ?? [], nextFixture.homeClubId, nextFixture.awayClubId)
     : null;
+  const nextPlayableIntlMatch = getNextPlayableUserInternationalMatch(career);
   const userChemBoost = career.dressingRoom?.chemistryBoost ?? 0;
+
+  // Build active LiveMatchView props (domestic OR continental)
+  let intlMatchProps: ReturnType<typeof buildInternationalMatchSimContext> = null;
+  if (inLiveMatch && liveMatchTarget.kind === 'international' && career.internationalCompetitions) {
+    for (const ed of Object.values(career.internationalCompetitions.editions)) {
+      const m = ed.matches.find((item) => item.id === liveMatchTarget.matchId);
+      if (m) {
+        intlMatchProps = buildInternationalMatchSimContext(
+          m,
+          ed.matches,
+          career.clubs,
+          career.rivalries ?? [],
+          userClub.id,
+          career.autoSubMinorInjuries ?? true
+        );
+        break;
+      }
+    }
+  }
 
   return (
     <LanguageProvider lang={language} onChangeLang={handleChangeLanguage}>
@@ -812,8 +871,24 @@ export default function App() {
               <div className="shrink-0">
                 {inLiveMatch ? (
                   <span className="text-xs font-mono-num font-semibold text-orange-600 dark:text-orange-400 whitespace-nowrap">
-                    {translate(language, 'topbar.mdLive', { md: career.matchday })}
+                    {liveMatchTarget.kind === 'international' && intlMatchProps?.simContext.competitionContext
+                      ? intlMatchProps.simContext.competitionContext.shortCode
+                      : translate(language, 'topbar.mdLive', { md: career.matchday })}
                   </span>
+                ) : nextPlayableIntlMatch ? (
+                  <button
+                    type="button"
+                    onClick={() => handlePlayInternationalMatch(nextPlayableIntlMatch.match.id)}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
+                    style={{ backgroundColor: nextPlayableIntlMatch.def.accentColor }}
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>
+                      {translate(language, 'topbar.playIntl', {
+                        comp: nextPlayableIntlMatch.def.shortCode,
+                      })}
+                    </span>
+                  </button>
                 ) : career.seasonComplete ? (
                   <button
                     type="button"
@@ -826,10 +901,7 @@ export default function App() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowSeasonEnd(false);
-                      setInLiveMatch(true);
-                    }}
+                    onClick={handlePlayDomesticMatch}
                     className="min-h-[40px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 active:scale-[0.97] text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-transform"
                   >
                     <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
@@ -843,8 +915,33 @@ export default function App() {
           {/* Main Content */}
           <main className="px-3.5 pt-4 flex-1">
             <Suspense fallback={<TabSuspenseFallback />}>
-              {inLiveMatch && nextFixture ? (
+              {inLiveMatch && liveMatchTarget.kind === 'international' && intlMatchProps ? (
                 <LiveMatchView
+                  key={`intl-${liveMatchTarget.matchId}`}
+                  fixture={intlMatchProps.fixture}
+                  homeClub={intlMatchProps.homeClub}
+                  awayClub={intlMatchProps.awayClub}
+                  userClubId={userClub.id}
+                  standings={currentStandings}
+                  rivalry={intlMatchProps.rivalry}
+                  homeChemistryBoost={
+                    intlMatchProps.homeClub.id === userClub.id ? userChemBoost : 0
+                  }
+                  awayChemistryBoost={
+                    intlMatchProps.awayClub.id === userClub.id ? userChemBoost : 0
+                  }
+                  autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
+                  mustHaveWinner={intlMatchProps.simContext.mustHaveWinner}
+                  aggregateHomeBase={intlMatchProps.simContext.aggregateHomeBase}
+                  aggregateAwayBase={intlMatchProps.simContext.aggregateAwayBase}
+                  competitionContext={intlMatchProps.simContext.competitionContext}
+                  audioSettings={audioSettings}
+                  maxCommentaryRows={perfBudget.maxLiveCommentaryRows}
+                  onFinishMatchday={handleFinishMatchday}
+                />
+              ) : inLiveMatch && nextFixture ? (
+                <LiveMatchView
+                  key={`dom-${nextFixture.id}`}
                   fixture={nextFixture}
                   homeClub={career.clubs[nextFixture.homeClubId]}
                   awayClub={career.clubs[nextFixture.awayClubId]}
@@ -864,12 +961,14 @@ export default function App() {
                   onStartNewSeason={handleStartNewSeason}
                   onBackToDashboard={() => handleNavigate('league', 'table')}
                   onOpenAwards={() => handleNavigate('league', 'awards')}
+                  onPlayPendingIntl={handlePlayInternationalMatch}
                 />
               ) : activeTab === 'dashboard' ? (
                 <DashboardView
                   career={career}
                   onNavigate={handleNavigate}
-                  onPlayNextMatch={() => setInLiveMatch(true)}
+                  onPlayNextMatch={handlePlayDomesticMatch}
+                  onPlayInternationalMatch={handlePlayInternationalMatch}
                   onOpenSeasonEnd={() => setShowSeasonEnd(true)}
                 />
               ) : activeTab === 'tactics' ? (
@@ -895,6 +994,9 @@ export default function App() {
                   subTab={leagueSubTab}
                   resetSignal={leagueResetTick}
                   onChangeSubTab={setLeagueSubTab}
+                  onPlayIntlMatch={handlePlayInternationalMatch}
+                  onSimulateIntlMatch={handleSimulateInternationalMatch}
+                  onPrepareSquad={() => handleNavigate('tactics')}
                 />
               ) : activeTab === 'transfers' ? (
                 <TransfersView
@@ -906,6 +1008,7 @@ export default function App() {
                   onNegotiateTransfer={handleNegotiateTransfer}
                   onLoanOut={handleLoanOut}
                   onRecallLoan={handleRecallLoan}
+                  onExtendLoan={handleExtendLoan}
                   onExerciseBuyOption={handleExerciseBuyOption}
                   onSetAvailability={handleSetAvailability}
                   onToggleShortlist={handleToggleShortlist}

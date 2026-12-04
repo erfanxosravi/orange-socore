@@ -4,7 +4,10 @@ import { GLOBAL_AWARDS } from '../engine/awardsEngine';
 import { createInitialClubManagement } from '../engine/clubOps';
 import { getClubsForLeague, getLeagueDef } from '../engine/data';
 import { formatRankOrdinal, translateLeagueName, translateObjective } from '../engine/i18n';
-import { INTERNATIONAL_COMPETITIONS } from '../engine/internationalCompetitions';
+import {
+  getNextPlayableUserInternationalMatch,
+  INTERNATIONAL_COMPETITIONS,
+} from '../engine/internationalCompetitions';
 import { ensureManagerProfile, getManagerFullName } from '../engine/managerEngine';
 import {
   computeStandings,
@@ -22,6 +25,7 @@ interface SeasonEndViewProps {
   onStartNewSeason: () => void;
   onBackToDashboard: () => void;
   onOpenAwards?: () => void;
+  onPlayPendingIntl?: (matchId: string) => void;
 }
 
 export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
@@ -29,6 +33,7 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
   onStartNewSeason,
   onBackToDashboard,
   onOpenAwards,
+  onPlayPendingIntl,
 }) => {
   const { lang, isRtl, t } = useLanguage();
   const userClub = career.clubs[career.userClubId];
@@ -65,6 +70,10 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
   );
   const uclEdition = career.internationalCompetitions?.editions.ucl;
   const acleEdition = career.internationalCompetitions?.editions.acle;
+  const pendingIntl = getNextPlayableUserInternationalMatch(career);
+  const userLoans = (career.activeLoans ?? []).filter(
+    (d) => d.fromClubId === userClub.id || d.toClubId === userClub.id
+  );
 
   return (
     <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-5">
@@ -235,6 +244,48 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
         </div>
       )}
 
+      {/* End-of-Season Loans Overview */}
+      {userLoans.length > 0 && (
+        <div className="p-3.5 rounded-2xl border border-sky-500/30 bg-sky-500/5 space-y-2.5">
+          <div className="flex items-center gap-2 font-semibold text-sm">
+            <Clock className="w-4 h-4 text-sky-500 shrink-0" aria-hidden="true" />
+            <span>{t('seasonEnd.loansTitle')}</span>
+          </div>
+          <div className="space-y-2">
+            {userLoans.map((deal) => {
+              const isOut = deal.fromClubId === userClub.id;
+              const expiringNow = deal.seasonsRemaining <= 1;
+              return (
+                <div key={deal.id} className="text-xs flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">
+                      {deal.player.name}{' '}
+                      <span className="text-neutral-500 font-normal">
+                        ({isOut ? deal.toClubName : deal.fromClubName})
+                      </span>
+                    </div>
+                    <div
+                      className={
+                        expiringNow
+                          ? 'text-sky-700 dark:text-sky-300 font-medium'
+                          : 'text-neutral-500 dark:text-neutral-400'
+                      }
+                    >
+                      {expiringNow
+                        ? t('seasonEnd.loansResolving', { season: career.season })
+                        : t('seasonEnd.loansContinuing')}
+                    </div>
+                  </div>
+                  <span className="font-mono-num text-[11px] font-bold shrink-0 px-2 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                    {isOut ? t('transfers.loanOutTo', { club: deal.toClubName }) : t('transfers.loanInFrom', { club: deal.fromClubName })}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Annual Global Awards Ceremony & International Champions */}
       {(headlineAwards.length > 0 || uclEdition?.championName) && (
         <div className="p-3.5 rounded-2xl border border-orange-500/35 bg-orange-500/5 space-y-3">
@@ -304,6 +355,24 @@ export const SeasonEndView: React.FC<SeasonEndViewProps> = ({
 
       {/* Actions */}
       <div className="space-y-2.5 pt-1">
+        {pendingIntl && onPlayPendingIntl && (
+          <div className="p-3 rounded-xl border border-amber-400/70 bg-amber-50 dark:bg-amber-950/35 space-y-2">
+            <p className="text-xs font-semibold text-amber-800 dark:text-amber-200">
+              {t('seasonEnd.pendingFinalWarning', { season: career.season })}
+            </p>
+            <button
+              type="button"
+              onClick={() => onPlayPendingIntl(pendingIntl.match.id)}
+              className="w-full h-11 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              style={{ backgroundColor: pendingIntl.def.accentColor }}
+            >
+              <Globe className="w-4 h-4" aria-hidden="true" />
+              <span>
+                {t('seasonEnd.playPendingFinal')} ({pendingIntl.def.shortCode})
+              </span>
+            </button>
+          </div>
+        )}
         <button
           type="button"
           onClick={onStartNewSeason}

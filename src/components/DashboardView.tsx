@@ -29,7 +29,11 @@ import {
   translateMentality,
   translateObjective,
 } from '../engine/i18n';
-import { INTERNATIONAL_COMPETITIONS } from '../engine/internationalCompetitions';
+import {
+  getNextPlayableUserInternationalMatch,
+  getUpcomingUserInternationalMatches,
+  INTERNATIONAL_COMPETITIONS,
+} from '../engine/internationalCompetitions';
 import {
   buildManagerPressHeadline,
   ensureManagerProfile,
@@ -50,6 +54,7 @@ interface DashboardViewProps {
   career: CareerState;
   onNavigate: (tab: NavTab, leagueSub?: LeagueSubTab) => void;
   onPlayNextMatch: () => void;
+  onPlayInternationalMatch?: (matchId: string) => void;
   onOpenSeasonEnd: () => void;
 }
 
@@ -57,6 +62,7 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
   career,
   onNavigate,
   onPlayNextMatch,
+  onPlayInternationalMatch,
   onOpenSeasonEnd,
 }) => {
   const { lang, isRtl, t } = useLanguage();
@@ -148,6 +154,14 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
     .map((id) => career.internationalCompetitions?.editions[id])
     .find((ed) => ed?.userParticipating);
   const userEuroDef = userEuroEdition ? INTERNATIONAL_COMPETITIONS[userEuroEdition.competitionId] : null;
+  const nextPlayableIntl = useMemo(
+    () => getNextPlayableUserInternationalMatch(career),
+    [career]
+  );
+  const nextScheduledIntl = useMemo(
+    () => getUpcomingUserInternationalMatches(career)[0] ?? null,
+    [career]
+  );
   const latestAwardNews = career.globalAwards?.news?.[0] ?? null;
   const unreadAlerts = useMemo(
     () => (career.notifications ?? []).filter((n) => !n.read),
@@ -216,6 +230,104 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
                 <ArrowEnd className="w-3.5 h-3.5 text-orange-500 shrink-0" aria-hidden="true" />
               </button>
             ))}
+          </div>
+        </section>
+      )}
+
+      {/* Continental Matchday Spotlight (when user has a playable European / International tie) */}
+      {nextPlayableIntl && onPlayInternationalMatch && (
+        <section
+          className="border-2 rounded-2xl bg-white dark:bg-neutral-900 p-4 space-y-3"
+          style={{ borderColor: nextPlayableIntl.def.accentColor }}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-orange-600 dark:text-orange-400">
+              <Globe className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('dash.intlMatchdayTag')}</span>
+            </span>
+            <span
+              className="px-2 py-0.5 rounded-md text-[10px] font-bold text-white shrink-0"
+              style={{ backgroundColor: nextPlayableIntl.def.accentColor }}
+            >
+              {lang === 'fa' ? nextPlayableIntl.def.nameFa : nextPlayableIntl.def.nameEn}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 py-1" dir="ltr">
+            <div className="flex flex-col items-center text-center min-w-0 gap-1">
+              <ClubCrest
+                shortName={nextPlayableIntl.match.homeShortName}
+                primaryColor={nextPlayableIntl.match.homeColor}
+                secondaryColor="#ffffff"
+                size="md"
+              />
+              <span className="text-xs font-bold truncate max-w-full">
+                {nextPlayableIntl.match.homeClubName}
+              </span>
+            </div>
+            <div className="flex flex-col items-center gap-0.5">
+              <span className="text-[10px] font-bold uppercase text-orange-600 dark:text-orange-400">
+                {nextPlayableIntl.match.stage === 'final'
+                  ? t('intl.stageFinal')
+                  : nextPlayableIntl.match.stage === 'super-cup'
+                    ? t('intl.stageSuperCup')
+                    : nextPlayableIntl.match.stage === 'semi-finals'
+                      ? `${t('intl.stageSF')} L${nextPlayableIntl.match.leg ?? 1}`
+                      : nextPlayableIntl.match.stage === 'quarter-finals'
+                        ? `${t('intl.stageQF')} L${nextPlayableIntl.match.leg ?? 1}`
+                        : `MD ${nextPlayableIntl.match.scheduledMatchday}`}
+              </span>
+              <span className="font-display text-sm font-extrabold text-neutral-400">
+                {t('dash.vs')}
+              </span>
+            </div>
+            <div className="flex flex-col items-center text-center min-w-0 gap-1">
+              <ClubCrest
+                shortName={nextPlayableIntl.match.awayShortName}
+                primaryColor={nextPlayableIntl.match.awayColor}
+                secondaryColor="#ffffff"
+                size="md"
+              />
+              <span className="text-xs font-bold truncate max-w-full">
+                {nextPlayableIntl.match.awayClubName}
+              </span>
+            </div>
+          </div>
+
+          {career.seasonComplete && (
+            <p className="text-[11px] text-center font-medium text-amber-700 dark:text-amber-300">
+              {t('dash.finalPendingNote', { season: career.season })}
+            </p>
+          )}
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => onPlayInternationalMatch(nextPlayableIntl.match.id)}
+              className="w-full h-11 rounded-xl text-white text-sm font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.98] transition-transform cursor-pointer"
+              style={{ backgroundColor: nextPlayableIntl.def.accentColor }}
+            >
+              <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+              <span>
+                {t('dash.playIntlMatch', { comp: nextPlayableIntl.def.shortCode })}
+              </span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('tactics')}
+                className="h-10 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/80 text-xs font-semibold cursor-pointer"
+              >
+                {t('intl.prepSquad')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('league', 'international')}
+                className="h-10 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800/80 text-xs font-semibold cursor-pointer"
+              >
+                {t('dash.openComp')}
+              </button>
+            </div>
           </div>
         </section>
       )}
@@ -448,10 +560,12 @@ const DashboardViewInner: React.FC<DashboardViewProps> = ({
               : t('dash.view10Cups')}
           </div>
           <div className="text-[11px] text-orange-600 dark:text-orange-400 truncate">
-            {userEuroEdition
-              ? (lang === 'fa' ? userEuroEdition.userStatusFa : userEuroEdition.userStatus) ??
-                t('dash.globalCupsHint')
-              : t('dash.globalCupsHint')}
+            {nextScheduledIntl
+              ? `${nextScheduledIntl.def.shortCode} · MD ${nextScheduledIntl.match.scheduledMatchday}`
+              : userEuroEdition
+                ? (lang === 'fa' ? userEuroEdition.userStatusFa : userEuroEdition.userStatus) ??
+                  t('dash.globalCupsHint')
+                : t('dash.globalCupsHint')}
           </div>
         </button>
 

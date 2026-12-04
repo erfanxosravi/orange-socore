@@ -4,6 +4,7 @@ import { autoPickLineup } from './formations';
 import { assignAvailableShirtNumber } from './hallOfFame';
 import { applyDepartureMoraleImpact, buildDressingRoom, ensurePlayerCondition } from './injuriesAndMorale';
 import { getCountryName } from './nationality';
+import { buildLoanAgreement } from './transfersEngine';
 import type {
   AppLanguage,
   CareerState,
@@ -337,6 +338,7 @@ function finalizePermanentOrLoanTransfer(
   if (!sourcePlayer) return state;
 
   let nextLoans = [...(state.activeLoans ?? [])];
+  const nextNotifications = [...(state.notifications ?? [])];
   const financesToAdd: FinanceRecord[] = [];
   let nextMarket = [...state.transferMarket];
   let nextFans = state.fans;
@@ -419,26 +421,27 @@ function finalizePermanentOrLoanTransfer(
   } else {
     // Loan deal
     if (buyerClub) {
-      const assignedNo = assignAvailableShirtNumber(
-        buyerClub.squad.map((p) => p.shirtNumber),
-        retiredNumsBuyer,
-        sourcePlayer.position
-      );
-      const loanedIn: Player = ensurePlayerCondition({
-        ...sourcePlayer,
-        wage: offer.proposedWage || sourcePlayer.wage,
-        contractYears: 1,
-        monthsAtClub: 0,
-        shirtNumber: assignedNo,
-        morale: 83,
-        transferRequested: false,
-        availabilityStatus: 'not-for-sale',
-        askingPrice: undefined,
+      const duration = Math.max(1, Math.min(3, offer.contractYears || 1));
+      const md = Math.min(18, state.matchday);
+      const built = buildLoanAgreement({
+        player: sourcePlayer,
+        fromClubId: offer.fromClubId,
+        fromClubName: offer.fromClubName,
+        toClub: buyerClub,
+        userClubId: userClub.id,
+        season: state.season,
+        matchday: md,
+        durationSeasons: duration,
+        loanFee: offer.fee,
+        buyOptionFee: offer.buyOptionFee,
+        weeklyWage: offer.proposedWage || sourcePlayer.wage,
+        retiredNumbers: retiredNumsBuyer,
       });
+
       nextClubs[buyerClub.id] = {
         ...buyerClub,
         budget: buyerClub.budget - offer.fee,
-        squad: [...buyerClub.squad, loanedIn],
+        squad: [...buyerClub.squad.filter((p) => p.id !== sourcePlayer.id), built.loanedPlayer],
       };
 
       if (sellerClub) {
@@ -451,21 +454,29 @@ function finalizePermanentOrLoanTransfer(
         };
       }
 
+      nextLoans = [built.deal, ...nextLoans];
       if (offer.toClubId === userClub.id || offer.fromClubId === userClub.id) {
-        const deal: LoanDeal = {
-          id: `loan-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          player: loanedIn,
-          fromClubId: offer.fromClubId,
-          fromClubName: offer.fromClubName,
-          toClubId: offer.toClubId,
-          toClubName: offer.toClubName,
-          direction: isUserBuying ? 'in' : 'out',
-          seasonsRemaining: 1,
-          buyOptionFee: offer.buyOptionFee,
-          loanFee: offer.fee,
-          startedSeason: state.season,
-        };
-        nextLoans = [deal, ...nextLoans];
+        nextNotifications.unshift({
+          id: `notif-loan-deal-${built.deal.id}`,
+          category: 'loan',
+          title: isUserBuying
+            ? `Loaned In: ${sourcePlayer.name}`
+            : `Loaned Out: ${sourcePlayer.name}`,
+          titleFa: isUserBuying
+            ? `جذب قرضی: ${sourcePlayer.name}`
+            : `ارسال قرضی: ${sourcePlayer.name}`,
+          body: isUserBuying
+            ? `${sourcePlayer.name} joined ${buyerClub.name} on a ${duration}-season loan from ${offer.fromClubName}.`
+            : `${sourcePlayer.name} moved on a ${duration}-season loan to ${buyerClub.name} and will return at the end of Season ${built.deal.endSeason}.`,
+          bodyFa: isUserBuying
+            ? `${sourcePlayer.name} به صورت قرضی (${duration} فصل) از ${offer.fromClubName} به ${buyerClub.name} پیوست.`
+            : `${sourcePlayer.name} به صورت قرضی (${duration} فصل) به ${buyerClub.name} رفت و پایان فصل ${built.deal.endSeason} بازمی‌گردد.`,
+          season: state.season,
+          matchday: md,
+          read: false,
+          actionTab: 'transfers',
+          relatedId: built.deal.id,
+        });
       }
     }
   }
@@ -545,6 +556,7 @@ function finalizePermanentOrLoanTransfer(
       ? buildDressingRoom(updatedUserClub, state.dressingRoom)
       : state.dressingRoom,
     playerTransferRequests: resolvedRequests,
+    notifications: nextNotifications.slice(0, 50),
   };
 }
 
@@ -554,6 +566,7 @@ export interface SubmitOutgoingOfferParams {
   fee: number;
   proposedWage: number;
   contractYears: number;
+  loanDurationSeasons?: number;
   buyOptionFee?: number;
   exchangePlayerId?: string;
 }
@@ -583,6 +596,12 @@ export function submitOutgoingTransferOffer(
   if (!found.player) return { state, error: 'Target player not found.' };
   if (found.club?.id === userClub.id) {
     return { state, error: 'You cannot bid for your own squad player.' };
+  }
+  if (
+    found.player.loanInfo ||
+    (state.activeLoans ?? []).some((l) => (l.playerId ?? l.player.id) === found.player!.id)
+  ) {
+    return { state, error: 'This player is currently on an active loan and cannot be transferred.' };
   }
 
   const exchangePlayer = params.exchangePlayerId
@@ -705,7 +724,10 @@ export function submitOutgoingTransferOffer(
     toClubName: userClub.name,
     fee: params.fee,
     proposedWage: params.proposedWage,
-    contractYears: params.contractYears,
+    contractYears:
+      params.dealType === 'loan'
+        ? Math.max(1, Math.min(3, (params.loanDurationSeasons ?? params.contractYears) || 1))
+        : params.contractYears,
     buyOptionFee: params.buyOptionFee,
     exchangePlayerId: exchangePlayer?.id,
     exchangePlayerName: exchangePlayer?.name,
@@ -1256,6 +1278,7 @@ export function processMatchdayTransferRequestsAndOffers(
 
     for (let i = 0; i < updatedUserSquad.length; i++) {
       const p = updatedUserSquad[i];
+      if (p.loanInfo) continue;
       if (activePendingReqPlayerIds.has(p.id) || p.retirementStatus === 'retiring_end_of_season') continue;
 
       let reason: PlayerTransferRequestReason | null = null;
@@ -1369,6 +1392,7 @@ export function processMatchdayTransferRequestsAndOffers(
   );
 
   const candidates = updatedUserSquad.filter((p) => {
+    if (p.loanInfo) return false;
     const status = getPlayerAvailabilityStatus(p);
     if (status === 'available-transfer' || status === 'available-loan' || status === 'listed-by-request' || status === 'wants-to-leave') {
       return true;

@@ -1331,3 +1331,83 @@ export function simulateFullFixture(
   const initial = createLiveMatch(fixture, homeClub, awayClub, { ...ctx, rng });
   return simulateRemainingMatch(initial, homeClub, awayClub, rng, ctx);
 }
+
+export function applyManualSubstitution(
+  state: LiveMatchState,
+  homeClub: Club,
+  awayClub: Club,
+  teamId: string,
+  outPlayerId: string,
+  inPlayerId: string
+): LiveMatchState {
+  if (state.finished) return state;
+  const forHome = teamId === homeClub.id;
+  if (!forHome && teamId !== awayClub.id) return state;
+
+  const club = forHome ? homeClub : awayClub;
+  const maxSubs = state.maxSubs ?? MAX_MATCH_SUBS;
+  const subsUsed = forHome ? (state.homeSubsUsed ?? 0) : (state.awaySubsUsed ?? 0);
+  if (subsUsed >= maxSubs) return state;
+
+  const work = cloneWorkingLiveMatch(state, homeClub, awayClub);
+  const activeIds = forHome ? work.homeActiveIds! : work.awayActiveIds!;
+  const benchIds = forHome ? work.homeBenchIds! : work.awayBenchIds!;
+  const subInIds = forHome ? work.homeSubInIds! : work.awaySubInIds!;
+  const subOutIds = forHome ? work.homeSubOutIds! : work.awaySubOutIds!;
+
+  const outIdx = activeIds.indexOf(outPlayerId);
+  const benchIdx = benchIds.indexOf(inPlayerId);
+  if (outIdx === -1 || benchIdx === -1) return state;
+
+  const redSet = new Set(work.redCardIds ?? []);
+  const injuredSet = new Set((work.injuredPlayers ?? []).map((i) => i.playerId));
+  if (redSet.has(outPlayerId) || injuredSet.has(inPlayerId)) return state;
+
+  const squadMap = getSquadMap(club);
+  const outPlayer = squadMap.get(outPlayerId);
+  const inPlayer = squadMap.get(inPlayerId);
+  if (!outPlayer || !inPlayer || !isPlayerAvailableForSelection(inPlayer)) return state;
+
+  activeIds[outIdx] = inPlayerId;
+  benchIds.splice(benchIdx, 1);
+  subOutIds.push(outPlayerId);
+  subInIds.push(inPlayerId);
+  if (forHome) {
+    work.homeSubsUsed = (work.homeSubsUsed ?? 0) + 1;
+  } else {
+    work.awaySubsUsed = (work.awaySubsUsed ?? 0) + 1;
+  }
+
+  const minute = Math.max(1, work.minute);
+  work.events.push(
+    makeEvent(
+      {
+        minute,
+        type: 'substitution',
+        teamId: club.id,
+        playerId: inPlayer.id,
+        playerName: inPlayer.name,
+        subOutName: outPlayer.name,
+        variant: (work.events.length + minute) % 4,
+      },
+      homeClub,
+      awayClub
+    )
+  );
+
+  const alerts = work.matchAlerts ?? (work.matchAlerts = []);
+  alerts.push({
+    id: `manual-sub-${club.id}-${minute}-${inPlayer.id}`,
+    minute,
+    teamId: club.id,
+    kind: 'sub',
+    text: `${club.shortName}: Tactical sub — ${inPlayer.name} on for ${outPlayer.name} (${minute}')`,
+    textFa: `${club.shortName}: تعویض مربی — ${inPlayer.name} به جای ${outPlayer.name} وارد زمین شد (${minute}')`,
+  });
+  if (alerts.length > 8) {
+    work.matchAlerts = alerts.slice(-8);
+  }
+
+  return work;
+}
+
