@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Award,
@@ -61,17 +61,40 @@ import type {
   SponsorId,
   TicketPriceTier,
 } from '../engine/types';
-import { AudioSettingsPanel } from './AudioSettingsPanel';
 import { ClubCrest } from './ClubCrest';
-import { ClubGrowthView } from './ClubGrowthView';
-import { ClubHallOfFameView } from './ClubHallOfFameView';
-import { ClubHistoryLegacyView } from './ClubHistoryLegacyView';
-import { ClubSponsorsView } from './ClubSponsorsView';
-import { FansRivalriesView } from './FansRivalriesView';
-import { FinancesView } from './FinancesView';
 import { useLanguage } from './LanguageContext';
-import { ManagerProfileView } from './ManagerProfileView';
-import { YouthAcademyView } from './YouthAcademyView';
+
+const AudioSettingsPanel = lazy(() =>
+  import('./AudioSettingsPanel').then((m) => ({ default: m.AudioSettingsPanel }))
+);
+const ClubGrowthView = lazy(() =>
+  import('./ClubGrowthView').then((m) => ({ default: m.ClubGrowthView }))
+);
+const ClubHallOfFameView = lazy(() =>
+  import('./ClubHallOfFameView').then((m) => ({ default: m.ClubHallOfFameView }))
+);
+const ClubHistoryLegacyView = lazy(() =>
+  import('./ClubHistoryLegacyView').then((m) => ({ default: m.ClubHistoryLegacyView }))
+);
+const ClubSponsorsView = lazy(() =>
+  import('./ClubSponsorsView').then((m) => ({ default: m.ClubSponsorsView }))
+);
+const FansRivalriesView = lazy(() =>
+  import('./FansRivalriesView').then((m) => ({ default: m.FansRivalriesView }))
+);
+const FinancesView = lazy(() =>
+  import('./FinancesView').then((m) => ({ default: m.FinancesView }))
+);
+const ManagerProfileView = lazy(() =>
+  import('./ManagerProfileView').then((m) => ({ default: m.ManagerProfileView }))
+);
+const YouthAcademyView = lazy(() =>
+  import('./YouthAcademyView').then((m) => ({ default: m.YouthAcademyView }))
+);
+
+const ClubSectionFallback: React.FC = () => (
+  <div className="h-44 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 animate-pulse" />
+);
 
 type ClubSection =
   | 'hub'
@@ -138,7 +161,7 @@ const SECTION_TITLE_KEYS: Record<Exclude<ClubSection, 'hub'>, TranslationKey> = 
   audio: 'club.secAudio',
 };
 
-export const ClubView: React.FC<ClubViewProps> = ({
+const ClubViewInner: React.FC<ClubViewProps> = ({
   career,
   theme,
   audioSettings,
@@ -186,7 +209,10 @@ export const ClubView: React.FC<ClubViewProps> = ({
       mgmt,
       academy.facilityLevel
     );
-  const clubRivalries = getClubRivalries(career.rivalries ?? [], userClub.id);
+  const clubRivalries = useMemo(
+    () => getClubRivalries(career.rivalries ?? [], userClub.id),
+    [career.rivalries, userClub.id]
+  );
 
   const capacity = getStadiumCapacity(mgmt);
   const stadiumTierLabel = translateStadiumTier(
@@ -246,9 +272,13 @@ export const ClubView: React.FC<ClubViewProps> = ({
   const eventAvailable = !career.seasonComplete && mgmt.lastEventMatchday < career.matchday;
   const activeTicketOpt = getTicketOption(mgmt.ticketTier);
   const activeTicketLabel = translateTicketTier(mgmt.ticketTier, lang).label;
-  const pendingManagerOffersCount = (career.managerOffers ?? []).filter(
-    (o) => o.status === 'pending' || o.status === 'negotiated'
-  ).length;
+  const pendingManagerOffersCount = useMemo(
+    () =>
+      (career.managerOffers ?? []).filter(
+        (o) => o.status === 'pending' || o.status === 'negotiated'
+      ).length,
+    [career.managerOffers]
+  );
   const chevronClass = `w-4 h-4 text-neutral-400 shrink-0 ${isRtl ? 'rotate-180' : ''}`;
 
   const openSection = (next: ClubSection) => {
@@ -834,43 +864,78 @@ export const ClubView: React.FC<ClubViewProps> = ({
         </div>
       )}
 
-      {/* SECTION: MANAGER PROFILE */}
-      {section === 'manager' && (
-        <ManagerProfileView
-          career={career}
-          onUpdateManager={(patch) =>
-            onUpdateManager?.(patch) ?? { ok: false, error: 'Unavailable' }
-          }
-          onExtendManagerContract={onExtendManagerContract}
-          onAcceptManagerOffer={onAcceptManagerOffer}
-          onNegotiateManagerOffer={onNegotiateManagerOffer}
-          onRejectManagerOffer={onRejectManagerOffer}
-        />
-      )}
+      <Suspense fallback={<ClubSectionFallback />}>
+        {/* SECTION: MANAGER PROFILE */}
+        {section === 'manager' && (
+          <ManagerProfileView
+            career={career}
+            onUpdateManager={(patch) =>
+              onUpdateManager?.(patch) ?? { ok: false, error: 'Unavailable' }
+            }
+            onExtendManagerContract={onExtendManagerContract}
+            onAcceptManagerOffer={onAcceptManagerOffer}
+            onNegotiateManagerOffer={onNegotiateManagerOffer}
+            onRejectManagerOffer={onRejectManagerOffer}
+          />
+        )}
 
-      {/* SECTION: CLUB VALUE & REPUTATION */}
-      {section === 'growth' && (
-        <ClubGrowthView
-          career={career}
-          onUpgradeTraining={() => onUpgradeTraining?.()}
-        />
-      )}
+        {/* SECTION: CLUB VALUE & REPUTATION */}
+        {section === 'growth' && (
+          <ClubGrowthView
+            career={career}
+            onUpgradeTraining={() => onUpgradeTraining?.()}
+          />
+        )}
 
-      {/* SECTION: FANS & RIVALRIES */}
-      {section === 'fans' && <FansRivalriesView career={career} />}
+        {/* SECTION: FANS & RIVALRIES */}
+        {section === 'fans' && <FansRivalriesView career={career} />}
 
-      {/* SECTION: YOUTH ACADEMY */}
-      {section === 'academy' && (
-        <YouthAcademyView
-          career={career}
-          onUpgradeAcademy={(kind) => onUpgradeAcademy?.(kind)}
-          onScoutYouth={(region) => onScoutYouth?.(region) ?? { error: 'Unavailable' }}
-          onPromoteYouth={(id) => onPromoteYouth?.(id) ?? { error: 'Unavailable' }}
-        />
-      )}
+        {/* SECTION: YOUTH ACADEMY */}
+        {section === 'academy' && (
+          <YouthAcademyView
+            career={career}
+            onUpgradeAcademy={(kind) => onUpgradeAcademy?.(kind)}
+            onScoutYouth={(region) => onScoutYouth?.(region) ?? { error: 'Unavailable' }}
+            onPromoteYouth={(id) => onPromoteYouth?.(id) ?? { error: 'Unavailable' }}
+          />
+        )}
 
-      {/* SECTION: FINANCES */}
-      {section === 'finances' && <FinancesView career={career} />}
+        {/* SECTION: FINANCES */}
+        {section === 'finances' && <FinancesView career={career} />}
+
+        {/* SECTION: SPONSORSHIPS & COMMERCIAL */}
+        {section === 'sponsors' && (
+          <ClubSponsorsView
+            career={career}
+            userClub={userClub}
+            mgmt={mgmt}
+            onNegotiateSponsor={handleSponsorNegotiate}
+            onUpgradeCommercial={handleCommercialUpgradeClick}
+          />
+        )}
+
+        {/* SECTION: HALL OF FAME & RETIRED SHIRTS */}
+        {section === 'hall-of-fame' && (
+          <ClubHallOfFameView
+            career={career}
+            userClub={userClub}
+            onInductPlayer={handleInductPlayer}
+            onRetireNumber={handleRetireNumber}
+          />
+        )}
+
+        {/* SECTION: COMPLETE CLUB HISTORY & LEGACY */}
+        {section === 'history' && <ClubHistoryLegacyView career={career} />}
+
+        {/* SECTION: MATCHDAY AUDIO SETTINGS */}
+        {section === 'audio' && (
+          <AudioSettingsPanel
+            settings={audioSettings}
+            onChange={onUpdateAudioSettings}
+            onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
+          />
+        )}
+      </Suspense>
 
       {/* SECTION: STADIUM & TICKET PRICING */}
       {section === 'stadium' && (
@@ -1010,17 +1075,6 @@ export const ClubView: React.FC<ClubViewProps> = ({
         </div>
       )}
 
-      {/* SECTION: SPONSORSHIPS & COMMERCIAL */}
-      {section === 'sponsors' && (
-        <ClubSponsorsView
-          career={career}
-          userClub={userClub}
-          mgmt={mgmt}
-          onNegotiateSponsor={handleSponsorNegotiate}
-          onUpgradeCommercial={handleCommercialUpgradeClick}
-        />
-      )}
-
       {/* SECTION: STADIUM EVENTS */}
       {section === 'events' && (
         <div className="space-y-3">
@@ -1088,27 +1142,8 @@ export const ClubView: React.FC<ClubViewProps> = ({
         </div>
       )}
 
-      {/* SECTION: HALL OF FAME & RETIRED SHIRTS */}
-      {section === 'hall-of-fame' && (
-        <ClubHallOfFameView
-          career={career}
-          userClub={userClub}
-          onInductPlayer={handleInductPlayer}
-          onRetireNumber={handleRetireNumber}
-        />
-      )}
-
-      {/* SECTION: COMPLETE CLUB HISTORY & LEGACY */}
-      {section === 'history' && <ClubHistoryLegacyView career={career} />}
-
-      {/* SECTION: MATCHDAY AUDIO SETTINGS */}
-      {section === 'audio' && (
-        <AudioSettingsPanel
-          settings={audioSettings}
-          onChange={onUpdateAudioSettings}
-          onTestSound={() => stadiumAudio.playPreviewStadiumAtmosphere(audioSettings)}
-        />
-      )}
     </div>
   );
 };
+
+export const ClubView = React.memo(ClubViewInner);

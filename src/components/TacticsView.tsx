@@ -99,7 +99,7 @@ const TEAM_WIDTHS: TeamWidthOption[] = ['narrow', 'balanced', 'wide'];
 const INSTRUCTIONS: PlayerInstruction[] = ['balanced', 'attack', 'support', 'defend', 'roam'];
 const INTENSITIES: TrainingIntensity[] = ['light', 'normal', 'intense'];
 
-export const TacticsView: React.FC<TacticsViewProps> = ({
+export const TacticsView: React.FC<TacticsViewProps> = React.memo(({
   club,
   matchday = 1,
   dressingRoom,
@@ -123,10 +123,10 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const slots = FORMATIONS[club.formation];
-  const starters = club.squad.slice(0, 11);
-  const bench = club.squad.slice(11);
-  const ratings = getTeamLineRatings(club);
-  const harmony = getClubHarmony(club);
+  const starters = useMemo(() => club.squad.slice(0, 11), [club.squad]);
+  const bench = useMemo(() => club.squad.slice(11), [club.squad]);
+  const ratings = useMemo(() => getTeamLineRatings(club), [club]);
+  const harmony = useMemo(() => getClubHarmony(club), [club]);
   const tactics = useMemo(() => ensureClubTactics(club), [club]);
   const venueSetup = tactics[venueMode];
   const room = useMemo(() => dressingRoom ?? buildDressingRoom(club), [dressingRoom, club]);
@@ -265,7 +265,7 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
           name: player.name,
           slot: isStarter ? slot?.label ?? '' : t('tactics.bench'),
         })}
-        className={`w-full min-h-[64px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
+        className={`w-full min-h-[64px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer perf-list-item ${
           isSelected
             ? 'bg-amber-50 dark:bg-amber-950/45'
             : 'active:bg-neutral-100 dark:active:bg-neutral-800/70'
@@ -543,8 +543,8 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
               </div>
               <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
                 <div
-                  className="h-full bg-orange-500 transition-all duration-300"
-                  style={{ width: `${harmony.harmonyScore}%` }}
+                  className="h-full w-full bg-orange-500 gpu-bar gpu-bar-dir"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, harmony.harmonyScore / 100))})` }}
                 />
               </div>
             </div>
@@ -987,8 +987,8 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
             </div>
             <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
               <div
-                className="h-full bg-orange-500 transition-all duration-300"
-                style={{ width: `${tactics.familiarity}%` }}
+                className="h-full w-full bg-orange-500 gpu-bar gpu-bar-dir"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, tactics.familiarity / 100))})` }}
               />
             </div>
 
@@ -1185,14 +1185,14 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
                     </div>
                     <div className="h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
                       <div
-                        className={`h-full ${
+                        className={`h-full w-full gpu-bar gpu-bar-dir ${
                           fatigue >= 65
                             ? 'bg-rose-500'
                             : fatigue >= 45
                               ? 'bg-amber-500'
                               : 'bg-orange-500'
                         }`}
-                        style={{ width: `${Math.max(8, 100 - fatigue)}%` }}
+                        style={{ transform: `scaleX(${Math.max(0.08, (100 - fatigue) / 100)})` }}
                       />
                     </div>
                   </div>
@@ -1243,14 +1243,14 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
 
             <div className="h-2.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
               <div
-                className={`h-full transition-all duration-300 ${
+                className={`h-full w-full gpu-bar gpu-bar-dir ${
                   room.atmosphereScore >= 70
                     ? 'bg-orange-500'
                     : room.atmosphereScore >= 48
                       ? 'bg-amber-500'
                       : 'bg-rose-600'
                 }`}
-                style={{ width: `${room.atmosphereScore}%` }}
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, room.atmosphereScore / 100))})` }}
               />
             </div>
 
@@ -1341,4 +1341,4 @@ export const TacticsView: React.FC<TacticsViewProps> = ({
       />
     </div>
   );
-};
+});

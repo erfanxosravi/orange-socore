@@ -7,7 +7,7 @@ interface ClubCrestProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 }
 
-export const ClubCrest: React.FC<ClubCrestProps> = ({
+const ClubCrestInner: React.FC<ClubCrestProps> = ({
   shortName,
   primaryColor,
   secondaryColor,
@@ -29,7 +29,7 @@ export const ClubCrest: React.FC<ClubCrestProps> = ({
   return (
     <svg
       viewBox="0 0 40 44"
-      className={`${dims} shrink-0 select-none`}
+      className={`${dims} shrink-0 select-none perf-svg`}
       aria-hidden="true"
     >
       <path
@@ -59,3 +59,5 @@ export const ClubCrest: React.FC<ClubCrestProps> = ({
     </svg>
   );
 };
+
+export const ClubCrest = React.memo(ClubCrestInner);

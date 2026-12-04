@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
   Compass,
   Crosshair,
   Flame,
-  Gauge,
   Pause,
   Play,
   Scale,
@@ -20,7 +19,6 @@ import {
   formatMatchSpeedMultiplier,
   getAdaptiveTickDelayMs,
   getNextMatchSpeedMultiplier,
-  MATCH_SPEED_OPTIONS,
   normalizeMatchSpeedMultiplier,
 } from '../engine/commentarySync';
 import { translateAtmosphereLabel } from '../engine/i18n';
@@ -68,6 +66,7 @@ interface LiveMatchViewProps {
   awayChemistryBoost?: number;
   autoSubMinorInjuries?: boolean;
   audioSettings: AudioSettings;
+  maxCommentaryRows?: number;
   onFinishMatchday: (result: LiveMatchState) => void;
 }
 
@@ -86,7 +85,7 @@ const TACTIC_ICONS: Record<LiveMatchTacticId, React.FC<{ className?: string }>> 
   possession: Compass,
 };
 
-export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
+const LiveMatchViewInner: React.FC<LiveMatchViewProps> = ({
   fixture,
   homeClub,
   awayClub,
@@ -97,6 +96,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   awayChemistryBoost = 0,
   autoSubMinorInjuries = false,
   audioSettings,
+  maxCommentaryRows = 64,
   onFinishMatchday,
 }) => {
   const { lang, t } = useLanguage();
@@ -162,7 +162,8 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     crowdReaction: 'steady',
   }));
 
-  const feedTopRef = useRef<HTMLDivElement | null>(null);
+  const [showAllEvents, setShowAllEvents] = useState<boolean>(false);
+  const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const lastProcessedCountRef = useRef<number>(0);
   const skipTriggeredRef = useRef<boolean>(false);
 
@@ -282,67 +283,86 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
     return () => window.clearTimeout(timeout);
   }, [match.finished]);
 
+  // Keep commentary feed anchored to newest event inside its own container ONLY when user hasn't scrolled down
   useEffect(() => {
-    feedTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const el = feedScrollRef.current;
+    if (!el) return;
+    if (el.scrollTop < 48) {
+      el.scrollTop = 0;
+    }
   }, [match.events.length]);
 
-  const handleSkip = () => {
+  const handleSkip = useCallback(() => {
     skipTriggeredRef.current = true;
     setPlaying(false);
     setMatch((prev) =>
       simulateRemainingMatch(prev, effectiveHomeClub, effectiveAwayClub, Math.random, simContext)
     );
-  };
+  }, [effectiveHomeClub, effectiveAwayClub, simContext]);
 
-  const handleSelectSpeed = (next: MatchSpeedMultiplier) => {
-    const normalized = normalizeMatchSpeedMultiplier(next);
-    setSpeedMultiplier(normalized);
-    saveMatchSpeedSettings({
-      ...DEFAULT_MATCH_SPEED_SETTINGS,
-      preset: 'normal',
-      multiplier: normalized,
+  const handleToggleSpeed = useCallback(() => {
+    setSpeedMultiplier((prev) => {
+      const next = normalizeMatchSpeedMultiplier(getNextMatchSpeedMultiplier(prev));
+      saveMatchSpeedSettings({
+        ...DEFAULT_MATCH_SPEED_SETTINGS,
+        preset: 'normal',
+        multiplier: next,
+      });
+      return next;
     });
-  };
+  }, []);
 
-  const handleToggleSpeed = () => {
-    handleSelectSpeed(getNextMatchSpeedMultiplier(speedMultiplier));
-  };
-
-  const handleToggleAutoSubMinor = () => {
+  const handleToggleAutoSubMinor = useCallback(() => {
     setAutoSubMinor((prev) => {
       const next = !prev;
       setMatch((m) => ({ ...m, autoSubMinorInjuries: next }));
       return next;
     });
-  };
+  }, []);
 
-  const handleSelectLiveTactic = (nextId: LiveMatchTacticId) => {
-    if (match.finished) return;
-    setLiveTacticId(nextId);
-    const meta = getLiveTacticMeta(nextId);
-    const aiAdapt = selectAiAdaptedStyle(aiClub, meta.mappedStyle, !userIsHome);
-    setAiReactionNote(aiAdapt.adapted ? aiAdapt.note : null);
-    setMatch((prev) => ({
-      ...prev,
-      homeTacticalStyle: userIsHome ? meta.mappedStyle : aiAdapt.style,
-      awayTacticalStyle: !userIsHome ? meta.mappedStyle : aiAdapt.style,
-      aiAdaptationNote: aiAdapt.adapted ? aiAdapt.note : prev.aiAdaptationNote,
-    }));
-  };
+  const handleSelectLiveTactic = useCallback(
+    (nextId: LiveMatchTacticId) => {
+      if (match.finished) return;
+      setLiveTacticId(nextId);
+      const meta = getLiveTacticMeta(nextId);
+      const aiAdapt = selectAiAdaptedStyle(aiClub, meta.mappedStyle, !userIsHome);
+      setAiReactionNote(aiAdapt.adapted ? aiAdapt.note : null);
+      setMatch((prev) => ({
+        ...prev,
+        homeTacticalStyle: userIsHome ? meta.mappedStyle : aiAdapt.style,
+        awayTacticalStyle: !userIsHome ? meta.mappedStyle : aiAdapt.style,
+        aiAdaptationNote: aiAdapt.adapted ? aiAdapt.note : prev.aiAdaptationNote,
+      }));
+    },
+    [match.finished, aiClub, userIsHome]
+  );
 
-  const activeSpeedMeta =
-    MATCH_SPEED_OPTIONS.find((opt) => opt.value === speedMultiplier) ?? MATCH_SPEED_OPTIONS[2];
   const userSubsUsed = userIsHome ? (match.homeSubsUsed ?? 0) : (match.awaySubsUsed ?? 0);
   const maxSubs = match.maxSubs ?? 5;
-  const recentAlerts = (match.matchAlerts ?? []).slice(-3).reverse();
+  const recentAlerts = useMemo(
+    () => (match.matchAlerts ?? []).slice(-3).reverse(),
+    [match.matchAlerts]
+  );
 
   const awayPossession = 100 - match.homePossession;
-  const displayedEvents = [...match.events].reverse();
-  const homeGoalEvents = match.events.filter(
-    (e) => e.type === 'goal' && e.teamId === homeClub.id && e.playerName
+  const { visibleEvents, hiddenEventsCount } = useMemo(() => {
+    const allReversed = [...match.events].reverse();
+    if (showAllEvents || allReversed.length <= maxCommentaryRows) {
+      return { visibleEvents: allReversed, hiddenEventsCount: 0 };
+    }
+    return {
+      visibleEvents: allReversed.slice(0, maxCommentaryRows),
+      hiddenEventsCount: allReversed.length - maxCommentaryRows,
+    };
+  }, [match.events, showAllEvents, maxCommentaryRows]);
+
+  const homeGoalEvents = useMemo(
+    () => match.events.filter((e) => e.type === 'goal' && e.teamId === homeClub.id && e.playerName),
+    [match.events, homeClub.id]
   );
-  const awayGoalEvents = match.events.filter(
-    (e) => e.type === 'goal' && e.teamId === awayClub.id && e.playerName
+  const awayGoalEvents = useMemo(
+    () => match.events.filter((e) => e.type === 'goal' && e.teamId === awayClub.id && e.playerName),
+    [match.events, awayClub.id]
   );
   const ActiveTacticIcon = TACTIC_ICONS[liveTacticId];
 
@@ -419,8 +439,8 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             </div>
             <div className="w-full h-1.5 bg-neutral-200 dark:bg-neutral-800 rounded-full mt-2 overflow-hidden">
               <div
-                className="h-full bg-orange-500 transition-all duration-150"
-                style={{ width: `${Math.min(100, (match.minute / 90) * 100)}%` }}
+                className="w-full h-full bg-orange-500 transition-transform duration-150 gpu-bar"
+                style={{ transform: `scaleX(${Math.min(1, match.minute / 90)})` }}
               />
             </div>
           </div>
@@ -443,18 +463,26 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
           </div>
         </div>
 
-        {/* Substitutions & Active Speed Summary Bar */}
+        {/* Substitutions & Auto-Sub Bar */}
         <div className="mt-3 pt-2.5 border-t border-neutral-100 dark:border-neutral-800 flex items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex items-center gap-1.5 font-mono-num font-semibold text-neutral-600 dark:text-neutral-300">
             <ArrowLeftRight className="w-3.5 h-3.5 text-orange-500" aria-hidden="true" />
             <span>{t('match.subsRemaining', { used: userSubsUsed, max: maxSubs })}</span>
           </span>
-          <span className="font-mono-num font-bold text-orange-600 dark:text-orange-400 ltr-nums">
-            {t('match.speedPresetLabel', {
-              speed: activeSpeedMeta.shortLabel,
-              label: lang === 'fa' ? activeSpeedMeta.labelFa : activeSpeedMeta.labelEn,
-            })}
-          </span>
+          {!match.finished && (
+            <button
+              type="button"
+              onClick={handleToggleAutoSubMinor}
+              aria-pressed={autoSubMinor}
+              className={`min-h-[30px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                autoSubMinor
+                  ? 'border-orange-500 bg-orange-500/15 text-orange-700 dark:text-orange-300'
+                  : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400'
+              }`}
+            >
+              {t('match.autoSubMinorToggle')}: {autoSubMinor ? 'ON' : 'OFF'}
+            </button>
+          )}
         </div>
 
         {/* Scorers strip */}
@@ -503,7 +531,7 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
 
           <div className="h-1.5 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
             <div
-              className={`h-full transition-all duration-300 ${
+              className={`w-full h-full transition-transform duration-300 gpu-bar gpu-bar-dir ${
                 crowdMood.crowdReaction === 'home-boo' ||
                 crowdMood.crowdReaction === 'home-defeat-boo'
                   ? 'bg-amber-500'
@@ -511,63 +539,11 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
                     ? 'bg-neutral-400'
                     : 'bg-orange-500'
               }`}
-              style={{ width: `${Math.max(12, Math.round(crowdMood.crowdEnergy * 100))}%` }}
+              style={{ transform: `scaleX(${Math.max(0.12, Math.min(1, crowdMood.crowdEnergy))})` }}
             />
           </div>
         </div>
       </section>
-
-      {/* Match Speed Selector & Sideline Controls */}
-      {!match.finished && (
-        <section
-          className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 p-3.5 space-y-2.5"
-          aria-label={t('match.speedLabel')}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-white">
-              <Gauge className="w-4 h-4 text-orange-500" aria-hidden="true" />
-              <span>{t('match.speedLabel')}</span>
-            </div>
-            <button
-              type="button"
-              onClick={handleToggleAutoSubMinor}
-              aria-pressed={autoSubMinor}
-              className={`min-h-[34px] px-2.5 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
-                autoSubMinor
-                  ? 'border-orange-500 bg-orange-500/15 text-orange-700 dark:text-orange-300'
-                  : 'border-neutral-200 dark:border-neutral-700 text-neutral-500 dark:text-neutral-400'
-              }`}
-            >
-              {t('match.autoSubMinorToggle')}: {autoSubMinor ? 'ON' : 'OFF'}
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5" dir="ltr">
-            {MATCH_SPEED_OPTIONS.map((opt) => {
-              const active = speedMultiplier === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => handleSelectSpeed(opt.value)}
-                  aria-pressed={active}
-                  title={lang === 'fa' ? opt.labelFa : opt.labelEn}
-                  className={`min-h-[42px] px-1.5 py-1 rounded-xl border font-mono-num text-xs font-bold flex flex-col items-center justify-center transition-all active:scale-[0.97] cursor-pointer ${
-                    active
-                      ? 'border-orange-500 bg-orange-500 text-white shadow-xs'
-                      : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-800/70 text-neutral-700 dark:text-neutral-200 hover:border-orange-500/40'
-                  }`}
-                >
-                  <span>{opt.shortLabel}</span>
-                  <span className="text-[9px] font-sans font-medium opacity-85 truncate max-w-full">
-                    {lang === 'fa' ? opt.labelFa : opt.labelEn}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* Sideline Substitution & Injury Alerts */}
       {recentAlerts.length > 0 && (
@@ -760,62 +736,34 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
             {t('match.eventsCount', { count: match.events.length })}
           </span>
         </div>
-        <div className="max-h-[280px] overflow-y-auto divide-y divide-neutral-100 dark:divide-neutral-800/80">
-          <div ref={feedTopRef} />
-          {displayedEvents.map((ev, idx) => {
-            const isGoal = ev.type === 'goal';
-            const isRed = ev.type === 'red';
-            const isVar = ev.type === 'var';
-            const isInjury = ev.type === 'injury';
-            const isPenalty = ev.type === 'penalty';
-            const isCard = ev.type === 'yellow';
-            const isSub = ev.type === 'substitution';
-            const isPeriod =
-              ev.type === 'halftime' || ev.type === 'fulltime' || ev.type === 'kickoff';
-            const localizedText = buildBroadcastCommentaryLine(ev, homeClub, awayClub, lang);
-
-            return (
-              <div
-                key={`${ev.minute}-${ev.type}-${idx}`}
-                className={`px-4 py-3 flex items-start gap-3 text-sm ${
-                  isGoal
-                    ? 'bg-orange-50/85 dark:bg-orange-950/35'
-                    : isRed || isInjury
-                      ? 'bg-rose-50/80 dark:bg-rose-950/35'
-                      : isVar
-                        ? 'bg-amber-50/75 dark:bg-amber-950/30'
-                        : isPenalty
-                          ? 'bg-amber-50/80 dark:bg-amber-950/35'
-                          : isPeriod
-                            ? 'bg-neutral-50 dark:bg-neutral-800/50 font-medium'
-                            : ''
-                }`}
+        <div
+          ref={feedScrollRef}
+          className="max-h-[280px] overflow-y-auto perf-scroll divide-y divide-neutral-100 dark:divide-neutral-800/80"
+        >
+          {visibleEvents.map((ev, idx) => (
+            <CommentaryRow
+              key={`${ev.minute}-${ev.type}-${match.events.length - idx}`}
+              event={ev}
+              homeClub={homeClub}
+              awayClub={awayClub}
+              lang={lang}
+            />
+          ))}
+          {hiddenEventsCount > 0 && (
+            <div className="px-4 py-2.5 text-center bg-neutral-50 dark:bg-neutral-800/40">
+              <button
+                type="button"
+                onClick={() => setShowAllEvents(true)}
+                className="text-xs font-semibold text-orange-600 dark:text-orange-400 cursor-pointer"
               >
-                <span
-                  className={`font-mono-num ltr-nums text-xs font-bold w-8 shrink-0 pt-0.5 ${
-                    isGoal
-                      ? 'text-orange-600 dark:text-orange-400'
-                      : isRed || isInjury
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : isVar || isPenalty || isCard
-                          ? 'text-amber-600 dark:text-amber-400'
-                          : isSub
-                            ? 'text-sky-600 dark:text-sky-400'
-                            : 'text-neutral-500 dark:text-neutral-400'
-                  }`}
-                >
-                  {ev.minute}&apos;
-                </span>
-                <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed text-xs">
-                  {localizedText}
-                </p>
-              </div>
-            );
-          })}
+                +{hiddenEventsCount}
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Thumb-Zone Match Control Bar (Pause/Resume + 1.25x/1.50x Pace + Skip to FT) */}
+      {/* Thumb-Zone Match Control Bar (Pause/Resume + Pace + Skip to FT) */}
       <div className="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-lg z-30 pb-safe bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md border-t border-neutral-200 dark:border-neutral-800 px-3.5 py-2.5">
         {!match.finished ? (
           <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
@@ -875,6 +823,67 @@ export const LiveMatchView: React.FC<LiveMatchViewProps> = ({
   );
 };
 
+export const LiveMatchView = React.memo(LiveMatchViewInner);
+
+interface CommentaryRowProps {
+  event: LiveMatchState['events'][number];
+  homeClub: Club;
+  awayClub: Club;
+  lang: 'en' | 'fa';
+}
+
+const CommentaryRow = React.memo<CommentaryRowProps>(({ event, homeClub, awayClub, lang }) => {
+  const isGoal = event.type === 'goal';
+  const isRed = event.type === 'red';
+  const isVar = event.type === 'var';
+  const isInjury = event.type === 'injury';
+  const isPenalty = event.type === 'penalty';
+  const isCard = event.type === 'yellow';
+  const isSub = event.type === 'substitution';
+  const isPeriod = event.type === 'halftime' || event.type === 'fulltime' || event.type === 'kickoff';
+  const localizedText = useMemo(
+    () => buildBroadcastCommentaryLine(event, homeClub, awayClub, lang),
+    [event, homeClub, awayClub, lang]
+  );
+
+  return (
+    <div
+      className={`perf-list-row-sm px-4 py-3 flex items-start gap-3 text-sm ${
+        isGoal
+          ? 'bg-orange-50/85 dark:bg-orange-950/35'
+          : isRed || isInjury
+            ? 'bg-rose-50/80 dark:bg-rose-950/35'
+            : isVar
+              ? 'bg-amber-50/75 dark:bg-amber-950/30'
+              : isPenalty
+                ? 'bg-amber-50/80 dark:bg-amber-950/35'
+                : isPeriod
+                  ? 'bg-neutral-50 dark:bg-neutral-800/50 font-medium'
+                  : ''
+      }`}
+    >
+      <span
+        className={`font-mono-num ltr-nums text-xs font-bold w-8 shrink-0 pt-0.5 ${
+          isGoal
+            ? 'text-orange-600 dark:text-orange-400'
+            : isRed || isInjury
+              ? 'text-rose-600 dark:text-rose-400'
+              : isVar || isPenalty || isCard
+                ? 'text-amber-600 dark:text-amber-400'
+                : isSub
+                  ? 'text-sky-600 dark:text-sky-400'
+                  : 'text-neutral-500 dark:text-neutral-400'
+        }`}
+      >
+        {event.minute}&apos;
+      </span>
+      <p className="text-neutral-800 dark:text-neutral-200 leading-relaxed text-xs">
+        {localizedText}
+      </p>
+    </div>
+  );
+});
+
 interface StatRowProps {
   label: string;
   homeVal: string;
@@ -882,7 +891,8 @@ interface StatRowProps {
   homePct: number;
 }
 
-const StatRow: React.FC<StatRowProps> = ({ label, homeVal, awayVal, homePct }) => {
+const StatRow = React.memo<StatRowProps>(({ label, homeVal, awayVal, homePct }) => {
+  const ratio = Math.max(0.04, Math.min(0.96, homePct / 100));
   return (
     <div className="space-y-1.5" dir="ltr">
       <div className="flex items-center justify-between text-xs">
@@ -890,13 +900,12 @@ const StatRow: React.FC<StatRowProps> = ({ label, homeVal, awayVal, homePct }) =
         <span className="text-neutral-500 dark:text-neutral-400">{label}</span>
         <span className="font-mono-num font-bold text-neutral-900 dark:text-white">{awayVal}</span>
       </div>
-      <div className="h-2 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden flex">
+      <div className="h-2 rounded-full bg-neutral-400 dark:bg-neutral-600 overflow-hidden">
         <div
-          className="bg-orange-500 transition-all duration-200"
-          style={{ width: `${Math.max(4, Math.min(96, homePct))}%` }}
+          className="w-full h-full bg-orange-500 transition-transform duration-200 gpu-bar"
+          style={{ transform: `scaleX(${ratio})` }}
         />
-        <div className="flex-1 bg-neutral-400 dark:bg-neutral-600" />
       </div>
     </div>
   );
-};
+});

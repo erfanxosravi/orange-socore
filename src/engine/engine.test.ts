@@ -31,7 +31,17 @@ import {
   getPlayerChemistryBonus,
   getPlayerChemistryInfo,
 } from './harmony';
-import { createLiveMatch, simulateRemainingMatch, stepLiveMatchMinute } from './matchSim';
+import {
+  createLiveMatch,
+  simulateFullFixture,
+  simulateRemainingMatch,
+  stepLiveMatchMinute,
+} from './matchSim';
+import {
+  classifyDevicePerformanceTier,
+  computeFrameStats,
+  resolveAdaptiveBudget,
+} from './performance';
 import { buildSponsorContractOffer, isSponsorUnlocked, REAL_SPONSOR_BRANDS } from './sponsors';
 import { generateDoubleRoundRobin } from './schedule';
 import {
@@ -162,7 +172,12 @@ import {
   recallLoanedOutPlayer,
   simulateAiTransferActivity,
 } from './transfersEngine';
-import { migrateCareerState } from './storage';
+import {
+  clearPendingCareerSave,
+  flushPendingCareerSave,
+  migrateCareerState,
+  scheduleSaveCareer,
+} from './storage';
 import {
   computePerformanceRatio,
   computeRetirementInclination,
@@ -2101,6 +2116,149 @@ test('Player nationality dual profile, FIFA international windows, and legacy sa
   assert.ok(migrated.leagueFixtures && Object.keys(migrated.leagueFixtures).length === 6);
   assert.equal(migrated.autoSubMinorInjuries, true);
 });
+
+test('Adaptive mobile performance classification, budget scaling, and frame telemetry stats', () => {
+  assert.equal(
+    classifyDevicePerformanceTier({
+      hardwareConcurrency: 2,
+      deviceMemoryGb: 2,
+      isCoarsePointer: true,
+      prefersReducedMotion: false,
+      saveData: false,
+    }),
+    'battery-saver'
+  );
+  assert.equal(
+    classifyDevicePerformanceTier({
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8,
+      isCoarsePointer: true,
+      prefersReducedMotion: false,
+      saveData: true,
+    }),
+    'battery-saver'
+  );
+  assert.equal(
+    classifyDevicePerformanceTier({
+      hardwareConcurrency: 6,
+      deviceMemoryGb: 4,
+      isCoarsePointer: true,
+      prefersReducedMotion: false,
+      saveData: false,
+    }),
+    'balanced'
+  );
+  assert.equal(
+    classifyDevicePerformanceTier({
+      hardwareConcurrency: 8,
+      deviceMemoryGb: 8,
+      isCoarsePointer: false,
+      prefersReducedMotion: false,
+      saveData: false,
+    }),
+    'high'
+  );
+
+  const saverBudget = resolveAdaptiveBudget('battery-saver');
+  const balancedBudget = resolveAdaptiveBudget('balanced');
+  const highBudget = resolveAdaptiveBudget('high');
+  assert.equal(saverBudget.useBackdropBlur, false);
+  assert.equal(saverBudget.simplifyShadows, true);
+  assert.equal(highBudget.useBackdropBlur, true);
+  assert.ok(saverBudget.initialSearchBatchSize < highBudget.initialSearchBatchSize);
+  assert.ok(balancedBudget.maxLiveCommentaryRows <= highBudget.maxLiveCommentaryRows);
+
+  const emptyStats = computeFrameStats([]);
+  assert.equal(emptyStats.sampleCount, 0);
+  assert.equal(emptyStats.avgFps, 60);
+
+  const deltas = [16.5, 16.7, 16.6, 33.4, 16.8, 41.2, 16.5, 16.6, 16.7, 16.8];
+  const stats = computeFrameStats(deltas);
+  assert.equal(stats.sampleCount, 10);
+  assert.equal(stats.droppedFrames, 2);
+  assert.ok(stats.avgFps >= 40 && stats.avgFps <= 60);
+  assert.ok(stats.p95FrameMs >= 33);
+});
+
+test('Optimized match simulation preserves exact PRNG determinism and high throughput', () => {
+  const careerA = createNewCareer('premier-league', 'ars', makeSeededRng(4242));
+  const fx = careerA.fixtures.find((f) => f.matchday === 1)!;
+  const home = careerA.clubs[fx.homeClubId];
+  const away = careerA.clubs[fx.awayClubId];
+
+  // Step-by-step live loop vs fast batch in-place loop must produce byte-identical outputs
+  const rngLive = makeSeededRng(98765);
+  let liveState = createLiveMatch(fx, home, away, { userClubId: 'ars', rng: rngLive });
+  while (!liveState.finished) {
+    liveState = stepLiveMatchMinute(liveState, home, away, {
+      userClubId: 'ars',
+      rng: rngLive,
+    });
+  }
+
+  const rngBatch = makeSeededRng(98765);
+  const initialBatch = createLiveMatch(fx, home, away, { userClubId: 'ars', rng: rngBatch });
+  const batchState = simulateRemainingMatch(initialBatch, home, away, rngBatch, {
+    userClubId: 'ars',
+  });
+
+  assert.equal(batchState.homeGoals, liveState.homeGoals);
+  assert.equal(batchState.awayGoals, liveState.awayGoals);
+  assert.equal(batchState.homeShots, liveState.homeShots);
+  assert.equal(batchState.awayShots, liveState.awayShots);
+  assert.equal(batchState.homePossession, liveState.homePossession);
+  assert.deepEqual(batchState.events, liveState.events);
+
+  // Throughput check across 30 full fixtures
+  const t0 = performance.now();
+  const benchRng = makeSeededRng(13579);
+  for (let i = 0; i < 30; i++) {
+    const f = careerA.fixtures[i % careerA.fixtures.length];
+    const simmed = simulateFullFixture(f, careerA.clubs[f.homeClubId], careerA.clubs[f.awayClubId], benchRng);
+    assert.equal(simmed.finished, true);
+  }
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 1500, `Expected 30 full fixtures under 1500ms, got ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('Formation ratings WeakMap cache, awards projection cache, and deferred career save lifecycle', () => {
+  const career = createNewCareer('la-liga', 'rma', makeSeededRng(6543));
+  const club = career.clubs['rma'];
+
+  // Formation/mentality changes must never hit a stale WeakMap entry
+  const r433 = getTeamLineRatings({ ...club, formation: '4-3-3', mentality: 'balanced' });
+  const r433Repeat = getTeamLineRatings({ ...club, formation: '4-3-3', mentality: 'balanced' });
+  assert.deepEqual(r433, r433Repeat);
+
+  const r541Def = getTeamLineRatings({ ...club, formation: '5-4-1', mentality: 'defensive' });
+  const r433Att = getTeamLineRatings({ ...club, formation: '4-3-3', mentality: 'attacking' });
+  assert.ok(r541Def.defense >= r433Att.defense);
+  assert.ok(r433Att.attack >= r541Def.attack);
+
+  // Projected awards cache consistency
+  const awardsFirst = evaluateProjectedAwards(career.clubs, career.userClubId, undefined, undefined, career.matchday);
+  const awardsSecond = evaluateProjectedAwards(career.clubs, career.userClubId, undefined, undefined, career.matchday);
+  assert.equal(awardsFirst.length, GLOBAL_AWARD_LIST.length);
+  assert.deepEqual(awardsFirst, awardsSecond);
+
+  // Storage deferred save & flush without throwing in Node or browser
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => store.set(k, v),
+    removeItem: (k: string) => store.delete(k),
+  };
+  try {
+    scheduleSaveCareer(career, 200);
+    flushPendingCareerSave();
+    clearPendingCareerSave();
+    assert.ok(store.has('touchline26_career_v1'));
+  } finally {
+    (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+  }
+});
+
 
 
 

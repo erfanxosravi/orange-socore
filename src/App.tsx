@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Building2,
@@ -9,15 +9,35 @@ import {
 } from 'lucide-react';
 import { CareerSetup } from './components/CareerSetup';
 import { ClubCrest } from './components/ClubCrest';
-import { ClubView } from './components/ClubView';
 import { DashboardView, type LeagueSubTab, type NavTab } from './components/DashboardView';
 import { LanguageProvider } from './components/LanguageContext';
 import { LanguagePickerModal } from './components/LanguagePickerModal';
-import { LeagueHubView } from './components/LeagueHubView';
-import { LiveMatchView } from './components/LiveMatchView';
-import { SeasonEndView } from './components/SeasonEndView';
-import { TacticsView } from './components/TacticsView';
-import { TransfersView } from './components/TransfersView';
+import {
+  applyPerformanceTierToRoot,
+  classifyDevicePerformanceTier,
+  detectHardwareCapabilities,
+  resolveAdaptiveBudget,
+  scheduleIdleWork,
+  startAdaptiveFrameMonitor,
+  type PerformanceTier,
+} from './engine/performance';
+
+const ClubView = lazy(() => import('./components/ClubView').then((m) => ({ default: m.ClubView })));
+const LeagueHubView = lazy(() =>
+  import('./components/LeagueHubView').then((m) => ({ default: m.LeagueHubView }))
+);
+const LiveMatchView = lazy(() =>
+  import('./components/LiveMatchView').then((m) => ({ default: m.LiveMatchView }))
+);
+const SeasonEndView = lazy(() =>
+  import('./components/SeasonEndView').then((m) => ({ default: m.SeasonEndView }))
+);
+const TacticsView = lazy(() =>
+  import('./components/TacticsView').then((m) => ({ default: m.TacticsView }))
+);
+const TransfersView = lazy(() =>
+  import('./components/TransfersView').then((m) => ({ default: m.TransfersView }))
+);
 import { stadiumAudio } from './engine/audioEngine';
 import { upgradeTrainingFacility } from './engine/clubGrowth';
 import {
@@ -56,10 +76,12 @@ import {
   loadCareer,
   loadLanguage,
   loadTheme,
+  registerLifecycleSaveFlush,
   saveAudioSettings,
   saveCareer,
   saveLanguage,
   saveTheme,
+  scheduleSaveCareer,
 } from './engine/storage';
 import {
   runTacticalTrainingSession,
@@ -136,8 +158,22 @@ function getInitialLanguageSetup(): { lang: AppLanguage; needsPick: boolean } {
   return { lang: 'en', needsPick: true };
 }
 
+const TabSuspenseFallback: React.FC = () => (
+  <div className="space-y-3 animate-pulse" aria-hidden="true">
+    <div className="h-24 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800" />
+    <div className="h-40 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800" />
+  </div>
+);
+
 export default function App() {
   const initialLangSetup = useMemo(() => getInitialLanguageSetup(), []);
+  const initialPerfTier = useMemo(
+    () => classifyDevicePerformanceTier(detectHardwareCapabilities()),
+    []
+  );
+  const [perfTier, setPerfTier] = useState<PerformanceTier>(initialPerfTier);
+  const perfBudget = useMemo(() => resolveAdaptiveBudget(perfTier), [perfTier]);
+
   const [language, setLanguage] = useState<AppLanguage>(initialLangSetup.lang);
   const [needsLanguagePick, setNeedsLanguagePick] = useState<boolean>(initialLangSetup.needsPick);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => loadTheme());
@@ -204,13 +240,38 @@ export default function App() {
     }
   }, [needsLanguagePick, career, inLiveMatch, showSeasonEnd]);
 
-  // Autosave whenever career changes
+  // Apply adaptive mobile performance tier & monitor frame stability on non-high tiers
+  useEffect(() => {
+    applyPerformanceTierToRoot(perfTier);
+    if (!perfBudget.enableFrameMonitor) return;
+    return startAdaptiveFrameMonitor(perfTier, (nextTier) => {
+      setPerfTier(nextTier);
+    });
+  }, [perfTier, perfBudget.enableFrameMonitor]);
+
+  // Register pagehide/visibility flush once so debounced saves persist reliably
+  useEffect(() => {
+    return registerLifecycleSaveFlush();
+  }, []);
+
+  // Idle-warm lazy view chunks after initial dashboard paint
+  useEffect(() => {
+    if (!career) return;
+    return scheduleIdleWork(() => {
+      void import('./components/TacticsView');
+      void import('./components/LeagueHubView');
+      void import('./components/TransfersView');
+      void import('./components/ClubView');
+      void import('./components/LiveMatchView');
+    }, perfBudget.idlePreloadDelayMs);
+  }, [Boolean(career), perfBudget.idlePreloadDelayMs]);
+
+  // Debounced background autosave whenever career changes (no main-thread freeze)
   useEffect(() => {
     if (career) {
-      saveCareer(career);
-      setSavedCareer(career);
+      scheduleSaveCareer(career, perfBudget.saveDebounceMs);
     }
-  }, [career]);
+  }, [career, perfBudget.saveDebounceMs]);
 
   // Sync AudioSettings with storage and Web Audio engine
   useEffect(() => {
@@ -221,6 +282,30 @@ export default function App() {
   const currentStandings = useMemo(() => {
     if (!career) return [];
     return computeStandings(getClubsForLeague(career.clubs, career.leagueId), career.fixtures);
+  }, [career]);
+
+  const { marketAlertCount, clubOfferCount } = useMemo(() => {
+    if (!career) return { marketAlertCount: 0, clubOfferCount: 0 };
+    let marketCount = 0;
+    for (const o of career.transferOffers ?? []) {
+      if (
+        (o.direction === 'incoming' || o.status === 'countered') &&
+        (o.status === 'pending' || o.status === 'countered')
+      ) {
+        marketCount++;
+      }
+    }
+    for (const r of career.playerTransferRequests ?? []) {
+      if (r.status === 'pending') marketCount++;
+    }
+    for (const n of career.notifications ?? []) {
+      if (!n.read) marketCount++;
+    }
+    let clubCount = 0;
+    for (const o of career.managerOffers ?? []) {
+      if (o.status === 'pending' || o.status === 'negotiated') clubCount++;
+    }
+    return { marketAlertCount: marketCount, clubOfferCount: clubCount };
   }, [career]);
 
   const handleSelectInitialLanguage = (nextLang: AppLanguage) => {
@@ -757,104 +842,109 @@ export default function App() {
 
           {/* Main Content */}
           <main className="px-3.5 pt-4 flex-1">
-            {inLiveMatch && nextFixture ? (
-              <LiveMatchView
-                fixture={nextFixture}
-                homeClub={career.clubs[nextFixture.homeClubId]}
-                awayClub={career.clubs[nextFixture.awayClubId]}
-                userClubId={userClub.id}
-                standings={currentStandings}
-                rivalry={nextMatchRivalry}
-                homeChemistryBoost={nextFixture.homeClubId === userClub.id ? userChemBoost : 0}
-                awayChemistryBoost={nextFixture.awayClubId === userClub.id ? userChemBoost : 0}
-                autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
-                audioSettings={audioSettings}
-                onFinishMatchday={handleFinishMatchday}
-              />
-            ) : showSeasonEnd && career.seasonComplete ? (
-              <SeasonEndView
-                career={career}
-                onStartNewSeason={handleStartNewSeason}
-                onBackToDashboard={() => handleNavigate('league', 'table')}
-                onOpenAwards={() => handleNavigate('league', 'awards')}
-              />
-            ) : activeTab === 'dashboard' ? (
-              <DashboardView
-                career={career}
-                onNavigate={handleNavigate}
-                onPlayNextMatch={() => setInLiveMatch(true)}
-                onOpenSeasonEnd={() => setShowSeasonEnd(true)}
-              />
-            ) : activeTab === 'tactics' ? (
-              <TacticsView
-                club={userClub}
-                matchday={career.matchday}
-                dressingRoom={career.dressingRoom}
-                onUpdateClub={handleUpdateUserClub}
-                onUpdateTacticalSetup={handleUpdateTacticalSetup}
-                onUpdateSlotInstruction={handleUpdateSlotInstruction}
-                onSetTrainingIntensity={handleSetTrainingIntensity}
-                onRunTacticalTraining={handleRunTacticalTraining}
-                onSetRehabPlan={handleSetRehabPlan}
-                onSetCaptain={handleSetCaptain}
-                autoLineupEnabled={Boolean(career.autoLineupEnabled)}
-                squadRotationEnabled={Boolean(career.squadRotationEnabled)}
-                autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
-                onUpdateAutomationPrefs={handleUpdateAutomationPrefs}
-              />
-            ) : activeTab === 'league' ? (
-              <LeagueHubView
-                career={career}
-                subTab={leagueSubTab}
-                resetSignal={leagueResetTick}
-                onChangeSubTab={setLeagueSubTab}
-              />
-            ) : activeTab === 'transfers' ? (
-              <TransfersView
-                career={career}
-                onBuyPlayer={handleBuyPlayer}
-                onSellPlayer={handleSellPlayer}
-                onNegotiateTransfer={handleNegotiateTransfer}
-                onLoanOut={handleLoanOut}
-                onRecallLoan={handleRecallLoan}
-                onExerciseBuyOption={handleExerciseBuyOption}
-                onSetAvailability={handleSetAvailability}
-                onToggleShortlist={handleToggleShortlist}
-                onSubmitOutgoingOffer={handleSubmitOutgoingOffer}
-                onRespondOutgoingCounter={handleRespondOutgoingCounter}
-                onRespondIncomingOffer={handleRespondIncomingOffer}
-                onResolvePlayerRequest={handleResolvePlayerRequest}
-                onMarkNotificationsRead={handleMarkNotificationsRead}
-                onAcceptManagerOffer={handleAcceptManagerOffer}
-                onNegotiateManagerOffer={handleNegotiateManagerOffer}
-                onRejectManagerOffer={handleRejectManagerOffer}
-              />
-            ) : (
-              <ClubView
-                career={career}
-                theme={theme}
-                audioSettings={audioSettings}
-                onUpdateAudioSettings={handleUpdateAudioSettings}
-                onToggleTheme={toggleTheme}
-                onResetCareer={handleResetCareer}
-                onUpdateManager={handleUpdateManager}
-                onUpgradeStadium={handleUpgradeStadium}
-                onSetTicketTier={handleSetTicketTier}
-                onHostEvent={handleHostEvent}
-                onNegotiateSponsor={handleNegotiateSponsor}
-                onUpgradeCommercial={handleUpgradeCommercial}
-                onInductHallOfFame={handleInductHallOfFame}
-                onRetireShirtNumber={handleRetireShirtNumber}
-                onUpgradeTraining={handleUpgradeTraining}
-                onUpgradeAcademy={handleUpgradeAcademy}
-                onScoutYouth={handleScoutYouth}
-                onPromoteYouth={handlePromoteYouth}
-                onExtendManagerContract={handleExtendManagerContract}
-                onAcceptManagerOffer={handleAcceptManagerOffer}
-                onNegotiateManagerOffer={handleNegotiateManagerOffer}
-                onRejectManagerOffer={handleRejectManagerOffer}
-              />
-            )}
+            <Suspense fallback={<TabSuspenseFallback />}>
+              {inLiveMatch && nextFixture ? (
+                <LiveMatchView
+                  fixture={nextFixture}
+                  homeClub={career.clubs[nextFixture.homeClubId]}
+                  awayClub={career.clubs[nextFixture.awayClubId]}
+                  userClubId={userClub.id}
+                  standings={currentStandings}
+                  rivalry={nextMatchRivalry}
+                  homeChemistryBoost={nextFixture.homeClubId === userClub.id ? userChemBoost : 0}
+                  awayChemistryBoost={nextFixture.awayClubId === userClub.id ? userChemBoost : 0}
+                  autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
+                  audioSettings={audioSettings}
+                  maxCommentaryRows={perfBudget.maxLiveCommentaryRows}
+                  onFinishMatchday={handleFinishMatchday}
+                />
+              ) : showSeasonEnd && career.seasonComplete ? (
+                <SeasonEndView
+                  career={career}
+                  onStartNewSeason={handleStartNewSeason}
+                  onBackToDashboard={() => handleNavigate('league', 'table')}
+                  onOpenAwards={() => handleNavigate('league', 'awards')}
+                />
+              ) : activeTab === 'dashboard' ? (
+                <DashboardView
+                  career={career}
+                  onNavigate={handleNavigate}
+                  onPlayNextMatch={() => setInLiveMatch(true)}
+                  onOpenSeasonEnd={() => setShowSeasonEnd(true)}
+                />
+              ) : activeTab === 'tactics' ? (
+                <TacticsView
+                  club={userClub}
+                  matchday={career.matchday}
+                  dressingRoom={career.dressingRoom}
+                  onUpdateClub={handleUpdateUserClub}
+                  onUpdateTacticalSetup={handleUpdateTacticalSetup}
+                  onUpdateSlotInstruction={handleUpdateSlotInstruction}
+                  onSetTrainingIntensity={handleSetTrainingIntensity}
+                  onRunTacticalTraining={handleRunTacticalTraining}
+                  onSetRehabPlan={handleSetRehabPlan}
+                  onSetCaptain={handleSetCaptain}
+                  autoLineupEnabled={Boolean(career.autoLineupEnabled)}
+                  squadRotationEnabled={Boolean(career.squadRotationEnabled)}
+                  autoSubMinorInjuries={career.autoSubMinorInjuries ?? true}
+                  onUpdateAutomationPrefs={handleUpdateAutomationPrefs}
+                />
+              ) : activeTab === 'league' ? (
+                <LeagueHubView
+                  career={career}
+                  subTab={leagueSubTab}
+                  resetSignal={leagueResetTick}
+                  onChangeSubTab={setLeagueSubTab}
+                />
+              ) : activeTab === 'transfers' ? (
+                <TransfersView
+                  career={career}
+                  initialSearchBatchSize={perfBudget.initialSearchBatchSize}
+                  searchBatchStep={perfBudget.searchBatchStep}
+                  onBuyPlayer={handleBuyPlayer}
+                  onSellPlayer={handleSellPlayer}
+                  onNegotiateTransfer={handleNegotiateTransfer}
+                  onLoanOut={handleLoanOut}
+                  onRecallLoan={handleRecallLoan}
+                  onExerciseBuyOption={handleExerciseBuyOption}
+                  onSetAvailability={handleSetAvailability}
+                  onToggleShortlist={handleToggleShortlist}
+                  onSubmitOutgoingOffer={handleSubmitOutgoingOffer}
+                  onRespondOutgoingCounter={handleRespondOutgoingCounter}
+                  onRespondIncomingOffer={handleRespondIncomingOffer}
+                  onResolvePlayerRequest={handleResolvePlayerRequest}
+                  onMarkNotificationsRead={handleMarkNotificationsRead}
+                  onAcceptManagerOffer={handleAcceptManagerOffer}
+                  onNegotiateManagerOffer={handleNegotiateManagerOffer}
+                  onRejectManagerOffer={handleRejectManagerOffer}
+                />
+              ) : (
+                <ClubView
+                  career={career}
+                  theme={theme}
+                  audioSettings={audioSettings}
+                  onUpdateAudioSettings={handleUpdateAudioSettings}
+                  onToggleTheme={toggleTheme}
+                  onResetCareer={handleResetCareer}
+                  onUpdateManager={handleUpdateManager}
+                  onUpgradeStadium={handleUpgradeStadium}
+                  onSetTicketTier={handleSetTicketTier}
+                  onHostEvent={handleHostEvent}
+                  onNegotiateSponsor={handleNegotiateSponsor}
+                  onUpgradeCommercial={handleUpgradeCommercial}
+                  onInductHallOfFame={handleInductHallOfFame}
+                  onRetireShirtNumber={handleRetireShirtNumber}
+                  onUpgradeTraining={handleUpgradeTraining}
+                  onUpgradeAcademy={handleUpgradeAcademy}
+                  onScoutYouth={handleScoutYouth}
+                  onPromoteYouth={handlePromoteYouth}
+                  onExtendManagerContract={handleExtendManagerContract}
+                  onAcceptManagerOffer={handleAcceptManagerOffer}
+                  onNegotiateManagerOffer={handleNegotiateManagerOffer}
+                  onRejectManagerOffer={handleRejectManagerOffer}
+                />
+              )}
+            </Suspense>
           </main>
 
           {/* Dedicated 5-Tab Mobile Bottom Bar */}
@@ -866,17 +956,6 @@ export default function App() {
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = !showSeasonEnd && activeTab === item.id;
-                const marketAlertCount =
-                  (career.transferOffers ?? []).filter(
-                    (o) =>
-                      (o.direction === 'incoming' || o.status === 'countered') &&
-                      (o.status === 'pending' || o.status === 'countered')
-                  ).length +
-                  (career.playerTransferRequests ?? []).filter((r) => r.status === 'pending').length +
-                  (career.notifications ?? []).filter((n) => !n.read).length;
-                const clubOfferCount = (career.managerOffers ?? []).filter(
-                  (o) => o.status === 'pending' || o.status === 'negotiated'
-                ).length;
                 const showDot =
                   (item.id === 'transfers' && marketAlertCount > 0) ||
                   (item.id === 'club' && clubOfferCount > 0);

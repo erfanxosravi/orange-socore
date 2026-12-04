@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { CareerState } from '../engine/types';
 import { ClubCrest } from './ClubCrest';
@@ -9,17 +9,21 @@ interface FixturesViewProps {
   onSelectClub?: (clubId: string) => void;
 }
 
-export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub }) => {
+export const FixturesView: React.FC<FixturesViewProps> = React.memo(({ career, onSelectClub }) => {
   const { isRtl, t } = useLanguage();
   const defaultMd = Math.min(18, Math.max(1, career.matchday));
   const [selectedMd, setSelectedMd] = useState<number>(defaultMd);
   const [myClubOnly, setMyClubOnly] = useState<boolean>(false);
 
-  const visibleFixtures = myClubOnly
-    ? career.fixtures.filter(
-        (f) => f.homeClubId === career.userClubId || f.awayClubId === career.userClubId
-      )
-    : career.fixtures.filter((f) => f.matchday === selectedMd);
+  const visibleFixtures = useMemo(
+    () =>
+      myClubOnly
+        ? career.fixtures.filter(
+            (f) => f.homeClubId === career.userClubId || f.awayClubId === career.userClubId
+          )
+        : career.fixtures.filter((f) => f.matchday === selectedMd),
+    [career.fixtures, career.userClubId, myClubOnly, selectedMd]
+  );
 
   const PrevIcon = isRtl ? ChevronRight : ChevronLeft;
   const NextIcon = isRtl ? ChevronLeft : ChevronRight;
@@ -88,7 +92,7 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
           return (
             <div
               key={fx.id}
-              className={`p-3.5 space-y-2 ${
+              className={`p-3.5 space-y-2 perf-list-item ${
                 involvesUser ? 'bg-orange-50/50 dark:bg-orange-950/25' : ''
               }`}
             >
@@ -167,4 +171,4 @@ export const FixturesView: React.FC<FixturesViewProps> = ({ career, onSelectClub
       </section>
     </div>
   );
-};
+});

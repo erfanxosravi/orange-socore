@@ -12,7 +12,7 @@ interface NationalityBadgeProps {
   className?: string;
 }
 
-export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
+const MiniFlagSvgInner: React.FC<{ code: string; className?: string }> = ({
   code,
   className = 'w-4 h-3',
 }) => {
@@ -25,7 +25,7 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
     return (
       <svg
         viewBox="0 0 24 16"
-        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0`}
+        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0 perf-svg`}
         aria-hidden="true"
       >
         <rect width="24" height="16" fill="#ffffff" />
@@ -38,7 +38,7 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
     return (
       <svg
         viewBox="0 0 24 16"
-        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0`}
+        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0 perf-svg`}
         aria-hidden="true"
       >
         <rect width="24" height="16" fill="#005eb8" />
@@ -50,7 +50,7 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
     return (
       <svg
         viewBox="0 0 24 16"
-        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0`}
+        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0 perf-svg`}
         aria-hidden="true"
       >
         <rect width="24" height="16" fill="#ffffff" />
@@ -62,7 +62,7 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
     return (
       <svg
         viewBox="0 0 24 16"
-        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0`}
+        className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0 perf-svg`}
         aria-hidden="true"
       >
         <rect width="24" height="16" fill="#ff0000" />
@@ -78,7 +78,7 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
   return (
     <svg
       viewBox="0 0 24 16"
-      className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0`}
+      className={`${className} rounded-[2px] border border-black/15 dark:border-white/15 shrink-0 perf-svg`}
       aria-hidden="true"
     >
       {isVertical ? (
@@ -98,7 +98,9 @@ export const MiniFlagSvg: React.FC<{ code: string; className?: string }> = ({
   );
 };
 
-export const NationalityBadge: React.FC<NationalityBadgeProps> = ({
+export const MiniFlagSvg = React.memo(MiniFlagSvgInner);
+
+const NationalityBadgeInner: React.FC<NationalityBadgeProps> = ({
   nationality,
   secondaryNationality,
   representedNation,
@@ -134,3 +136,5 @@ export const NationalityBadge: React.FC<NationalityBadgeProps> = ({
     </span>
   );
 };
+
+export const NationalityBadge = React.memo(NationalityBadgeInner);

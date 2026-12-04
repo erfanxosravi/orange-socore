@@ -19,6 +19,8 @@ class StadiumAudioEngine {
   private crowdBreathLfo: OscillatorNode | null = null;
   private crowdBreathGain: GainNode | null = null;
   private ambientChantTimer: number | null = null;
+  private pendingTimers = new Set<number>();
+  private visibilityListenerAttached = false;
 
   private settings: AudioSettings = { ...DEFAULT_AUDIO_SETTINGS };
   private variations = new CrowdVariationTracker();
@@ -28,16 +30,80 @@ class StadiumAudioEngine {
   private userVenue: 'home' | 'away' | 'neutral' = 'home';
   private active = false;
 
+  private isPageHidden(): boolean {
+    return typeof document !== 'undefined' && Boolean(document.hidden);
+  }
+
+  private scheduleTimer(fn: () => void, delayMs: number): number | null {
+    if (typeof window === 'undefined') return null;
+    const id = window.setTimeout(() => {
+      this.pendingTimers.delete(id);
+      fn();
+    }, delayMs);
+    this.pendingTimers.add(id);
+    return id;
+  }
+
+  private clearAllPendingTimers(): void {
+    if (typeof window === 'undefined') return;
+    if (this.ambientChantTimer !== null) {
+      window.clearTimeout(this.ambientChantTimer);
+      this.ambientChantTimer = null;
+    }
+    for (const id of this.pendingTimers) {
+      window.clearTimeout(id);
+    }
+    this.pendingTimers.clear();
+  }
+
+  private handleVisibilityChange = (): void => {
+    if (!this.ctx) return;
+    if (this.isPageHidden()) {
+      this.clearAllPendingTimers();
+      if (this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    } else if (this.active && !this.settings.muted) {
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      this.syncContinuousGains();
+      this.scheduleNextAmbientChant();
+    }
+  };
+
+  private ensureVisibilityLifecycle(): void {
+    if (this.visibilityListenerAttached || typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', this.handleVisibilityChange, { passive: true });
+    this.visibilityListenerAttached = true;
+  }
+
+  private bindDisconnectOnEnd(source: AudioScheduledSourceNode, nodes: AudioNode[]): void {
+    source.onended = () => {
+      source.onended = null;
+      for (const node of nodes) {
+        try {
+          node.disconnect();
+        } catch {
+          // Ignore already disconnected nodes
+        }
+      }
+    };
+  }
+
   public updateSettings(next: AudioSettings): void {
     this.settings = { ...next };
-    if (this.active && !next.muted && this.ctx && this.ctx.state === 'suspended') {
+    if (next.muted && this.ctx && this.ctx.state === 'running' && !this.active) {
+      this.ctx.suspend().catch(() => {});
+    } else if (this.active && !next.muted && !this.isPageHidden() && this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     this.syncContinuousGains();
   }
 
   private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined') return null;
+    if (typeof window === 'undefined' || this.isPageHidden()) return null;
+    this.ensureVisibilityLifecycle();
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -198,7 +264,7 @@ class StadiumAudioEngine {
       window.clearTimeout(this.ambientChantTimer);
       this.ambientChantTimer = null;
     }
-    if (!this.active) return;
+    if (!this.active || this.isPageHidden()) return;
 
     // Non-repetitive organic interval between terrace chants (faster in derbies / high energy)
     const baseDelay = this.isHighImportanceMatch ? 4400 : 5800;
@@ -208,7 +274,7 @@ class StadiumAudioEngine {
 
     this.ambientChantTimer = window.setTimeout(() => {
       this.ambientChantTimer = null;
-      if (!this.active) return;
+      if (!this.active || this.isPageHidden()) return;
       if (this.channelVol('crowd') > 0.05) {
         const awayChance = this.userVenue === 'away' ? 0.42 : 0.22;
         const isAwaySection = Math.random() < awayChance;
@@ -225,14 +291,20 @@ class StadiumAudioEngine {
   public stopMatchBed(): void {
     this.active = false;
     this.syncContinuousGains();
-    if (this.ambientChantTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.ambientChantTimer);
-      this.ambientChantTimer = null;
+    this.clearAllPendingTimers();
+    if (this.ctx && this.ctx.state === 'running') {
+      const ctxRef = this.ctx;
+      this.scheduleTimer(() => {
+        if (!this.active && ctxRef.state === 'running') {
+          ctxRef.suspend().catch(() => {});
+        }
+      }, 380);
     }
   }
 
   public playEventPlan(plan: EventAudioPlan): void {
     this.currentEnergy = plan.crowdEnergy;
+    if (this.isPageHidden() || this.settings.muted) return;
     this.syncContinuousGains();
 
     const ctx = this.ensureContext();
@@ -253,12 +325,12 @@ class StadiumAudioEngine {
     if (!ctx) return;
 
     this.triggerCue(ctx, 'whistle-kickoff');
-    window.setTimeout(() => {
+    this.scheduleTimer(() => {
       const c = this.ensureContext();
       if (!c) return;
       this.triggerCue(c, 'ball-kick');
     }, 220);
-    window.setTimeout(() => {
+    this.scheduleTimer(() => {
       const c = this.ensureContext();
       if (!c) return;
       this.triggerCue(c, 'player-celebrate');
@@ -283,18 +355,18 @@ class StadiumAudioEngine {
           break;
         case 'whistle-halftime':
           this.playWhistle(ctx, 0.22, 2900, false);
-          window.setTimeout(() => {
+          this.scheduleTimer(() => {
             const c = this.ensureContext();
             if (c) this.playWhistle(c, 0.38, 2890, false);
           }, 260);
           break;
         case 'whistle-fulltime':
           this.playWhistle(ctx, 0.18, 2920, false);
-          window.setTimeout(() => {
+          this.scheduleTimer(() => {
             const c = this.ensureContext();
             if (c) this.playWhistle(c, 0.18, 2920, false);
           }, 220);
-          window.setTimeout(() => {
+          this.scheduleTimer(() => {
             const c = this.ensureContext();
             if (c) this.playWhistle(c, 0.52, 2900, false);
           }, 440);
@@ -420,10 +492,12 @@ class StadiumAudioEngine {
       air.connect(airFilter);
       airFilter.connect(airGain);
       airGain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(air, [air, airFilter, airGain]);
       air.start(now);
       air.stop(now + Math.min(0.14, duration));
     }
 
+    this.bindDisconnectOnEnd(osc, [osc, harm, lfo, lfoGain, harmGain, gain]);
     osc.start(now);
     harm.start(now);
     lfo.start(now);
@@ -450,6 +524,7 @@ class StadiumAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(osc, [osc, gain]);
     osc.start(now);
     osc.stop(now + 0.12);
 
@@ -467,6 +542,7 @@ class StadiumAudioEngine {
       slap.connect(filter);
       filter.connect(sGain);
       sGain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(slap, [slap, filter, sGain]);
       slap.start(now);
       slap.stop(now + 0.05);
     }
@@ -486,6 +562,7 @@ class StadiumAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(osc, [osc, gain]);
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -511,6 +588,7 @@ class StadiumAudioEngine {
       slide.connect(filter);
       filter.connect(g);
       g.connect(ctx.destination);
+      this.bindDisconnectOnEnd(slide, [slide, filter, g]);
       slide.start(now);
       slide.stop(now + 0.22);
     }
@@ -525,6 +603,7 @@ class StadiumAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.17);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(osc, [osc, gain]);
     osc.start(now + 0.03);
     osc.stop(now + 0.17);
   }
@@ -544,6 +623,7 @@ class StadiumAudioEngine {
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
     osc.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(osc, [osc, gain]);
     osc.start(now);
     osc.stop(now + 0.11);
 
@@ -561,6 +641,7 @@ class StadiumAudioEngine {
       dive.connect(filter);
       filter.connect(dGain);
       dGain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(dive, [dive, filter, dGain]);
       dive.start(now + 0.08);
       dive.stop(now + 0.32);
     }
@@ -585,6 +666,7 @@ class StadiumAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, now + decay);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(osc, [osc, gain]);
       osc.start(now);
       osc.stop(now + decay);
     }
@@ -678,6 +760,7 @@ class StadiumAudioEngine {
     f1.connect(gain);
     f2.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(osc, [osc, f1, f2, gain]);
 
     osc.start(startTime);
     osc.stop(startTime + duration + 0.01);
@@ -763,6 +846,7 @@ class StadiumAudioEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(src, [src, filter, gain]);
     src.start(now);
     src.stop(now + dur + 0.02);
   }
@@ -775,7 +859,7 @@ class StadiumAudioEngine {
     this.crowdBodyGain.gain.setTargetAtTime(0.02, now, 0.12);
     this.crowdAirGain.gain.cancelScheduledValues(now);
     this.crowdAirGain.gain.setTargetAtTime(0.008, now, 0.12);
-    window.setTimeout(() => {
+    this.scheduleTimer(() => {
       if (this.active) this.syncContinuousGains();
     }, 1100);
   }
@@ -810,6 +894,7 @@ class StadiumAudioEngine {
       osc.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(osc, [osc, filter, gain]);
       osc.start(now);
       osc.stop(now + dur + 0.02);
     }
@@ -826,6 +911,7 @@ class StadiumAudioEngine {
     wGain.gain.exponentialRampToValueAtTime(0.001, now + dur * 0.85);
     wOsc.connect(wGain);
     wGain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(wOsc, [wOsc, wGain]);
     wOsc.start(now + 0.08);
     wOsc.stop(now + dur * 0.88);
   }
@@ -890,6 +976,7 @@ class StadiumAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.16);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(osc, [osc, gain]);
       osc.start(now + offset);
       osc.stop(now + offset + 0.17);
     }
@@ -934,6 +1021,7 @@ class StadiumAudioEngine {
       src.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
+      this.bindDisconnectOnEnd(src, [src, filter, gain]);
       src.start(now + off);
       src.stop(now + off + 0.1);
     }
@@ -971,6 +1059,7 @@ class StadiumAudioEngine {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
+    this.bindDisconnectOnEnd(src, [src, filter, gain]);
     src.start(start);
     src.stop(start + duration + 0.03);
   }

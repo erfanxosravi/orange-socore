@@ -183,7 +183,8 @@ export function getMatchAtmosphereProfile(
   userClubId: string,
   standings: StandingsRow[] = [],
   matchday = 1,
-  totalMatchdays = 18
+  totalMatchdays = 18,
+  competitionContext?: { competitionId?: string; stage?: string; isFinal?: boolean }
 ): MatchAtmosphereProfile {
   const userVenue: 'home' | 'away' | 'neutral' =
     homeClub.id === userClubId ? 'home' : awayClub.id === userClubId ? 'away' : 'neutral';
@@ -192,10 +193,20 @@ export function getMatchAtmosphereProfile(
   const homeRank = standings.find((r) => r.clubId === homeClub.id)?.rank ?? 5;
   const awayRank = standings.find((r) => r.clubId === awayClub.id)?.rank ?? 5;
   const isLateSeason = matchday >= Math.max(12, totalMatchdays - 4);
+  const isIntl = Boolean(competitionContext?.competitionId);
+  const isIntlKnockout =
+    competitionContext?.stage === 'quarter-finals' ||
+    competitionContext?.stage === 'semi-finals';
+  const isIntlFinal =
+    Boolean(competitionContext?.isFinal) ||
+    competitionContext?.stage === 'final' ||
+    competitionContext?.stage === 'super-cup';
   const isFinal =
-    matchday >= totalMatchdays && (homeRank <= 2 || awayRank <= 2 || Math.abs(homeRank - awayRank) <= 1);
+    isIntlFinal ||
+    (matchday >= totalMatchdays && (homeRank <= 2 || awayRank <= 2 || Math.abs(homeRank - awayRank) <= 1));
   const isDecider =
     isFinal ||
+    isIntlKnockout ||
     (isLateSeason && (homeRank <= 3 || awayRank <= 3)) ||
     (homeRank <= 2 && awayRank <= 2 && matchday >= 6);
 
@@ -205,23 +216,30 @@ export function getMatchAtmosphereProfile(
   );
 
   let intensityBase = 0.52 + (stadiumScale - 0.65) * 0.45;
+  if (isIntl) intensityBase += 0.14;
+  if (isIntlKnockout) intensityBase += 0.1;
   if (isDerby) intensityBase += 0.24;
   if (isDecider) intensityBase += 0.16;
-  if (isFinal) intensityBase += 0.08;
+  if (isFinal) intensityBase += 0.12;
   intensityBase = Math.max(0.45, Math.min(1.0, Number(intensityBase.toFixed(2))));
 
-  const atmosphereLabel =
-    isDerby && isDecider
-      ? 'Electric Title Derby'
-      : isFinal
-        ? 'Championship Final Atmosphere'
-        : isDerby
-          ? 'Fierce Rivalry'
-          : isDecider
-            ? 'High-Stakes Decider'
-            : stadiumScale >= 0.9
-              ? 'Packed Fortress'
-              : 'Matchday Crowd';
+  const atmosphereLabel = isIntlFinal
+    ? 'Continental Grand Final'
+    : isIntlKnockout
+      ? 'European Knockout Night'
+      : isIntl
+        ? 'Continental Matchday Night'
+        : isDerby && isDecider
+          ? 'Electric Title Derby'
+          : isFinal
+            ? 'Championship Final Atmosphere'
+            : isDerby
+              ? 'Fierce Rivalry'
+              : isDecider
+                ? 'High-Stakes Decider'
+                : stadiumScale >= 0.9
+                  ? 'Packed Fortress'
+                  : 'Matchday Crowd';
 
   return {
     homeClubId: homeClub.id,

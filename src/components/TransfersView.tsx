@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -30,6 +30,7 @@ import {
 } from '../engine/transferRequests';
 import type {
   CareerState,
+  Club,
   ContractOffer,
   ManagerJobOffer,
   Position,
@@ -44,6 +45,8 @@ import { NationalityBadge } from './NationalityBadge';
 
 interface TransfersViewProps {
   career: CareerState;
+  initialSearchBatchSize?: number;
+  searchBatchStep?: number;
   onBuyPlayer: (targetId: string) => string | undefined;
   onSellPlayer: (playerId: string) => string | undefined;
   onNegotiateTransfer?: (
@@ -102,8 +105,10 @@ type MarketTab =
 
 const POS_FILTERS: ('ALL' | Position)[] = ['ALL', 'GK', 'DEF', 'MID', 'FWD'];
 
-export const TransfersView: React.FC<TransfersViewProps> = ({
+export const TransfersView: React.FC<TransfersViewProps> = React.memo(({
   career,
+  initialSearchBatchSize = 24,
+  searchBatchStep = 24,
   onBuyPlayer,
   onSellPlayer,
   onNegotiateTransfer,
@@ -152,8 +157,15 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   const [jobSalaryDraft, setJobSalaryDraft] = useState<number>(40_000);
   const [jobYearsDraft, setJobYearsDraft] = useState<number>(3);
 
+  const deferredQuery = useDeferredValue(query);
+  const [visibleSearchLimit, setVisibleSearchLimit] = useState<number>(initialSearchBatchSize);
+
+  useEffect(() => {
+    setVisibleSearchLimit(initialSearchBatchSize);
+  }, [deferredQuery, natFilter, posFilter, clubFilter, minOvrFilter, availFilter, initialSearchBatchSize]);
+
   const userClub = career.clubs[career.userClubId];
-  const harmony = getClubHarmony(userClub);
+  const harmony = useMemo(() => getClubHarmony(userClub), [userClub]);
   const loans = career.activeLoans ?? [];
   const news = career.transferNews ?? [];
   const offers = career.transferOffers ?? [];
@@ -183,56 +195,98 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
     [offers, dealTypeFilter]
   );
 
-  const pendingIncomingCount = offers.filter(
-    (o) => o.direction === 'incoming' && (o.status === 'pending' || o.status === 'countered')
-  ).length;
-  const activeOutgoingCount = offers.filter(
-    (o) => o.direction === 'outgoing' && (o.status === 'pending' || o.status === 'countered')
-  ).length;
-  const pendingRequestsCount = playerRequests.filter((r) => r.status === 'pending').length;
-  const unreadNotifsCount = notifications.filter((n) => !n.read).length;
-  const pendingJobsCount = managerOffers.filter(
-    (o) => o.status === 'pending' || o.status === 'negotiated'
-  ).length;
+  const { pendingIncomingCount, activeOutgoingCount } = useMemo(() => {
+    let incoming = 0;
+    let outgoing = 0;
+    for (const o of offers) {
+      if (o.status !== 'pending' && o.status !== 'countered') continue;
+      if (o.direction === 'incoming') incoming++;
+      else if (o.direction === 'outgoing') outgoing++;
+    }
+    return { pendingIncomingCount: incoming, activeOutgoingCount: outgoing };
+  }, [offers]);
 
-  const worldResults = useMemo(
-    () =>
-      searchAllWorldPlayers(
-        career,
-        {
-          query,
-          nationality: natFilter,
-          position: posFilter,
-          clubId: clubFilter,
-          minRating: minOvrFilter,
-          availability: availFilter,
-        },
-        lang
-      ),
-    [career, query, natFilter, posFilter, clubFilter, minOvrFilter, availFilter, lang]
+  const pendingRequestsCount = useMemo(
+    () => playerRequests.filter((r) => r.status === 'pending').length,
+    [playerRequests]
+  );
+  const unreadNotifsCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+  const activeManagerOffers = useMemo(
+    () => managerOffers.filter((o) => o.status === 'pending' || o.status === 'negotiated'),
+    [managerOffers]
+  );
+  const pendingJobsCount = activeManagerOffers.length;
+
+  const worldResults = useMemo(() => {
+    if (tab !== 'search') return [];
+    return searchAllWorldPlayers(
+      career,
+      {
+        query: deferredQuery,
+        nationality: natFilter,
+        position: posFilter,
+        clubId: clubFilter,
+        minRating: minOvrFilter,
+        availability: availFilter,
+      },
+      lang
+    );
+  }, [tab, career, deferredQuery, natFilter, posFilter, clubFilter, minOvrFilter, availFilter, lang]);
+
+  const visibleWorldResults = useMemo(
+    () => worldResults.slice(0, visibleSearchLimit),
+    [worldResults, visibleSearchLimit]
   );
 
-  const shortlistResults = useMemo(
-    () =>
-      searchAllWorldPlayers(
-        career,
-        {
-          availability: 'shortlist',
-          includeUserClub: false,
-        },
-        lang
-      ),
-    [career, lang]
-  );
+  const marketById = useMemo(() => {
+    const map = new Map<string, TransferTarget>();
+    for (const target of career.transferMarket) {
+      map.set(target.id, target);
+    }
+    return map;
+  }, [career.transferMarket]);
+
+  const shortlistResults = useMemo(() => {
+    if (tab !== 'shortlist') return [];
+    return searchAllWorldPlayers(
+      career,
+      {
+        availability: 'shortlist',
+        includeUserClub: false,
+      },
+      lang
+    );
+  }, [tab, career, lang]);
+
+  const squadIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    userClub.squad.forEach((p, idx) => map.set(p.id, idx));
+    return map;
+  }, [userClub.squad]);
 
   const filteredSquad = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    if (tab !== 'list') return [];
+    const q = deferredQuery.trim().toLowerCase();
     return userClub.squad.filter((p) => {
       if (posFilter !== 'ALL' && p.position !== posFilter) return false;
       if (q && !p.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [userClub.squad, posFilter, query]);
+  }, [tab, userClub.squad, posFilter, deferredQuery]);
+
+  const interestedByPlayerId = useMemo(() => {
+    const map = new Map<string, Club[]>();
+    if (tab !== 'list') return map;
+    for (const player of filteredSquad) {
+      if (getPlayerAvailabilityStatus(player) !== 'not-for-sale') {
+        map.set(player.id, getInterestedClubsForPlayer(career, player));
+      }
+    }
+    return map;
+  }, [tab, career, filteredSquad]);
 
   const allClubsSorted = useMemo(
     () =>
@@ -937,7 +991,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                   const active = offer.status === 'pending' || offer.status === 'countered';
                   const isCountering = counterDraftId === offer.id;
                   return (
-                    <div key={offer.id} className="p-4 space-y-2.5">
+                    <div key={offer.id} className="p-4 space-y-2.5 perf-list-item">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -1087,7 +1141,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                   const active = offer.status === 'pending' || offer.status === 'countered';
                   const isCountering = counterDraftId === offer.id;
                   return (
-                    <div key={offer.id} className="p-4 space-y-2.5">
+                    <div key={offer.id} className="p-4 space-y-2.5 perf-list-item">
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <NationalityBadge nationality={offer.playerNationality} compact />
@@ -1218,17 +1272,17 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           <section className="border border-neutral-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-900 divide-y divide-neutral-100 dark:divide-neutral-800/80 overflow-hidden">
             <div className="px-4 py-3 font-semibold text-sm">{t('tr.transferListTitle')}</div>
             {filteredSquad.map((player) => {
-              const squadIdx = userClub.squad.findIndex((p) => p.id === player.id);
+              const squadIdx = squadIndexMap.get(player.id) ?? -1;
               const isBench = squadIdx >= 11;
               const minReached = userClub.squad.length <= 16;
               const chem = getPlayerChemistryInfo(player);
               const avail = getPlayerAvailabilityStatus(player);
               const askPrice =
                 player.askingPrice ?? Math.round((player.value * 0.95) / 100_000) * 100_000;
-              const interested = getInterestedClubsForPlayer(career, player);
+              const interested = interestedByPlayerId.get(player.id) ?? [];
 
               return (
-                <div key={player.id} className="p-3.5 space-y-2.5">
+                <div key={player.id} className="p-3.5 space-y-2.5 perf-list-item">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -1448,7 +1502,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 aria-label={t('tr.filterByNat')}
                 value={natFilter}
                 onChange={(e) => setNatFilter(e.target.value)}
-                className="h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
+                className="w-full min-w-0 h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
               >
                 <option value="ALL">{t('tr.allNations')}</option>
                 {ALL_COUNTRY_CODES.map((code) => (
@@ -1462,7 +1516,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 aria-label={t('tr.filterByClub')}
                 value={clubFilter}
                 onChange={(e) => setClubFilter(e.target.value)}
-                className="h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
+                className="w-full min-w-0 h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
               >
                 <option value="ALL">{t('tr.allClubs')}</option>
                 {allClubsSorted.map((c) => (
@@ -1476,7 +1530,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 aria-label={t('tr.minOvr')}
                 value={minOvrFilter}
                 onChange={(e) => setMinOvrFilter(Number(e.target.value))}
-                className="h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
+                className="w-full min-w-0 h-10 px-2 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-xs font-medium"
               >
                 <option value={0}>{t('tr.minOvr')}: 0+</option>
                 <option value={75}>75+ OVR</option>
@@ -1498,7 +1552,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                   key={a.id}
                   type="button"
                   onClick={() => setAvailFilter(a.id)}
-                  className={`min-h-[34px] px-1 text-[11px] font-semibold rounded-lg truncate cursor-pointer ${
+                  className={`min-h-[36px] px-1.5 py-1 text-[10px] leading-tight font-semibold rounded-lg text-center cursor-pointer flex items-center justify-center ${
                     availFilter === a.id
                       ? 'bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-xs'
                       : 'text-neutral-600 dark:text-neutral-400'
@@ -1520,81 +1574,100 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                 {t('transfers.noTargets')}
               </div>
             ) : (
-              worldResults.slice(0, 60).map((item) => {
-                const marketMatch = item.marketTargetId
-                  ? career.transferMarket.find((m) => m.id === item.marketTargetId)
-                  : undefined;
-                return (
-                  <div key={item.id} className="p-3.5 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 shrink-0">
-                            {item.player.role}
-                          </span>
-                          <NationalityBadge nationality={item.player.nationality} compact />
-                          <span className="font-semibold text-sm truncate">{item.player.name}</span>
-                          <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
-                            {item.player.rating} {t('setup.ovr')}
-                          </span>
+              <>
+                {visibleWorldResults.map((item) => {
+                  const marketMatch = item.marketTargetId
+                    ? marketById.get(item.marketTargetId)
+                    : undefined;
+                  return (
+                    <div key={item.id} className="p-3.5 space-y-2.5 perf-list-item">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className="font-mono-num text-[11px] font-bold px-1.5 py-0.5 rounded bg-neutral-100 dark:bg-neutral-800 shrink-0">
+                              {item.player.role}
+                            </span>
+                            <NationalityBadge nationality={item.player.nationality} compact />
+                            <span dir="auto" className="font-semibold text-sm truncate">
+                              {item.player.name}
+                            </span>
+                            <span className="font-mono-num text-xs font-bold text-orange-600 dark:text-orange-400 shrink-0">
+                              {item.player.rating} {t('setup.ovr')}
+                            </span>
+                          </div>
+                          <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
+                            {item.clubName} · {t('setup.ageUnit', { age: item.player.age })} ·{' '}
+                            <span className="ltr-nums font-semibold text-neutral-800 dark:text-neutral-200">
+                              {formatMoney(item.askingPrice)}
+                            </span>
+                          </div>
+                          <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                            {statusLabel(item.availabilityStatus)}
+                          </div>
                         </div>
-                        <div className="text-xs text-neutral-500 dark:text-neutral-400 truncate">
-                          {item.clubName} · {t('setup.ageUnit', { age: item.player.age })} ·{' '}
-                          <span className="ltr-nums font-semibold text-neutral-800 dark:text-neutral-200">
-                            {formatMoney(item.askingPrice)}
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                          {statusLabel(item.availabilityStatus)}
-                        </div>
+
+                        {onToggleShortlist && (
+                          <button
+                            type="button"
+                            aria-label={
+                              item.isShortlisted ? t('player.followingPlayer') : t('player.followPlayer')
+                            }
+                            onClick={() => onToggleShortlist(item.player.id)}
+                            className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer ${
+                              item.isShortlisted
+                                ? 'border-orange-500 bg-orange-500/10 text-orange-600 dark:text-orange-400'
+                                : 'border-neutral-200 dark:border-neutral-700 text-neutral-500'
+                            }`}
+                          >
+                            <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {item.isShortlisted ? t('player.followingPlayer') : t('player.followPlayer')}
+                            </span>
+                          </button>
+                        )}
                       </div>
 
-                      {onToggleShortlist && (
+                      <div className={`grid gap-2 ${marketMatch ? 'grid-cols-2' : 'grid-cols-1'}`}>
                         <button
                           type="button"
-                          aria-label={
-                            item.isShortlisted ? t('player.followingPlayer') : t('player.followPlayer')
-                          }
-                          onClick={() => onToggleShortlist(item.player.id)}
-                          className={`min-h-[36px] px-2.5 rounded-xl border text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer ${
-                            item.isShortlisted
-                              ? 'border-orange-500 bg-orange-500/10 text-orange-600 dark:text-orange-400'
-                              : 'border-neutral-200 dark:border-neutral-700 text-neutral-500'
-                          }`}
+                          onClick={() => openWorldRequestModal(item)}
+                          className="min-h-[40px] px-3 rounded-xl border border-orange-600/40 text-orange-700 dark:text-orange-300 bg-orange-50/50 dark:bg-orange-950/25 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>
-                            {item.isShortlisted ? t('player.followingPlayer') : t('player.followPlayer')}
-                          </span>
+                          <Handshake className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>{t('tr.requestTransferBtn')}</span>
                         </button>
-                      )}
-                    </div>
 
-                    <div className={`grid gap-2 ${marketMatch ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                      <button
-                        type="button"
-                        onClick={() => openWorldRequestModal(item)}
-                        className="min-h-[40px] px-3 rounded-xl border border-orange-600/40 text-orange-700 dark:text-orange-300 bg-orange-50/50 dark:bg-orange-950/25 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Handshake className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>{t('tr.requestTransferBtn')}</span>
-                      </button>
-
-                      {marketMatch && (
-                        <button
-                          type="button"
-                          disabled={userClub.budget < marketMatch.askingPrice}
-                          onClick={() => handleInstantMarketSign(marketMatch)}
-                          className="min-h-[40px] px-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:text-neutral-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                        >
-                          <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{t('transfers.sign')}</span>
-                        </button>
-                      )}
+                        {marketMatch && (
+                          <button
+                            type="button"
+                            disabled={userClub.budget < marketMatch.askingPrice}
+                            onClick={() => handleInstantMarketSign(marketMatch)}
+                            className="min-h-[40px] px-3 rounded-xl bg-orange-500 hover:bg-orange-400 disabled:bg-neutral-200 dark:disabled:bg-neutral-800 disabled:text-neutral-400 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{t('transfers.sign')}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
+                  );
+                })}
+                {visibleWorldResults.length < worldResults.length && (
+                  <div className="p-3 bg-neutral-50/60 dark:bg-neutral-900">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleSearchLimit((n) => n + searchBatchStep)}
+                      className="w-full min-h-[44px] px-4 rounded-xl border border-neutral-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-xs font-semibold text-orange-600 dark:text-orange-400 hover:bg-neutral-50 dark:hover:bg-neutral-700 cursor-pointer"
+                    >
+                      {t('tr.showMore', {
+                        count: Math.min(searchBatchStep, worldResults.length - visibleWorldResults.length),
+                        shown: visibleWorldResults.length,
+                        total: worldResults.length,
+                      })}
+                    </button>
                   </div>
-                );
-              })
+                )}
+              </>
             )}
           </section>
         </div>
@@ -1616,7 +1689,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           ) : (
             <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
               {shortlistResults.map((item) => (
-                <div key={item.id} className="p-3.5 space-y-2">
+                <div key={item.id} className="p-3.5 space-y-2 perf-list-item">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-semibold text-sm flex items-center gap-1.5">
@@ -1749,15 +1822,13 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
               {pendingJobsCount}
             </span>
           </div>
-          {managerOffers.filter((o) => o.status === 'pending' || o.status === 'negotiated').length === 0 ? (
+          {activeManagerOffers.length === 0 ? (
             <div className="p-6 text-center text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
               {t('tr.noJobOffers')}
             </div>
           ) : (
             <div className="divide-y divide-neutral-100 dark:divide-neutral-800/80">
-              {managerOffers
-                .filter((o) => o.status === 'pending' || o.status === 'negotiated')
-                .map((offer: ManagerJobOffer) => {
+              {activeManagerOffers.map((offer: ManagerJobOffer) => {
                   const isNeg = negotiatingJobId === offer.id;
                   return (
                     <div key={offer.id} className="p-4 space-y-3">
@@ -1923,4 +1994,4 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -833,6 +833,9 @@ function toNominee(p: EvaluatedPlayer, awardScore: number): AwardNominee {
   };
 }
 
+const rankingsCache = new WeakMap<Record<string, Club>, Map<string, GlobalRankingsSnapshot>>();
+const projectedAwardsCache = new WeakMap<Record<string, Club>, Map<string, AwardResult[]>>();
+
 export function computeGlobalRankings(
   clubs: Record<string, Club>,
   userClubId: string,
@@ -841,6 +844,12 @@ export function computeGlobalRankings(
   leagueChampionClubId?: string,
   matchday = 18
 ): GlobalRankingsSnapshot {
+  const key = `${userClubId}|${season}|${leagueChampionClubId ?? ''}|${matchday}`;
+  let clubCache = rankingsCache.get(clubs);
+  if (!intlState) {
+    const cached = clubCache?.get(key);
+    if (cached) return cached;
+  }
   const pool = buildEvaluatedPlayerPool(clubs, userClubId, intlState, leagueChampionClubId, matchday);
   const rankSlice = (items: EvaluatedPlayer[], limit = 10): AwardNominee[] =>
     [...items]
@@ -848,7 +857,7 @@ export function computeGlobalRankings(
       .slice(0, limit)
       .map((p) => toNominee(p, p.score));
 
-  return {
+  const result: GlobalRankingsSnapshot = {
     season,
     world: rankSlice(pool, 15),
     europe: rankSlice(pool.filter((p) => p.confederation === 'UEFA'), 10),
@@ -864,6 +873,14 @@ export function computeGlobalRankings(
       FWD: rankSlice(pool.filter((p) => p.position === 'FWD'), 8),
     },
   };
+  if (!intlState) {
+    if (!clubCache) {
+      clubCache = new Map();
+      rankingsCache.set(clubs, clubCache);
+    }
+    clubCache.set(key, result);
+  }
+  return result;
 }
 
 export function createInitialGlobalAwardsState(
@@ -887,6 +904,11 @@ export function evaluateProjectedAwards(
   leagueChampionClubId?: string,
   matchday = 18
 ): AwardResult[] {
+  const key = `${userClubId}|${leagueChampionClubId ?? ''}|${matchday}`;
+  let clubCache = projectedAwardsCache.get(clubs);
+  if (clubCache && clubCache.has(key) && !intlState) {
+    return clubCache.get(key)!;
+  }
   const pool = buildEvaluatedPlayerPool(clubs, userClubId, intlState, leagueChampionClubId, matchday);
   const results: AwardResult[] = [];
 
@@ -924,6 +946,14 @@ export function evaluateProjectedAwards(
       finalists,
       nominees,
     });
+  }
+
+  if (!intlState) {
+    if (!clubCache) {
+      clubCache = new Map();
+      projectedAwardsCache.set(clubs, clubCache);
+    }
+    clubCache.set(key, results);
   }
 
   return results;

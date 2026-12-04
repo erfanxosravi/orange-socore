@@ -35,6 +35,83 @@ export function saveCareer(state: CareerState): void {
   }
 }
 
+let pendingCareerState: CareerState | null = null;
+let pendingSaveTimeout: number | null = null;
+let pendingIdleHandle: number | null = null;
+
+export function clearPendingCareerSave(): void {
+  pendingCareerState = null;
+  if (typeof window === 'undefined') return;
+  if (pendingSaveTimeout !== null) {
+    window.clearTimeout(pendingSaveTimeout);
+    pendingSaveTimeout = null;
+  }
+  if (pendingIdleHandle !== null) {
+    const win = window as Window & { cancelIdleCallback?: (id: number) => void };
+    win.cancelIdleCallback?.(pendingIdleHandle);
+    pendingIdleHandle = null;
+  }
+}
+
+export function flushPendingCareerSave(): void {
+  const snapshot = pendingCareerState;
+  clearPendingCareerSave();
+  if (snapshot) {
+    saveCareer(snapshot);
+  }
+}
+
+export function scheduleSaveCareer(state: CareerState, delayMs = 450): void {
+  if (typeof window === 'undefined') {
+    saveCareer(state);
+    return;
+  }
+  pendingCareerState = state;
+  if (pendingSaveTimeout !== null) {
+    window.clearTimeout(pendingSaveTimeout);
+    pendingSaveTimeout = null;
+  }
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (pendingIdleHandle !== null) {
+    win.cancelIdleCallback?.(pendingIdleHandle);
+    pendingIdleHandle = null;
+  }
+
+  pendingSaveTimeout = window.setTimeout(() => {
+    pendingSaveTimeout = null;
+    if (typeof win.requestIdleCallback === 'function') {
+      pendingIdleHandle = win.requestIdleCallback(
+        () => {
+          pendingIdleHandle = null;
+          flushPendingCareerSave();
+        },
+        { timeout: 1200 }
+      );
+    } else {
+      flushPendingCareerSave();
+    }
+  }, Math.max(80, delayMs));
+}
+
+export function registerLifecycleSaveFlush(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+  const onPageHide = () => flushPendingCareerSave();
+  const onVisibilityChange = () => {
+    if (document.hidden) flushPendingCareerSave();
+  };
+  window.addEventListener('pagehide', onPageHide);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  return () => {
+    window.removeEventListener('pagehide', onPageHide);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  };
+}
+
 export function migrateCareerState(parsed: CareerState): CareerState {
   if (!parsed.hallOfFame || !parsed.retiredNumbers) {
     const seeded = buildInitialHallOfFameAndRetired(parsed.clubs);
@@ -188,6 +265,7 @@ export function loadCareer(): CareerState | null {
 }
 
 export function clearSavedCareer(): void {
+  clearPendingCareerSave();
   try {
     localStorage.removeItem(CAREER_STORAGE_KEY);
   } catch {

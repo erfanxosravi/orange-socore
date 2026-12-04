@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { getClubsForLeague } from '../engine/data';
 import { formatFormLetter } from '../engine/i18n';
@@ -14,11 +14,20 @@ interface StandingsViewProps {
   onSelectClub?: (clubId: string) => void;
 }
 
-export const StandingsView: React.FC<StandingsViewProps> = ({ career, mode, onSelectClub }) => {
+export const StandingsView: React.FC<StandingsViewProps> = React.memo(({ career, mode, onSelectClub }) => {
   const { lang, isRtl, t } = useLanguage();
-  const leagueClubs = getClubsForLeague(career.clubs, career.leagueId);
-  const standings = computeStandings(leagueClubs, career.fixtures);
-  const scorers = computeTopScorers(leagueClubs, 20);
+  const leagueClubs = useMemo(
+    () => getClubsForLeague(career.clubs, career.leagueId),
+    [career.clubs, career.leagueId]
+  );
+  const standings = useMemo(
+    () => (mode === 'table' ? computeStandings(leagueClubs, career.fixtures) : []),
+    [mode, leagueClubs, career.fixtures]
+  );
+  const scorers = useMemo(
+    () => (mode === 'scorers' ? computeTopScorers(leagueClubs, 20) : []),
+    [mode, leagueClubs]
+  );
   const ChevronEnd = isRtl ? ChevronLeft : ChevronRight;
 
   if (mode === 'table') {
@@ -159,7 +168,7 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ career, mode, onSe
             key={entry.player.id}
             type="button"
             onClick={() => onSelectClub?.(entry.clubId)}
-            className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-start transition-colors ${
+            className={`w-full px-3.5 py-3 flex items-center justify-between gap-3 text-start transition-colors perf-list-row-sm ${
               onSelectClub
                 ? 'cursor-pointer hover:bg-neutral-50 dark:hover:bg-neutral-800/50 active:bg-neutral-100 dark:active:bg-neutral-800'
                 : ''
@@ -196,4 +205,4 @@ export const StandingsView: React.FC<StandingsViewProps> = ({ career, mode, onSe
       })}
     </section>
   );
-};
+});

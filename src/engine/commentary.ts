@@ -286,6 +286,12 @@ export function buildBroadcastCommentaryLine(
         );
 
       case 'halftime':
+        if (event.minute === 90) {
+          return `پایان ۹۰ دقیقه با نتیجه ${scoreH} بر ${scoreA} — بازی به وقت‌های اضافه کشیده شد!`;
+        }
+        if (event.minute === 105) {
+          return `پایان نیمه نخست وقت اضافه: ${homeClub.shortName} ${scoreH} - ${scoreA} ${awayClub.shortName}.`;
+        }
         return pickVariant(
           [
             `سوت پایان نیمه نخست: ${homeClub.shortName} ${scoreH} - ${scoreA} ${awayClub.shortName}.`,
@@ -295,6 +301,17 @@ export function buildBroadcastCommentaryLine(
         );
 
       case 'fulltime':
+        if (event.situationTag === 'penalty-goal' && event.playerName) {
+          return `پایان ضربات پنالتی! ${event.playerName} (${scoreH}-${scoreA}${event.gkName ? ` · پنالتی ${event.gkName}` : ''}) پیروز نبرد دراماتیک شد!`;
+        }
+        if (event.minute >= 120) {
+          if (scoreH > scoreA) {
+            return `پایان وقت اضافه! پیروزی دراماتیک ${homeClub.name} با نتیجه ${scoreH} بر ${scoreA}!`;
+          }
+          if (scoreA > scoreH) {
+            return `پایان وقت اضافه! پیروزی فراموش‌نشدنی ${awayClub.name} با نتیجه ${scoreA} بر ${scoreH}!`;
+          }
+        }
         if (scoreH > scoreA) {
           return `سوت پایان مسابقه! پیروزی ${homeClub.name} با نتیجه ${scoreH} بر ${scoreA} در مقابل ${awayClub.name}!`;
         }
@@ -540,6 +557,12 @@ export function buildBroadcastCommentaryLine(
       );
 
     case 'halftime':
+      if (event.minute === 90) {
+        return `90 minutes complete (${homeClub.shortName} ${scoreH} - ${scoreA} ${awayClub.shortName}) — Extra Time is underway!`;
+      }
+      if (event.minute === 105) {
+        return `End of Extra Time first half: ${homeClub.shortName} ${scoreH} - ${scoreA} ${awayClub.shortName}. Fifteen minutes left!`;
+      }
       return pickVariant(
         [
           `Half-time whistle at ${homeClub.stadium}: ${homeClub.shortName} ${scoreH} - ${scoreA} ${awayClub.shortName}.`,
@@ -549,6 +572,17 @@ export function buildBroadcastCommentaryLine(
       );
 
     case 'fulltime':
+      if (event.situationTag === 'penalty-goal' && event.playerName) {
+        return `PENALTY SHOOTOUT WINNERS! ${event.playerName} triumph after dramatic spot-kicks (${scoreH}-${scoreA}${event.gkName ? `, ${event.gkName} on pens` : ''})!`;
+      }
+      if (event.minute >= 120) {
+        if (scoreH > scoreA) {
+          return `Full-time after Extra Time! ${homeClub.name} prevail ${scoreH}-${scoreA}!`;
+        }
+        if (scoreA > scoreH) {
+          return `Full-time after Extra Time! ${awayClub.name} claim a thrilling ${scoreA}-${scoreH} victory!`;
+        }
+      }
       if (scoreH > scoreA) {
         return `Full-time! ${homeClub.name} triumph ${scoreH}-${scoreA} at ${homeClub.stadium}!`;
       }

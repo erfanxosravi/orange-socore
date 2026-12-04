@@ -637,6 +637,41 @@ export type CompetitionStage =
   | 'final'
   | 'super-cup';
 
+export type CompetitionFormat = 'league-phase' | 'group-stage' | 'knockout-bracket' | 'super-cup';
+
+export interface PenaltyShootoutAttempt {
+  teamId: string;
+  playerName: string;
+  scored: boolean;
+  round: number;
+}
+
+export interface CompetitionMatchReport {
+  homePossession: number;
+  awayPossession: number;
+  homeShots: number;
+  awayShots: number;
+  homeOnTarget: number;
+  awayOnTarget: number;
+  homeXG: number;
+  awayXG: number;
+  refereeName?: string;
+  refereeStyle?: RefereeStyle;
+  refereeRating?: number;
+  yellowCards?: number;
+  redCards?: number;
+  homeFormation?: FormationId;
+  awayFormation?: FormationId;
+  events?: MatchEvent[];
+}
+
+export interface CompetitionGroup {
+  groupId: 'A' | 'B';
+  nameEn: string;
+  nameFa: string;
+  standings: CompetitionStandingsRow[];
+}
+
 export interface InternationalClubSummary {
   id: string;
   name: string;
@@ -677,8 +712,9 @@ export interface CompetitionMatch {
   id: string;
   competitionId: InternationalCompetitionId;
   stage: CompetitionStage;
-  roundNumber: number; // 1..6 for league phase, 7=QF1, 8=QF2, 9=SF1, 10=SF2, 11=Final, 0=Super Cup
+  roundNumber: number; // 1..6 for league/group phase, 7=QF1, 8=QF2, 9=SF1, 10=SF2, 11=Final, 0=Super Cup
   scheduledMatchday: number; // aligned with domestic matchday 1..18 without conflict
+  groupId?: 'A' | 'B';
   leg?: 1 | 2;
   tieId?: string;
   homeClubId: string;
@@ -692,8 +728,22 @@ export interface CompetitionMatch {
   played: boolean;
   homeGoals: number;
   awayGoals: number;
+  extraTime?: boolean;
+  homeEtGoals?: number;
+  awayEtGoals?: number;
+  homePenalties?: number;
+  awayPenalties?: number;
   penaltiesWinnerId?: string;
-  scorers: { clubId: string; playerId?: string; playerName: string; minute: number }[];
+  penaltyShootout?: PenaltyShootoutAttempt[];
+  scorers: {
+    clubId: string;
+    playerId?: string;
+    playerName: string;
+    assistId?: string;
+    assistName?: string;
+    minute: number;
+  }[];
+  matchReport?: CompetitionMatchReport;
 }
 
 export interface CompetitionScorerEntry {
@@ -703,18 +753,24 @@ export interface CompetitionScorerEntry {
   clubName: string;
   shortName: string;
   nationality: string;
+  position?: Position;
   goals: number;
   assists: number;
+  appearances?: number;
+  avgRating?: number;
 }
 
 export interface CompetitionEdition {
   competitionId: InternationalCompetitionId;
   season: number;
+  format?: CompetitionFormat;
   phase: 'league-phase' | 'knockout-qf' | 'knockout-sf' | 'final' | 'completed';
   participants: InternationalClubSummary[];
   standings: CompetitionStandingsRow[];
+  groups?: CompetitionGroup[];
   matches: CompetitionMatch[];
   topScorers: CompetitionScorerEntry[];
+  topAssisters?: CompetitionScorerEntry[];
   championId?: string;
   championName?: string;
   runnerUpId?: string;
@@ -984,6 +1040,26 @@ export interface LiveMatchState {
   homeEffectiveFormation?: FormationId;
   awayEffectiveFormation?: FormationId;
   matchAlerts?: { id: string; minute: number; teamId: string; kind: 'injury' | 'sub' | 'tactics'; text: string; textFa: string }[];
+  /** Knockout / Final Extra Time & Penalty Shootout Support */
+  mustHaveWinner?: boolean;
+  extraTime?: boolean;
+  aggregateHomeBase?: number;
+  aggregateAwayBase?: number;
+  homePenalties?: number;
+  awayPenalties?: number;
+  penaltiesWinnerId?: string;
+  penaltyShootout?: PenaltyShootoutAttempt[];
+  competitionContext?: {
+    competitionId: InternationalCompetitionId;
+    competitionNameEn: string;
+    competitionNameFa: string;
+    shortCode: string;
+    accentColor: string;
+    stage: CompetitionStage;
+    leg?: 1 | 2;
+    isFinal?: boolean;
+    matchId: string;
+  };
 }
 
 export interface StandingsRow {

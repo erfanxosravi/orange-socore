@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -53,7 +53,7 @@ interface DashboardViewProps {
   onOpenSeasonEnd: () => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({
+const DashboardViewInner: React.FC<DashboardViewProps> = ({
   career,
   onNavigate,
   onPlayNextMatch,
@@ -63,9 +63,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const userClub = career.clubs[career.userClubId];
   const leagueDef = getLeagueDef(career.leagueId);
   const leagueName = translateLeagueName(leagueDef.id, leagueDef.name, lang);
-  const leagueClubs = getClubsForLeague(career.clubs, career.leagueId);
-  const standings = computeStandings(leagueClubs, career.fixtures);
-  const userRow = standings.find((r) => r.clubId === userClub.id) ?? standings[0];
+  const leagueClubs = useMemo(
+    () => getClubsForLeague(career.clubs, career.leagueId),
+    [career.clubs, career.leagueId]
+  );
+  const standings = useMemo(
+    () => computeStandings(leagueClubs, career.fixtures),
+    [leagueClubs, career.fixtures]
+  );
+  const userRow = useMemo(
+    () => standings.find((r) => r.clubId === userClub.id) ?? standings[0],
+    [standings, userClub.id]
+  );
   const lineRatings = getTeamLineRatings(userClub);
   const harmony = getClubHarmony(userClub);
   const fanState = career.fans?.[userClub.id] ?? createInitialFanState(userClub);
@@ -77,34 +86,51 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       career.clubManagement,
       career.youthAcademy?.facilityLevel ?? 1
     );
-  const injuredCount = userClub.squad.filter((p) => Boolean(p.injury)).length;
-  const scorers = computeTopScorers([userClub], 3);
+  const injuredCount = useMemo(
+    () => userClub.squad.filter((p) => Boolean(p.injury)).length,
+    [userClub.squad]
+  );
+  const scorers = useMemo(() => computeTopScorers([userClub], 3), [userClub]);
   const ArrowEnd = isRtl ? ArrowLeft : ArrowRight;
 
-  const nextFixture = career.fixtures.find(
-    (f) =>
-      !f.played &&
-      f.matchday === career.matchday &&
-      (f.homeClubId === userClub.id || f.awayClubId === userClub.id)
+  const nextFixture = useMemo(
+    () =>
+      career.fixtures.find(
+        (f) =>
+          !f.played &&
+          f.matchday === career.matchday &&
+          (f.homeClubId === userClub.id || f.awayClubId === userClub.id)
+      ),
+    [career.fixtures, career.matchday, userClub.id]
   );
   const homeClub = nextFixture ? career.clubs[nextFixture.homeClubId] : null;
   const awayClub = nextFixture ? career.clubs[nextFixture.awayClubId] : null;
-  const nextRivalry =
-    homeClub && awayClub ? findRivalry(career.rivalries ?? [], homeClub.id, awayClub.id) : null;
+  const nextRivalry = useMemo(
+    () => (homeClub && awayClub ? findRivalry(career.rivalries ?? [], homeClub.id, awayClub.id) : null),
+    [career.rivalries, homeClub, awayClub]
+  );
 
-  const lastMatches = career.fixtures
-    .filter((f) => f.played && (f.homeClubId === userClub.id || f.awayClubId === userClub.id))
-    .slice(-3)
-    .reverse();
+  const lastMatches = useMemo(
+    () =>
+      career.fixtures
+        .filter((f) => f.played && (f.homeClubId === userClub.id || f.awayClubId === userClub.id))
+        .slice(-3)
+        .reverse(),
+    [career.fixtures, userClub.id]
+  );
 
-  const retirementAlerts = [...(career.retirementNotifications ?? [])]
-    .sort((a, b) => {
-      const aUser = a.clubId === userClub.id ? 1 : 0;
-      const bUser = b.clubId === userClub.id ? 1 : 0;
-      if (bUser !== aUser) return bUser - aUser;
-      return b.matchday - a.matchday;
-    })
-    .slice(0, 4);
+  const retirementAlerts = useMemo(
+    () =>
+      [...(career.retirementNotifications ?? [])]
+        .sort((a, b) => {
+          const aUser = a.clubId === userClub.id ? 1 : 0;
+          const bUser = b.clubId === userClub.id ? 1 : 0;
+          if (bUser !== aUser) return bUser - aUser;
+          return b.matchday - a.matchday;
+        })
+        .slice(0, 4),
+    [career.retirementNotifications, userClub.id]
+  );
 
   const manager = ensureManagerProfile(career);
   const managerFullName = getManagerFullName(manager);
@@ -123,7 +149,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .find((ed) => ed?.userParticipating);
   const userEuroDef = userEuroEdition ? INTERNATIONAL_COMPETITIONS[userEuroEdition.competitionId] : null;
   const latestAwardNews = career.globalAwards?.news?.[0] ?? null;
-  const unreadAlerts = (career.notifications ?? []).filter((n) => !n.read);
+  const unreadAlerts = useMemo(
+    () => (career.notifications ?? []).filter((n) => !n.read),
+    [career.notifications]
+  );
 
   return (
     <div className="space-y-4">
@@ -248,7 +277,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   size="lg"
                 />
                 <div className="min-w-0 w-full">
-                  <div className="font-display text-base font-bold leading-tight truncate">
+                  <div dir="auto" className="font-display text-base font-bold leading-tight truncate">
                     {homeClub.name}
                   </div>
                   <div className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400">
@@ -269,7 +298,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   size="lg"
                 />
                 <div className="min-w-0 w-full">
-                  <div className="font-display text-base font-bold leading-tight truncate">
+                  <div dir="auto" className="font-display text-base font-bold leading-tight truncate">
                     {awayClub.name}
                   </div>
                   <div className="text-[11px] font-mono-num text-neutral-500 dark:text-neutral-400">
@@ -518,8 +547,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
         <div className="h-2 rounded-full bg-neutral-100 dark:bg-neutral-800 overflow-hidden">
           <div
-            className="h-full bg-orange-500 transition-all duration-300"
-            style={{ width: `${harmony.harmonyScore}%` }}
+            className="w-full h-full bg-orange-500 transition-transform duration-300 gpu-bar gpu-bar-dir"
+            style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, harmony.harmonyScore / 100))})` }}
           />
         </div>
         <div className="flex items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
@@ -723,3 +752,5 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     </div>
   );
 };
+
+export const DashboardView = React.memo(DashboardViewInner);

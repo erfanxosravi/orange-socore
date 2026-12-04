@@ -90,6 +90,16 @@ export function estimateClubAskingPrice(
   return Math.max(400_000, Math.round(raw / 100_000) * 100_000);
 }
 
+const clubsSortedByBudgetCache = new WeakMap<Record<string, Club>, Club[]>();
+
+function getClubsSortedByBudget(clubs: Record<string, Club>): Club[] {
+  const cached = clubsSortedByBudgetCache.get(clubs);
+  if (cached) return cached;
+  const sorted = Object.values(clubs).sort((a, b) => b.budget - a.budget);
+  clubsSortedByBudgetCache.set(clubs, sorted);
+  return sorted;
+}
+
 export function searchAllWorldPlayers(
   state: CareerState,
   filters: WorldPlayerSearchFilters = {},
@@ -106,22 +116,25 @@ export function searchAllWorldPlayers(
 
   const results: WorldPlayerSearchResult[] = [];
   const seenPlayerIds = new Set<string>();
+  const clubValues = clubFilter && state.clubs[clubFilter] ? [state.clubs[clubFilter]] : Object.values(state.clubs);
 
-  for (const club of Object.values(state.clubs)) {
+  for (const club of clubValues) {
     if (!filters.includeUserClub && club.id === state.userClubId) continue;
     if (clubFilter && club.id !== clubFilter) continue;
     const leagueDef = getLeagueDef(club.leagueId);
     const sellerRep = state.clubReputations?.[club.id]?.overallRep ?? club.baseOvr;
+    const clubNameLower = q ? club.name.toLowerCase() : '';
+    const clubShortLower = q ? club.shortName.toLowerCase() : '';
 
     for (const p of club.squad) {
       seenPlayerIds.add(p.id);
-      const status = getPlayerAvailabilityStatus(p);
-      const isShort = shortlist.has(p.id);
-
+      if (p.rating < minR || p.rating > maxR) continue;
       if (pos !== 'ALL' && p.position !== pos) continue;
       if (nat && p.nationality.toUpperCase() !== nat && (p.secondaryNationality?.toUpperCase() !== nat)) continue;
-      if (p.rating < minR || p.rating > maxR) continue;
+
+      const isShort = shortlist.has(p.id);
       if (availFilter === 'shortlist' && !isShort) continue;
+      const status = getPlayerAvailabilityStatus(p);
       if (
         availFilter === 'available-transfer' &&
         status !== 'available-transfer' &&
@@ -133,9 +146,15 @@ export function searchAllWorldPlayers(
       if (availFilter === 'available-loan' && status !== 'available-loan' && p.age > 24) continue;
 
       if (q) {
-        const countryLabel = getCountryName(p.nationality, lang).toLowerCase();
-        const hay = `${p.name} ${club.name} ${club.shortName} ${p.role} ${p.nationality} ${countryLabel}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+        const directMatch =
+          p.name.toLowerCase().includes(q) ||
+          clubNameLower.includes(q) ||
+          clubShortLower.includes(q) ||
+          p.role.toLowerCase().includes(q) ||
+          p.nationality.toLowerCase().includes(q);
+        if (!directMatch && !getCountryName(p.nationality, lang).toLowerCase().includes(q)) {
+          continue;
+        }
       }
 
       const ask = estimateClubAskingPrice(p, club, sellerRep);
@@ -162,17 +181,23 @@ export function searchAllWorldPlayers(
     for (const t of state.transferMarket) {
       if (seenPlayerIds.has(t.player.id)) continue;
       const p = t.player;
-      const isShort = shortlist.has(p.id);
+      if (p.rating < minR || p.rating > maxR) continue;
       if (pos !== 'ALL' && p.position !== pos) continue;
       if (nat && p.nationality.toUpperCase() !== nat && p.secondaryNationality?.toUpperCase() !== nat) continue;
-      if (p.rating < minR || p.rating > maxR) continue;
+
+      const isShort = shortlist.has(p.id);
       if (availFilter === 'shortlist' && !isShort) continue;
       if (availFilter === 'available-loan' && !t.loanAvailable) continue;
 
       if (q) {
-        const countryLabel = getCountryName(p.nationality, lang).toLowerCase();
-        const hay = `${p.name} ${t.sellerClubName} ${p.role} ${p.nationality} ${countryLabel}`.toLowerCase();
-        if (!hay.includes(q)) continue;
+        const directMatch =
+          p.name.toLowerCase().includes(q) ||
+          t.sellerClubName.toLowerCase().includes(q) ||
+          p.role.toLowerCase().includes(q) ||
+          p.nationality.toLowerCase().includes(q);
+        if (!directMatch && !getCountryName(p.nationality, lang).toLowerCase().includes(q)) {
+          continue;
+        }
       }
 
       results.push({
@@ -209,17 +234,20 @@ export function getInterestedClubsForPlayer(
   const status = getPlayerAvailabilityStatus(player);
   if (status === 'not-for-sale' && !player.transferRequested) return [];
   const ask = estimateClubAskingPrice(player, state.clubs[state.userClubId]);
-  return Object.values(state.clubs)
-    .filter((c) => {
-      if (c.id === state.userClubId) return false;
-      if (c.squad.length >= 27) return false;
-      const ratingFit = player.rating >= c.baseOvr - 5 && player.rating <= c.baseOvr + 9;
-      if (!ratingFit) return false;
-      if (status === 'available-loan') return c.budget >= ask * 0.12;
-      return c.budget >= ask * 0.85;
-    })
-    .sort((a, b) => b.budget - a.budget)
-    .slice(0, 4);
+  const sortedClubs = getClubsSortedByBudget(state.clubs);
+  const matches: Club[] = [];
+  const minBudget = status === 'available-loan' ? ask * 0.12 : ask * 0.85;
+
+  for (let i = 0; i < sortedClubs.length; i++) {
+    const c = sortedClubs[i];
+    if (c.budget < minBudget) break; // Sorted descending by budget
+    if (c.id === state.userClubId) continue;
+    if (c.squad.length >= 27) continue;
+    if (player.rating < c.baseOvr - 5 || player.rating > c.baseOvr + 9) continue;
+    matches.push(c);
+    if (matches.length >= 4) break;
+  }
+  return matches;
 }
 
 export function setUserPlayerAvailability(

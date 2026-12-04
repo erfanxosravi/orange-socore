@@ -281,12 +281,21 @@ export function pickBestMatchSubstitute(
   return scored[0]?.player ?? eligible[0] ?? null;
 }
 
-export function getTeamLineRatings(club: Club): {
+type LineRatings = {
   overall: number;
   attack: number;
   midfield: number;
   defense: number;
-} {
+};
+
+const lineRatingsCache = new WeakMap<Player[], Map<string, LineRatings>>();
+
+export function getTeamLineRatings(club: Club): LineRatings {
+  const key = `${club.formation}|${club.mentality}`;
+  let squadCache = lineRatingsCache.get(club.squad);
+  const hit = squadCache?.get(key);
+  if (hit) return hit;
+
   const slots = FORMATIONS[club.formation];
   let defSum = 0;
   let defCount = 0;
@@ -320,7 +329,13 @@ export function getTeamLineRatings(club: Club): {
   const midfield = Math.round(midCount ? midSum / midCount : overall);
   const defense = Math.round((defCount ? defSum / defCount : overall) + mentalityBonus.defenseOvrDelta);
 
-  return { overall, attack, midfield, defense };
+  const computed: LineRatings = { overall, attack, midfield, defense };
+  if (!squadCache) {
+    squadCache = new Map<string, LineRatings>();
+    lineRatingsCache.set(club.squad, squadCache);
+  }
+  squadCache.set(key, computed);
+  return computed;
 }
 
 export function getMentalityModifiers(mentality: Mentality): {

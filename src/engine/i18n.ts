@@ -936,6 +936,7 @@ export const EN_DICT = {
   'tr.sendTerms': 'Submit Terms',
   'tr.dealTypeLoan': 'Loan',
   'tr.dealTypePermanent': 'Permanent',
+  'tr.showMore': 'Show {count} more ({shown}/{total})',
 } as const;
 
 export type TranslationKey = keyof typeof EN_DICT;
@@ -1867,6 +1868,7 @@ export const FA_DICT: Record<TranslationKey, string> = {
   'tr.sendTerms': 'ارسال شرایط',
   'tr.dealTypeLoan': 'قرضی',
   'tr.dealTypePermanent': 'دائمی',
+  'tr.showMore': 'نمایش {count} مورد دیگر ({shown} از {total})',
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

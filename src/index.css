@@ -83,3 +83,52 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.perf-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+.perf-list-row-sm {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
+.perf-card {
+  contain: layout style;
+}
+
+.perf-svg {
+  contain: layout style paint;
+}
+
+.perf-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+
+.gpu-bar {
+  transform-origin: left center;
+  will-change: transform;
+}
+
+html[dir='rtl'] .gpu-bar-dir {
+  transform-origin: right center;
+}
+
+html:not([dir='rtl']) .gpu-bar-dir {
+  transform-origin: left center;
+}
+
+/* Adaptive low-power / frame-drop guard: drops expensive framebuffer backdrop-blur
+   without removing colors, layout, animations, or UI details */
+html[data-perf-tier='battery-saver'] .backdrop-blur-md,
+html[data-perf-tier='battery-saver'] .backdrop-blur-sm {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-perf-tier='battery-saver'] .shadow-xl,
+html[data-perf-tier='battery-saver'] .shadow-lg {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
+}
+
