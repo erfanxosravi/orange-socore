@@ -1,0 +1,196 @@
+{
+  "meta": {
+    "appName": "Orange Socor- OS",
+    "rasterImagesInUi": 0,
+    "videoAssetsInUi": 0,
+    "audioFilesInUi": 0,
+    "audioSynthesisModel": "Procedural Web Audio API via Browser AudioContext (src/engine/audioEngine.ts)",
+    "fontSource": "Google Fonts stylesheet in index.html:24",
+    "iconLibrary": "lucide-react ^0.546.0"
+  },
+  "staticAndEntryAssets": [
+    {
+      "id": "favicon-inline-svg",
+      "location": "index.html:11-15",
+      "type": "inline-svg-data-uri",
+      "viewBox": "0 0 64 64",
+      "description": "64x64 rounded-16 orange (#ea580c) badge with white shield stroke (stroke-width=4) and white center dot (r=5)."
+    },
+    {
+      "id": "non-runtime-design-draft",
+      "location": "public/assets/aistudio/code_artifact_befc4747.md",
+      "type": "markdown-reference-doc",
+      "runtimeUsed": false,
+      "description": "Static Persian 6-league design draft artifact placed in public/assets/aistudio; not fetched or imported at runtime."
+    }
+  ],
+  "fonts": [
+    {
+      "family": "Barlow Condensed",
+      "weights": [600, 700, 800],
+      "role": "Display headings, numeric KPIs, crest labels, live scorebug",
+      "url": "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap"
+    },
+    {
+      "family": "Plus Jakarta Sans",
+      "weights": [400, 500, 600, 700],
+      "role": "Primary English UI sans font"
+    },
+    {
+      "family": "JetBrains Mono",
+      "weights": [500, 600, 700],
+      "role": "Tabular monospace metrics (.font-mono-num)"
+    },
+    {
+      "family": "Vazirmatn",
+      "weights": [400, 500, 600, 700, 800],
+      "role": "Primary Persian RTL UI font and fallback for all font tokens"
+    }
+  ],
+  "proceduralSvgs": [
+    {
+      "component": "ClubCrest",
+      "source": "src/components/ClubCrest.tsx:30-59",
+      "viewBox": "0 0 40 44",
+      "sizes": { "xs": "20x20px", "sm": "28x28px", "md": "36x36px", "lg": "48x48px", "xl": "64x64px" },
+      "description": "Procedural shield polygon with primary fill, secondary stroke (strokeWidth=2.4), right-half highlight overlay (fillOpacity=0.16), dark slate nameplate band (#0F172A, fillOpacity=0.72), and dynamic shortName Barlow Condensed text."
+    },
+    {
+      "component": "MiniFlagSvg",
+      "source": "src/components/NationalityBadge.tsx:15-99",
+      "viewBox": "0 0 24 16",
+      "description": "Procedural SVG national flags supporting ENG St. George Cross, SCO Saltire, JPN Hinomaru, SUI Swiss Cross, 13 vertical tribands, and horizontal 3-band flags driven by country code palette."
+    },
+    {
+      "component": "PlayerAvatar",
+      "source": "src/components/playerUi.tsx:58-96",
+      "viewBox": "0 0 40 40",
+      "sizes": { "sm": "36x36px", "md": "44x44px", "lg": "48x48px" },
+      "description": "Rounded club-tinted badge containing an opacity-25 silhouette head/shoulders SVG overlaid with uppercase 1-2 character player initials."
+    },
+    {
+      "component": "LineupTacticalPitchSvg",
+      "source": "src/components/TacticsView.tsx:571-650",
+      "viewBox": "0 0 400 500",
+      "description": "10 alternating dark emerald turf stripes (#111d16 / #15241b) with white penalty boxes, halfway line, center circle, and corner arcs under absolutely positioned interactive player nodes."
+    },
+    {
+      "component": "TeamProfilePitchSvg",
+      "source": "src/components/TeamProfileView.tsx:455-555",
+      "viewBox": "0 0 400 500",
+      "description": "10 alternating monochrome charcoal turf stripes (#111111 / #171717) with orange (#f97316) center spot and white pitch markings under inspectable opponent XI nodes."
+    },
+    {
+      "component": "SquadSocialNetworkSvg",
+      "source": "src/components/RelationshipsHub.tsx:988-1103",
+      "viewBox": "0 0 360 304",
+      "description": "Dual-ring squad graph (inner ring starters, outer ring reserves/bench) with color-coded clickable relationship edges and shirt-number circles."
+    },
+    {
+      "component": "StockPriceSparklineSvg",
+      "source": "src/components/StockMarketView.tsx:180-189",
+      "viewBox": "0 0 280 56",
+      "description": "Single SVG polyline chart plotting club share price history in emerald (#10b981) if >= start price or rose (#f43f5e) if lower."
+    }
+  ],
+  "lucideIcons": {
+    "uniqueCount": 85,
+    "allUniqueNames": [
+      "Activity", "AlertCircle", "AlertTriangle", "Ambulance", "Armchair", "ArrowDownWideNarrow",
+      "ArrowLeft", "ArrowLeftRight", "ArrowRight", "ArrowUpNarrowWide", "ArrowUpRight", "Award",
+      "BarChart3", "Bell", "BookOpen", "Bookmark", "Briefcase", "Building", "Building2",
+      "Calendar", "Check", "CheckCircle2", "ChevronDown", "ChevronLeft", "ChevronRight", "ChevronUp",
+      "Clock", "Coins", "Compass", "Crosshair", "Crown", "Dumbbell", "Edit3", "FastForward", "Flag",
+      "Flame", "Globe", "GraduationCap", "Handshake", "Heart", "HeartHandshake", "HeartPulse",
+      "History", "Home", "Info", "Lock", "Medal", "MessageSquare", "Moon", "Newspaper", "Pause",
+      "Play", "RotateCcw", "Scale", "Search", "Settings", "Shield", "ShieldAlert", "ShieldCheck",
+      "Shirt", "ShoppingBag", "SkipForward", "Sliders", "SlidersHorizontal", "Sparkles", "Star",
+      "Sun", "Swords", "Target", "Ticket", "TrendingDown", "TrendingUp", "Trophy", "User",
+      "UserCheck", "UserMinus", "UserPlus", "UserRound", "Users", "Volume2", "VolumeX", "Wallet",
+      "Wrench", "X", "Zap"
+    ],
+    "byFile": {
+      "src/App.tsx": ["ArrowLeft", "ArrowLeftRight", "Bell", "Briefcase", "ChevronRight", "Globe", "Home", "Moon", "RotateCcw", "Settings", "Shield", "Sun", "Trophy", "Volume2", "VolumeX", "X"],
+      "src/components/AudioSettingsPanel.tsx": ["Bell", "Play", "RotateCcw", "UserRound", "Users", "Volume2", "VolumeX", "Zap"],
+      "src/components/AwardsHubView.tsx": ["Award", "ChevronDown", "ChevronUp", "Crown", "Globe", "Medal", "Newspaper", "Sparkles", "Trophy"],
+      "src/components/CareerSetup.tsx": ["ArrowLeft", "ArrowRight", "ChevronLeft", "ChevronRight", "Globe", "Moon", "Play", "Shield", "Sun", "Trophy", "User", "Wallet", "X"],
+      "src/components/ClubGrowthView.tsx": ["Building2", "Dumbbell", "Globe", "ShieldCheck", "Star", "TrendingUp"],
+      "src/components/ClubHallOfFameView.tsx": ["Award", "Lock", "Shirt", "Sparkles", "Star", "Trophy"],
+      "src/components/ClubHistoryLegacyView.tsx": ["Award", "BookOpen", "Crown", "Trophy", "Users"],
+      "src/components/ClubOwnerView.tsx": ["ArrowLeft", "Building2", "Coins", "Crown", "Handshake", "Sliders", "UserCheck", "UserMinus", "Users", "Wrench", "X"],
+      "src/components/ClubSponsorsView.tsx": ["Briefcase", "Check", "Lock", "ShoppingBag", "Sparkles", "Target"],
+      "src/components/ClubView.tsx": ["ArrowLeft", "Award", "BarChart3", "Briefcase", "Building", "Calendar", "ChevronRight", "Crown", "Flag", "GraduationCap", "Heart", "Ticket", "TrendingUp", "Users", "Wallet", "X"],
+      "src/components/DashboardView.tsx": ["ArrowLeft", "ArrowRight", "Award", "Building2", "Calendar", "Crown", "Flag", "Flame", "Globe", "Heart", "Newspaper", "Play", "SlidersHorizontal", "Trophy", "Users", "X"],
+      "src/components/FansRivalriesView.tsx": ["AlertTriangle", "Flame", "Heart", "ShieldAlert", "Swords", "Users"],
+      "src/components/FixturesView.tsx": ["ChevronLeft", "ChevronRight"],
+      "src/components/InternationalCompetitionsView.tsx": ["Award", "Calendar", "Crown", "FastForward", "Globe", "History", "Play", "Scale", "Shield", "Trophy", "X"],
+      "src/components/LanguagePickerModal.tsx": ["Globe", "Trophy"],
+      "src/components/LeagueHubView.tsx": ["Play", "Trophy"],
+      "src/components/LineupSheets.tsx": ["Ambulance", "ArrowLeftRight", "Check", "Heart", "Info", "SlidersHorizontal", "Users", "X"],
+      "src/components/LiveMatchView.tsx": ["AlertCircle", "ArrowLeftRight", "CheckCircle2", "Compass", "Crosshair", "Flame", "Pause", "Play", "Scale", "Shield", "SkipForward", "Trophy", "Users", "X", "Zap"],
+      "src/components/ManagerProfileView.tsx": ["Award", "Briefcase", "Building2", "Calendar", "Check", "Edit3", "Globe", "Handshake", "Shield", "Trophy", "User"],
+      "src/components/NationalTeamView.tsx": ["ArrowLeft", "Calendar", "Flag", "Flame", "Play", "Search", "Shield", "Sliders", "Trophy", "UserMinus", "UserPlus", "X"],
+      "src/components/PlayerProfileSheet.tsx": ["Award", "Bookmark", "Crown", "Flag", "Globe", "Handshake", "History", "Lock", "Medal", "Star", "Trophy", "X"],
+      "src/components/RelationshipsHub.tsx": ["AlertTriangle", "ArrowLeft", "CheckCircle2", "Crown", "Dumbbell", "Handshake", "HeartHandshake", "History", "MessageSquare", "ShieldAlert", "Sparkles", "Users", "Zap"],
+      "src/components/SeasonEndView.tsx": ["ArrowRight", "Award", "Briefcase", "Clock", "Crown", "Globe", "ShieldAlert", "Trophy"],
+      "src/components/StandingsView.tsx": ["ChevronLeft", "ChevronRight"],
+      "src/components/StockMarketView.tsx": ["ArrowLeft", "ArrowUpRight", "Building2", "Coins", "Handshake", "Search", "ShieldCheck", "TrendingDown", "TrendingUp", "X"],
+      "src/components/TacticsView.tsx": ["Activity", "AlertTriangle", "Ambulance", "Armchair", "ArrowLeftRight", "ChevronDown", "Dumbbell", "Flame", "Heart", "HeartPulse", "Info", "Scale", "Shield", "Sliders", "SlidersHorizontal", "Sparkles", "X"],
+      "src/components/TeamProfileView.tsx": ["ArrowLeft", "Award", "Shield", "Trophy", "Users"],
+      "src/components/TransferFilterSheet.tsx": ["RotateCcw", "SlidersHorizontal", "X"],
+      "src/components/TransfersView.tsx": ["AlertCircle", "ArrowDownWideNarrow", "ArrowLeftRight", "ArrowUpNarrowWide", "Bookmark", "Briefcase", "Check", "ChevronDown", "ChevronUp", "Handshake", "History", "Lock", "Newspaper", "RotateCcw", "Search", "SlidersHorizontal", "Sparkles", "UserMinus", "UserPlus", "Wallet", "X"],
+      "src/components/YouthAcademyView.tsx": ["Award", "GraduationCap", "Search", "Sparkles", "TrendingUp", "UserPlus"],
+      "src/components/playerUi.tsx": ["ChevronDown"]
+    }
+  },
+  "audioArchitecture": {
+    "engineFiles": ["src/engine/audioEngine.ts", "src/engine/stadiumAudioLogic.ts", "src/components/AudioSettingsPanel.tsx"],
+    "synthesizedSounds": [
+      "Continuous stadium ambient crowd noise bed (pink/brown filtered noise modulated by match excitement & derby intensity)",
+      "Goal roar swell & crowd celebration burst",
+      "Kickoff / halftime / fulltime / foul / penalty referee whistles",
+      "Goalpost woodwork clank & net ripple SFX",
+      "Stadium atmosphere test preview sound triggered from AudioSettingsPanel"
+    ],
+    "liveTtsCommentaryStatus": "BYPASSED_IN_UI (LiveMatchView.tsx:294-297 hardcodes isCommentaryActive = false; AudioSettingsPanel.tsx renders 4 sliders despite inline comment mentioning 6)"
+  },
+  "capturedScreenshots": [
+    "01_language_picker.png",
+    "02_career_setup.png",
+    "03_club_preview_sheet.png",
+    "04_dashboard_dark.png",
+    "05_dashboard_light.png",
+    "06_squad_lineup.png",
+    "07_formation_picker_sheet.png",
+    "08_player_profile_sheet.png",
+    "09_squad_tactics.png",
+    "10_squad_medical.png",
+    "11_squad_relationships.png",
+    "12_league_table.png",
+    "13_league_fixtures.png",
+    "14_league_international.png",
+    "15_league_awards.png",
+    "16_team_profile.png",
+    "17_transfers_hub.png",
+    "18_transfers_filter_or_search.png",
+    "19_club_hub.png",
+    "20_club_finances.png",
+    "21_stock_market.png",
+    "22_national_team.png",
+    "23_notifications_modal.png",
+    "24_settings_modal.png",
+    "25_settings_audio_panel.png",
+    "26_live_match.png",
+    "27_live_match_subs.png",
+    "28_live_match_fulltime.png",
+    "29_dashboard_fa_rtl.png",
+    "30_club_stadium.png",
+    "31_club_manager.png"
+  ],
+  "unusedPackageDependencies": [
+    { "name": "@google/genai", "version": "^2.4.0", "importsFound": 0 },
+    { "name": "express", "version": "^4.21.2", "importsFound": 0 },
+    { "name": "dotenv", "version": "^17.2.3", "importsFound": 0 },
+    { "name": "motion", "version": "^12.23.24", "importsFound": 0 }
+  ]
+}

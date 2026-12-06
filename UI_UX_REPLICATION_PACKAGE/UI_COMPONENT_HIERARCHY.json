@@ -1,0 +1,177 @@
+{
+  "rootComponent": "App (src/App.tsx)",
+  "provider": "LanguageProvider (src/components/LanguageContext.tsx)",
+  "viewportShell": {
+    "outer": "div.min-h-dvh.bg-neutral-200.dark:bg-black",
+    "column": "div.min-h-dvh.w-full.max-w-lg.mx-auto.bg-neutral-50.dark:bg-neutral-950.pb-22.flex.flex-col",
+    "header": "sticky top-0 z-30 h-13 + pt-safe",
+    "bottomNav": "fixed bottom-0 z-30 h-[62px] + pb-safe grid-cols-5 (hidden when inLiveMatch)"
+  },
+  "topLevelGates": [
+    {
+      "condition": "needsLanguagePick === true",
+      "bodyState": "language",
+      "component": "LanguagePickerModal",
+      "source": "src/components/LanguagePickerModal.tsx"
+    },
+    {
+      "condition": "!career",
+      "bodyState": "title",
+      "component": "CareerSetup",
+      "source": "src/components/CareerSetup.tsx",
+      "children": ["ClubCrest", "StyledSelect", "SquadInspectModal (inline lines 435-516)"]
+    },
+    {
+      "condition": "inLiveMatch === true",
+      "bodyState": "match",
+      "component": "LiveMatchView",
+      "source": "src/components/LiveMatchView.tsx",
+      "matchTargets": ["domestic", "international", "mls-playoff", "domestic-cup", "national-team"],
+      "children": [
+        "ClubCrest",
+        "GoalScorerLine",
+        "FloatingGoalToast (inline z-40, lines 615-651)",
+        "PreMatchPresentationScreen (inline conditional, lines 653-790)",
+        "SubsSelectionModal (inline z-50, lines 1386-1483)",
+        "SidelineAlertsModal (inline z-50, lines 1486-1523)",
+        "FixedMatchControlBar (inline z-30, lines 1526-1588)"
+      ]
+    },
+    {
+      "condition": "showSeasonEnd && career.seasonComplete",
+      "bodyState": "season_end",
+      "component": "SeasonEndView",
+      "source": "src/components/SeasonEndView.tsx",
+      "children": ["ClubCrest", "GoalScorerLine"]
+    }
+  ],
+  "mainShellOverlays": [
+    {
+      "state": "showInboxModal",
+      "component": "HeaderNotificationsInboxModal (inline App.tsx:1764-1872)",
+      "dismissal": "backdrop click or X button (NO Escape key listener)"
+    },
+    {
+      "state": "showSettingsModal",
+      "subViews": ["main", "audio"],
+      "component": "HeaderSettingsModal (inline App.tsx:1875-2043)",
+      "children": ["AudioSettingsPanel (when settingsSubView === 'audio')"],
+      "dismissal": "backdrop click or X button (NO Escape key listener)"
+    }
+  ],
+  "primaryNavigationTabs": [
+    {
+      "tabId": "dashboard",
+      "navLabelKey": "nav.home",
+      "icon": "Home",
+      "component": "DashboardView",
+      "source": "src/components/DashboardView.tsx",
+      "children": ["ClubCrest", "HeadlineStoryModal (inline lines 1070-1155)", "QuickSummarySubcards"]
+    },
+    {
+      "tabId": "tactics",
+      "navLabelKey": "nav.squad",
+      "icon": "Shield",
+      "component": "TacticsView",
+      "source": "src/components/TacticsView.tsx",
+      "subTabs": [
+        {
+          "id": "lineup",
+          "children": [
+            "InteractivePitch (11 nodes + 7 bench)",
+            "FormationPickerSheet (LineupSheets.tsx)",
+            "HarmonyDetailsSheet (LineupSheets.tsx)",
+            "AutomationSettingsSheet (LineupSheets.tsx)",
+            "UnavailableSquadSheet (LineupSheets.tsx)",
+            "PlayerProfileSheet"
+          ]
+        },
+        { "id": "tactics", "controls": ["mentality", "style", "passing", "width", "pressing", "defensiveLine", "slotInstructions", "tacticalTraining"] },
+        { "id": "medical", "controls": ["trainingIntensity", "rehabPlans"] },
+        { "id": "dressing-room", "component": "RelationshipsHub", "source": "src/components/RelationshipsHub.tsx", "subViews": ["main", "pair-detail (inline)", "SVG Social Network"] }
+      ]
+    },
+    {
+      "tabId": "league",
+      "navLabelKey": "nav.league",
+      "icon": "Trophy",
+      "component": "LeagueHubView",
+      "source": "src/components/LeagueHubView.tsx",
+      "subTabs": [
+        { "id": "table", "component": "StandingsView (src/components/StandingsView.tsx)" },
+        { "id": "fixtures", "component": "FixturesView (src/components/FixturesView.tsx)" },
+        { "id": "cup", "description": "Domestic Cup or MLS Cup Playoffs rendered inline in LeagueHubView.tsx:185-355" },
+        { "id": "scorers", "description": "Top Scorers & Top Assists tables rendered inline in LeagueHubView.tsx:356-430" },
+        {
+          "id": "international",
+          "component": "InternationalCompetitionsView (src/components/InternationalCompetitionsView.tsx)",
+          "regions": ["europe", "asia", "americas-africa"],
+          "internalTabs": ["standings", "fixtures", "stats", "history"],
+          "modals": ["IntlMatchReportModal (inline line 1097)"]
+        },
+        { "id": "awards", "component": "AwardsHubView (src/components/AwardsHubView.tsx)", "internalTabs": ["awards", "rankings", "news"], "opens": "PlayerProfileSheet" }
+      ],
+      "drillDownView": {
+        "state": "selectedClubId !== null",
+        "component": "TeamProfileView (src/components/TeamProfileView.tsx)",
+        "internalTabs": ["overview", "squad", "stats", "club"],
+        "opens": ["PlayerProfileSheet", "recursive opponent TeamProfileView"]
+      }
+    },
+    {
+      "tabId": "transfers",
+      "navLabelKey": "nav.market",
+      "icon": "ArrowLeftRight",
+      "component": "TransfersView",
+      "source": "src/components/TransfersView.tsx",
+      "subTabs": [
+        { "id": "search", "features": ["collapsible header", "sticky search+chips", "sort+available switch", "infinite batch list", "TransferFilterSheet"] },
+        { "id": "deals", "nestedSegments": ["requests", "incoming", "outgoing"] },
+        { "id": "lists", "nestedSegments": ["shortlist", "transfer-list"] },
+        { "id": "more", "nestedSegments": ["loans", "history", "jobs"] }
+      ],
+      "modals": ["TransferLoanBidSheet (inline lines 2970-3225)", "TransferFilterSheet", "PlayerProfileSheet"]
+    },
+    {
+      "tabId": "club",
+      "navLabelKey": "nav.club",
+      "icon": "Briefcase",
+      "component": "ClubView",
+      "source": "src/components/ClubView.tsx",
+      "defaultView": "hub",
+      "inlineSections": [
+        { "sectionId": "manager", "component": "ManagerProfileView", "source": "src/components/ManagerProfileView.tsx" },
+        { "sectionId": "finances", "component": "FinancesView", "source": "src/components/FinancesView.tsx" },
+        { "sectionId": "stadium", "description": "Inline stadium level, upgrade CTA & 4 ticket tiers (ClubView.tsx:660-780)" },
+        { "sectionId": "sponsors", "component": "ClubSponsorsView", "source": "src/components/ClubSponsorsView.tsx" },
+        { "sectionId": "events", "description": "Inline 4 stadium events list & commercial upgrades (ClubView.tsx:785-960)" },
+        { "sectionId": "growth", "component": "ClubGrowthView", "source": "src/components/ClubGrowthView.tsx" },
+        { "sectionId": "fans", "component": "FansRivalriesView", "source": "src/components/FansRivalriesView.tsx" },
+        { "sectionId": "academy", "component": "YouthAcademyView", "source": "src/components/YouthAcademyView.tsx" },
+        { "sectionId": "hall-of-fame", "component": "ClubHallOfFameView", "source": "src/components/ClubHallOfFameView.tsx" },
+        { "sectionId": "history", "component": "ClubHistoryLegacyView", "source": "src/components/ClubHistoryLegacyView.tsx" }
+      ],
+      "linkedFullRouteTabs": [
+        {
+          "tabId": "stock-market",
+          "component": "StockMarketView",
+          "source": "src/components/StockMarketView.tsx",
+          "internalTabs": ["all", "holdings", "takeovers", "ledger"],
+          "modals": ["StockEquityTradeAndTakeoverModal (inline line 517)"]
+        },
+        {
+          "tabId": "owner-hub",
+          "component": "ClubOwnerView",
+          "source": "src/components/ClubOwnerView.tsx",
+          "description": "Boardroom management for majority-owned clubs (coach, directors, strategy, debt, capital, infra, sponsor approval)"
+        },
+        {
+          "tabId": "national-team",
+          "component": "NationalTeamView",
+          "source": "src/components/NationalTeamView.tsx",
+          "states": ["job-offers-lobby", "active-manager-tabs (matches, squad, tactics, history)", "PlayerProfileSheet"]
+        }
+      ]
+    }
+  ]
+}

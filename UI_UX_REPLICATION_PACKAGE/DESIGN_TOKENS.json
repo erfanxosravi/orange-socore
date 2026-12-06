@@ -1,0 +1,362 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "meta": {
+    "appName": "Orange Socor- OS",
+    "metadataName": "Orange Socor",
+    "framework": "React 19 + Vite 8 + Tailwind CSS v4 (@tailwindcss/vite)",
+    "stylingEntry": "src/index.css",
+    "htmlEntry": "index.html",
+    "darkVariantRule": "@custom-variant dark (&:where(.dark, .dark *));",
+    "defaultHtmlClass": "dark",
+    "layoutModel": "mobile-first-single-column-centered-max-w-lg"
+  },
+  "themes": {
+    "dark": {
+      "htmlClass": "dark",
+      "metaThemeColor": "#0a0a0a",
+      "outerGutterBg": { "tailwind": "dark:bg-black", "hex": "#000000" },
+      "appShellBg": { "tailwind": "dark:bg-neutral-950", "hex": "#0a0a0a" },
+      "cardPrimaryBg": { "tailwind": "dark:bg-neutral-900", "hex": "#171717" },
+      "cardSecondaryBg": { "tailwind": "dark:bg-neutral-800", "hex": "#262626" },
+      "cardInsetBg": { "tailwind": "dark:bg-neutral-800/60", "rgba": "rgba(38, 38, 38, 0.6)" },
+      "stickyHeaderBg": { "tailwind": "dark:bg-neutral-950/92", "rgba": "rgba(10, 10, 10, 0.92)" },
+      "bottomNavBg": { "tailwind": "dark:bg-neutral-950/92", "rgba": "rgba(10, 10, 10, 0.92)" },
+      "textPrimary": { "tailwind": "dark:text-white", "hex": "#ffffff" },
+      "textHeadingAlt": { "tailwind": "dark:text-neutral-100", "hex": "#f5f5f5" },
+      "textSecondary": { "tailwind": "dark:text-neutral-300", "hex": "#d4d4d4" },
+      "textMuted": { "tailwind": "dark:text-neutral-400", "hex": "#a3a3a3" },
+      "textSubtle": { "tailwind": "dark:text-neutral-500", "hex": "#737373" },
+      "borderPrimary": { "tailwind": "dark:border-neutral-800", "hex": "#262626" },
+      "borderInteractive": { "tailwind": "dark:border-neutral-700", "hex": "#404040" },
+      "divider": { "tailwind": "dark:divide-neutral-800", "hex": "#262626" }
+    },
+    "light": {
+      "htmlClass": "",
+      "metaThemeColor": "#fafafa",
+      "outerGutterBg": { "tailwind": "bg-neutral-200", "hex": "#e5e5e5" },
+      "appShellBg": { "tailwind": "bg-neutral-50", "hex": "#fafafa" },
+      "cardPrimaryBg": { "tailwind": "bg-white", "hex": "#ffffff" },
+      "cardSecondaryBg": { "tailwind": "bg-neutral-100", "hex": "#f5f5f5" },
+      "cardInsetBg": { "tailwind": "bg-neutral-50", "hex": "#fafafa" },
+      "stickyHeaderBg": { "tailwind": "bg-white/95", "rgba": "rgba(255, 255, 255, 0.95)" },
+      "bottomNavBg": { "tailwind": "bg-white/95", "rgba": "rgba(255, 255, 255, 0.95)" },
+      "textPrimary": { "tailwind": "text-neutral-950", "hex": "#0a0a0a" },
+      "textHeadingAlt": { "tailwind": "text-neutral-900", "hex": "#171717" },
+      "textSecondary": { "tailwind": "text-neutral-700", "hex": "#404040" },
+      "textMuted": { "tailwind": "text-neutral-500", "hex": "#737373" },
+      "textSubtle": { "tailwind": "text-neutral-400", "hex": "#a3a3a3" },
+      "borderPrimary": { "tailwind": "border-neutral-200", "hex": "#e5e5e5" },
+      "borderInteractive": { "tailwind": "border-neutral-300", "hex": "#d4d4d4" },
+      "divider": { "tailwind": "divide-neutral-100", "hex": "#f5f5f5" }
+    }
+  },
+  "colors": {
+    "brand": {
+      "primary": { "tailwind": "bg-orange-500", "hex": "#f97316" },
+      "primaryHover": { "tailwind": "hover:bg-orange-400", "hex": "#fb923c" },
+      "primaryDeep": { "tailwind": "bg-orange-600", "hex": "#ea580c", "note": "Used on favicon rect fill and icon accents" },
+      "primaryTextLight": { "tailwind": "text-orange-600", "hex": "#ea580c" },
+      "primaryTextDark": { "tailwind": "dark:text-orange-400", "hex": "#fb923c" },
+      "activeNavPillDark": { "tailwind": "dark:bg-orange-500/20", "rgba": "rgba(249, 115, 22, 0.2)" },
+      "activeNavPillLight": { "tailwind": "bg-orange-500/14", "rgba": "rgba(249, 115, 22, 0.14)" },
+      "selectionHighlight": { "tailwind": "selection:bg-orange-500/25", "rgba": "rgba(249, 115, 22, 0.25)" }
+    },
+    "semantic": {
+      "success": {
+        "solid": { "tailwind": "bg-emerald-500", "hex": "#10b981" },
+        "solidHover": { "tailwind": "bg-emerald-600", "hex": "#059669" },
+        "textLight": { "tailwind": "text-emerald-700", "hex": "#047857" },
+        "textDark": { "tailwind": "dark:text-emerald-400", "hex": "#34d399" },
+        "surfaceLight": { "tailwind": "bg-emerald-50", "hex": "#ecfdf5" },
+        "surfaceDark": { "tailwind": "dark:bg-emerald-950/35", "rgba": "rgba(2, 44, 34, 0.35)" }
+      },
+      "warning": {
+        "solid": { "tailwind": "bg-amber-500", "hex": "#f59e0b" },
+        "goldHighlight": { "tailwind": "bg-amber-400", "hex": "#fbbf24" },
+        "textLight": { "tailwind": "text-amber-700", "hex": "#b45309" },
+        "textDark": { "tailwind": "dark:text-amber-300", "hex": "#fcd34d" }
+      },
+      "danger": {
+        "solid": { "tailwind": "bg-rose-600", "hex": "#e11d48" },
+        "solidBright": { "tailwind": "bg-rose-500", "hex": "#f43f5e" },
+        "textLight": { "tailwind": "text-rose-600", "hex": "#e11d48" },
+        "textDark": { "tailwind": "dark:text-rose-400", "hex": "#fb7185" },
+        "surfaceLight": { "tailwind": "bg-rose-50", "hex": "#fff1f2" },
+        "surfaceDark": { "tailwind": "dark:bg-rose-950/40", "rgba": "rgba(76, 5, 25, 0.4)" }
+      },
+      "info": {
+        "solid": { "tailwind": "bg-sky-500", "hex": "#0ea5e9" },
+        "textLight": { "tailwind": "text-sky-700", "hex": "#0369a1" },
+        "textDark": { "tailwind": "dark:text-sky-300", "hex": "#7dd3fc" }
+      },
+      "tealBond": {
+        "tailwind": "text-teal-400 / bg-teal-500",
+        "hex": "#14b8a6"
+      },
+      "violetDirector": {
+        "tailwind": "text-violet-500",
+        "hex": "#8b5cf6"
+      }
+    },
+    "ovrRatingTiers": {
+      "source": "src/components/playerUi.tsx:11-42",
+      "90plus": {
+        "label": "Elite / Gold (90+)",
+        "badgeClass": "bg-amber-400/20 text-amber-800 border-amber-500/45 dark:bg-amber-400/20 dark:text-amber-300 dark:border-amber-400/40",
+        "circleClass": "bg-amber-400 text-neutral-950 border-amber-200 dark:border-amber-300",
+        "hex": "#fbbf24"
+      },
+      "80to89": {
+        "label": "First Team / Emerald (80-89)",
+        "badgeClass": "bg-emerald-500/15 text-emerald-800 border-emerald-500/40 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-400/40",
+        "circleClass": "bg-emerald-500 text-white border-emerald-200 dark:border-emerald-300",
+        "hex": "#10b981"
+      },
+      "70to79": {
+        "label": "Squad / Yellow (70-79)",
+        "badgeClass": "bg-yellow-400/20 text-yellow-800 border-yellow-500/45 dark:bg-yellow-400/18 dark:text-yellow-300 dark:border-yellow-400/35",
+        "circleClass": "bg-yellow-400 text-neutral-950 border-yellow-200 dark:border-yellow-300",
+        "hex": "#facc15"
+      },
+      "below70": {
+        "label": "Rotation / Neutral (<70)",
+        "badgeClass": "bg-neutral-100 text-neutral-700 border-neutral-300 dark:bg-neutral-800 dark:text-neutral-300 dark:border-neutral-700",
+        "circleClass": "bg-neutral-500 text-white border-neutral-300 dark:bg-neutral-600 dark:border-neutral-400",
+        "hex": "#737373"
+      }
+    },
+    "pitchSurfaces": {
+      "tacticsPitch": {
+        "source": "src/components/TacticsView.tsx:584-612",
+        "turfStripeEven": "#111d16",
+        "turfStripeOdd": "#15241b",
+        "lineStroke": "rgba(255,255,255,0.22)",
+        "centerSpotFill": "rgba(255,255,255,0.55)"
+      },
+      "teamProfilePitch": {
+        "source": "src/components/TeamProfileView.tsx:463-500",
+        "turfStripeEven": "#111111",
+        "turfStripeOdd": "#171717",
+        "lineStroke": "rgba(255,255,255,0.22)",
+        "boxStroke": "rgba(255,255,255,0.42)",
+        "centerSpotFill": "#f97316"
+      }
+    },
+    "relationshipGraph": {
+      "source": "src/components/RelationshipsHub.tsx:108-122, 1055-1075",
+      "edges": {
+        "best-friends": "#10b981",
+        "close-friends": "#14b8a6",
+        "good-chemistry": "#38bdf8",
+        "neutral": "#737373",
+        "tense": "#f59e0b",
+        "conflict": "#f43f5e",
+        "serious-conflict": "#e11d48"
+      },
+      "nodes": {
+        "focusedFill": "#f97316",
+        "focusedStroke": "#fed7aa",
+        "conflictFill": "#9f1239",
+        "conflictStroke": "#fb7185",
+        "bestFriendFill": "#065f46",
+        "bestFriendStroke": "#34d399",
+        "starterFill": "#18181b",
+        "benchFill": "#52525b",
+        "defaultStroke": "#e5e7eb"
+      }
+    },
+    "stockSparkline": {
+      "source": "src/components/StockMarketView.tsx:183",
+      "rising": "#10b981",
+      "falling": "#f43f5e"
+    },
+    "continentalCompetitionAccents": {
+      "source": "src/engine/internationalCompetitions.ts:62-287",
+      "ucl": "#f97316",
+      "uel": "#ea580c",
+      "uecl": "#10b981",
+      "usc": "#f59e0b",
+      "acle": "#f97316",
+      "acl2": "#fb923c",
+      "libertadores": "#f59e0b",
+      "sudamericana": "#ea580c",
+      "caf-cl": "#d97706",
+      "concacaf-cc": "#fb923c"
+    },
+    "sponsorBrands": {
+      "source": "src/engine/sponsors.ts:29-210",
+      "puma": "#111827",
+      "rakuten": "#BF0000",
+      "red-bull": "#DB0A40",
+      "standard-chartered": "#0072AA",
+      "allianz": "#003781",
+      "spotify": "#1DB954",
+      "telekom": "#E20074",
+      "adidas": "#0F172A",
+      "nike": "#EA580C",
+      "qatar-airways": "#5C0632",
+      "emirates": "#D71920",
+      "etihad": "#B48828"
+    },
+    "managerAvatars": {
+      "source": "src/engine/managerEngine.ts:30-85",
+      "classic-suit": { "accent": "#f97316", "initialsBg": "#1c1917" },
+      "tracksuit": { "accent": "#ea580c", "initialsBg": "#262626" },
+      "tactician": { "accent": "#fb923c", "initialsBg": "#171717" },
+      "modern-boss": { "accent": "#f59e0b", "initialsBg": "#1f1f1f" },
+      "veteran-coach": { "accent": "#d97706", "initialsBg": "#27272a" },
+      "legend": { "accent": "#f97316", "initialsBg": "#292524" }
+    },
+    "scrimOverlays": {
+      "standardModal": "bg-black/60",
+      "filterAndBidSheet": "bg-black/55",
+      "subModalSecondary": "bg-black/70"
+    }
+  },
+  "typography": {
+    "fonts": {
+      "display": {
+        "cssVar": "--font-display",
+        "ltrStack": "'Barlow Condensed', 'Vazirmatn', ui-sans-serif, system-ui, sans-serif",
+        "rtlStack": "'Vazirmatn', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif",
+        "weightsLoaded": [600, 700, 800],
+        "selector": "h1, h2, .font-display"
+      },
+      "sans": {
+        "cssVar": "--font-sans",
+        "ltrStack": "'Plus Jakarta Sans', 'Vazirmatn', ui-sans-serif, system-ui, sans-serif",
+        "rtlStack": "'Vazirmatn', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif",
+        "weightsLoaded": [400, 500, 600, 700],
+        "selector": "html"
+      },
+      "mono": {
+        "cssVar": "--font-mono",
+        "ltrStack": "'JetBrains Mono', 'Vazirmatn', ui-monospace, SFMono-Regular, monospace",
+        "rtlStack": "'Vazirmatn', 'JetBrains Mono', ui-monospace, monospace",
+        "weightsLoaded": [500, 600, 700],
+        "selector": ".font-mono-num",
+        "extraCss": "font-variant-numeric: tabular-nums;"
+      },
+      "persianRtlOverride": {
+        "weightsLoaded": [400, 500, 600, 700, 800],
+        "selector": "html[lang='fa'], html[dir='rtl']",
+        "inlineLanguageCardOverride": "style={{ fontFamily: \"'Vazirmatn', sans-serif\" }} (LanguagePickerModal.tsx:56)"
+      }
+    },
+    "scaleInUse": {
+      "liveScoreHero": "text-4xl font-display font-extrabold (36px)",
+      "seasonEndHeroStat": "text-2xl sm:text-3xl font-display font-bold (24-30px)",
+      "screenHeadingH1H2": "text-2xl font-display font-bold (24px)",
+      "statBarValue": "text-2xl sm:text-[26px] font-display font-bold (24-26px)",
+      "modalTitle": "text-lg font-display font-bold (18px)",
+      "cardTitle": "text-sm sm:text-base font-semibold (14-16px)",
+      "bodyDefault": "text-xs sm:text-sm (12-14px)",
+      "denseMetaCaption": "text-[11px] (11px)",
+      "microBadgeLabel": "text-[10px] / text-[9px] / text-[8px]"
+    },
+    "bidiUtilities": {
+      ".ltr-nums": "direction: ltr; unicode-bidi: isolate;",
+      ".tabular-nums": "font-variant-numeric: tabular-nums;",
+      "playerNameDir": "dir=\"auto\" on user/player names inside RTL cards"
+    }
+  },
+  "layoutAndSpacing": {
+    "viewportShell": {
+      "maxWidth": "max-w-lg (512px)",
+      "minHeight": "min-h-dvh",
+      "mainPadding": "px-3.5 pt-4 (14px horizontal, 16px top)",
+      "shellBottomReserve": "pb-22 (88px bottom clearance for 62px bottom bar + safe area)",
+      "headerHeight": "h-13 (52px) + pt-safe",
+      "bottomNavHeight": "h-[62px] + pb-safe"
+    },
+    "touchTargets": {
+      "primaryIconButtons": "min-h-[44px] min-w-[44px]",
+      "ctaPrimaryButton": "w-full min-h-[48px] or h-12 (48px)",
+      "subTabButton": "min-h-[38px] to min-h-[44px]",
+      "chipButton": "min-h-[32px] to min-h-[36px]",
+      "switchControl": "h-7 w-12 (28px x 48px) in LineupSheets, w-6 h-3.5 in TransfersView"
+    },
+    "spacingRhythm": {
+      "pageVerticalStack": "space-y-4 (16px) or space-y-3 (12px)",
+      "cardPadding": "p-3.5 (14px) or p-4 (16px)",
+      "sheetPadding": "px-4 pt-3 pb-6 pb-safe",
+      "gridGaps": "gap-1 (segmented bars), gap-2 (stat grids), gap-2.5 / gap-3 (hero/form grids)"
+    }
+  },
+  "shapesAndEffects": {
+    "radii": {
+      "sheetModalTop": "rounded-t-3xl (24px) / sm:rounded-3xl",
+      "primaryCardSection": "rounded-2xl (16px)",
+      "interactiveControlInput": "rounded-xl (12px)",
+      "smallChipButton": "rounded-lg (8px)",
+      "badgeTag": "rounded-md (6px) / rounded (4px)",
+      "pillHandleAvatarIndicator": "rounded-full (9999px)",
+      "flagContainer": "rounded-[2px]"
+    },
+    "borders": {
+      "defaultWidth": "1px (border)",
+      "pitchNodeRing": "2px (border-2)",
+      "svgShieldStroke": "2.4"
+    },
+    "shadows": {
+      "bottomSheet": "shadow-2xl",
+      "dialogModal": "shadow-xl",
+      "primaryBadgeCta": "shadow-xs / shadow-sm"
+    },
+    "backdropBlur": {
+      "stickyBars": "backdrop-blur-md",
+      "modalBackdrops": "backdrop-blur-xs",
+      "note": "html[data-perf-tier='battery-saver'] in src/index.css:148-149 strips .backdrop-blur-md and .backdrop-blur-sm; .backdrop-blur-xs is not listed in that override."
+    },
+    "zIndexLayers": {
+      "pitchBaseSvg": 0,
+      "playerNodesAndBadges": "z-10 / z-20",
+      "stickySearchSubheader": "z-20",
+      "stickyAppHeaderAndBottomNav": "z-30",
+      "overlaySheetsAndModals": "z-50"
+    },
+    "animations": {
+      "sheetUp": { "name": "sheet-up", "class": ".animate-sheet-up", "duration": "0.22s", "easing": "cubic-bezier(0.16, 1, 0.3, 1)" },
+      "scorePop": { "name": "score-pop", "class": ".animate-score-pop", "duration": "0.36s", "easing": "cubic-bezier(0.16, 1, 0.3, 1)" },
+      "skeletonLoading": "animate-pulse (Tailwind)",
+      "buttonTapScale": "active:scale-95 / active:scale-[0.98] / active:scale-[0.99]",
+      "gpuProgressBars": ".gpu-bar + .gpu-bar-dir with style={{ transform: 'scaleX(...)' }}",
+      "reducedMotion": "@media (prefers-reduced-motion: reduce) sets animation-duration: 0.01ms !important and transition-duration: 0.01ms !important"
+    }
+  },
+  "adaptivePerformanceBudgets": {
+    "source": "src/engine/performance.ts:95-135",
+    "tiers": {
+      "high": {
+        "useBackdropBlur": true,
+        "simplifyShadows": false,
+        "initialSearchBatchSize": 30,
+        "searchBatchStep": 30,
+        "maxLiveCommentaryRows": 64,
+        "idlePreloadDelayMs": 250,
+        "saveDebounceMs": 320,
+        "enableFrameMonitor": false
+      },
+      "balanced": {
+        "useBackdropBlur": false,
+        "simplifyShadows": false,
+        "initialSearchBatchSize": 24,
+        "searchBatchStep": 24,
+        "maxLiveCommentaryRows": 48,
+        "idlePreloadDelayMs": 450,
+        "saveDebounceMs": 450,
+        "enableFrameMonitor": true
+      },
+      "battery-saver": {
+        "useBackdropBlur": false,
+        "simplifyShadows": true,
+        "initialSearchBatchSize": 18,
+        "searchBatchStep": 18,
+        "maxLiveCommentaryRows": 32,
+        "idlePreloadDelayMs": 900,
+        "saveDebounceMs": 650,
+        "enableFrameMonitor": true
+      }
+    }
+  }
+}
